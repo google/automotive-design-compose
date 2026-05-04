@@ -764,6 +764,7 @@ fun SquooshRoot(
                             }
                             .then(SquooshParentData(node = child.node))
                             .then(Modifier.testTag(child.node.view.name))
+                            .then(child.customModifier ?: Modifier)
 
                     // Apply any user-provided Modifier customization. This was lost during the
                     // Squoosh migration — the setModifier/getModifier API existed but squoosh
@@ -1319,7 +1320,7 @@ private fun SquooshChildLayout(
         content = {
             child.component?.invoke(
                 object : ComponentReplacementContext {
-                    override val layoutModifier: Modifier = Modifier
+                    override val layoutModifier: Modifier = child.customModifier ?: Modifier
                     override val textStyle: TextStyle? = child.textStyle
                 }
             )

@@ -33,6 +33,7 @@ mod image_context;
 pub mod library_resolver;
 pub mod meter_schema;
 pub mod node_tracker;
+mod override_resolver;
 mod proxy_config;
 pub mod reaction_schema;
 pub mod remote_cache;

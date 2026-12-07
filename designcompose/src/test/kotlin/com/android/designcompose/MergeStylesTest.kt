@@ -19,16 +19,23 @@ package com.android.designcompose
 import com.android.designcompose.definition.element.FontStyle
 import com.android.designcompose.definition.element.TextDecoration
 import com.android.designcompose.definition.element.dimensionProto
+import com.android.designcompose.definition.element.fontStretch
+import com.android.designcompose.definition.element.fontWeight
+import com.android.designcompose.definition.element.lineHeight
+import com.android.designcompose.definition.element.numOrVar
+import com.android.designcompose.definition.element.size
 import com.android.designcompose.definition.interaction.PointerEvents
 import com.android.designcompose.definition.layout.AlignItems
 import com.android.designcompose.definition.layout.FlexDirection
 import com.android.designcompose.definition.layout.PositionType
+import com.android.designcompose.definition.layout.itemSpacing
 import com.android.designcompose.definition.layout.layoutStyle
 import com.android.designcompose.definition.modifier.BlendMode
 import com.android.designcompose.definition.modifier.TextAlign
 import com.android.designcompose.definition.modifier.TextAlignVertical
 import com.android.designcompose.definition.modifier.TextOverflow
 import com.android.designcompose.definition.view.Display
+import com.android.designcompose.definition.view.ViewStyle
 import com.android.designcompose.definition.view.nodeStyle
 import com.android.designcompose.definition.view.viewStyle
 import com.android.designcompose.utils.mergeStyles
@@ -447,5 +454,99 @@ class MergeStylesTest {
         // they should copy the customized values from instanceStyle.
         assertThat(merged.layoutStyle.left.points).isEqualTo(300f)
         assertThat(merged.layoutStyle.top.points).isEqualTo(150f)
+    }
+
+    @Test
+    fun testMergePreservesItemSpacingPointerEventsAndTypographyForRustDeltas() {
+        val base = viewStyle {
+            layoutStyle = layoutStyle { itemSpacing = itemSpacing { fixed = 12 } }
+            nodeStyle = nodeStyle {
+                pointerEvents = PointerEvents.POINTER_EVENTS_NONE
+                fontSize = numOrVar { num = 24f }
+                fontWeight = fontWeight { weight = numOrVar { num = 700f } }
+                fontStretch = fontStretch { value = 1.5f }
+                nodeSize = size {
+                    width = 100f
+                    height = 40f
+                }
+                lineHeight = lineHeight { pixels = 30f }
+            }
+        }
+
+        // Empty ViewStyle.getDefaultInstance() must not clobber typography.
+        val emptyMerged = mergeStyles(base, ViewStyle.getDefaultInstance())
+        assertThat(emptyMerged.nodeStyle.fontSize.num).isEqualTo(24f)
+        assertThat(emptyMerged.nodeStyle.fontWeight.weight.num).isEqualTo(700f)
+        assertThat(emptyMerged.nodeStyle.fontStretch.value).isEqualTo(1.5f)
+        assertThat(emptyMerged.nodeStyle.nodeSize.width).isEqualTo(100f)
+        assertThat(emptyMerged.nodeStyle.lineHeight.pixels).isEqualTo(30f)
+        assertThat(emptyMerged.layoutStyle.itemSpacing.fixed).isEqualTo(12)
+        assertThat(emptyMerged.nodeStyle.pointerEvents).isEqualTo(PointerEvents.POINTER_EVENTS_NONE)
+
+        // Rust ViewStyle::difference delta with opacity override and cleared sentinels preserves
+        // base itemSpacing, pointerEvents, and typography.
+        val rustDelta = viewStyle {
+            layoutStyle = layoutStyle {}
+            nodeStyle = nodeStyle {
+                fontSize = numOrVar { num = 18f }
+                fontWeight = fontWeight { weight = numOrVar { num = 400f } }
+                fontStretch = fontStretch { value = 1.0f }
+                nodeSize = size {
+                    width = 0f
+                    height = 0f
+                }
+                lineHeight = lineHeight { percent = 1.0f }
+                pointerEvents = PointerEvents.POINTER_EVENTS_UNSPECIFIED
+                opacity = 0.5f
+            }
+        }
+        val deltaMerged = mergeStyles(base, rustDelta)
+        assertThat(deltaMerged.nodeStyle.opacity).isEqualTo(0.5f)
+        assertThat(deltaMerged.layoutStyle.itemSpacing.fixed).isEqualTo(12)
+        assertThat(deltaMerged.nodeStyle.pointerEvents).isEqualTo(PointerEvents.POINTER_EVENTS_NONE)
+        assertThat(deltaMerged.nodeStyle.fontSize.num).isEqualTo(24f)
+        assertThat(deltaMerged.nodeStyle.fontWeight.weight.num).isEqualTo(700f)
+        assertThat(deltaMerged.nodeStyle.fontStretch.value).isEqualTo(1.5f)
+        assertThat(deltaMerged.nodeStyle.nodeSize.width).isEqualTo(100f)
+        assertThat(deltaMerged.nodeStyle.lineHeight.pixels).isEqualTo(30f)
+
+        // Sparse partial NodeStyle delta omitting typography/size fields preserves base values.
+        val sparseOpacityDelta = viewStyle { nodeStyle = nodeStyle { opacity = 0.25f } }
+        val sparseMerged = mergeStyles(base, sparseOpacityDelta)
+        assertThat(sparseMerged.nodeStyle.opacity).isEqualTo(0.25f)
+        assertThat(sparseMerged.nodeStyle.fontSize.num).isEqualTo(24f)
+        assertThat(sparseMerged.nodeStyle.fontWeight.weight.num).isEqualTo(700f)
+        assertThat(sparseMerged.nodeStyle.fontStretch.value).isEqualTo(1.5f)
+        assertThat(sparseMerged.nodeStyle.nodeSize.width).isEqualTo(100f)
+        assertThat(sparseMerged.nodeStyle.lineHeight.pixels).isEqualTo(30f)
+
+        // Explicit Fixed(0) itemSpacing and POINTER_EVENTS_INHERIT / AUTO override base values.
+        val explicitZeroOverride = viewStyle {
+            layoutStyle = layoutStyle { itemSpacing = itemSpacing { fixed = 0 } }
+            nodeStyle = nodeStyle { pointerEvents = PointerEvents.POINTER_EVENTS_INHERIT }
+        }
+        val explicitMerged = mergeStyles(base, explicitZeroOverride)
+        assertThat(explicitMerged.layoutStyle.itemSpacing.fixed).isEqualTo(0)
+        assertThat(explicitMerged.nodeStyle.pointerEvents)
+            .isEqualTo(PointerEvents.POINTER_EVENTS_INHERIT)
+
+        val autoOverride = viewStyle {
+            nodeStyle = nodeStyle { pointerEvents = PointerEvents.POINTER_EVENTS_AUTO }
+        }
+        val autoMerged = mergeStyles(base, autoOverride)
+        assertThat(autoMerged.nodeStyle.pointerEvents).isEqualTo(PointerEvents.POINTER_EVENTS_AUTO)
+
+        // mergeStylesWithVariant(override = null) preserves base typography as well.
+        val variantMerged =
+            mergeStylesWithVariant(
+                base,
+                override = null,
+                instanceStyle = defaultViewStyle(),
+                defaultVariantStyle = defaultViewStyle(),
+            )
+        assertThat(variantMerged.nodeStyle.fontSize.num).isEqualTo(24f)
+        assertThat(variantMerged.nodeStyle.fontWeight.weight.num).isEqualTo(700f)
+        assertThat(variantMerged.nodeStyle.fontStretch.value).isEqualTo(1.5f)
+        assertThat(variantMerged.nodeStyle.lineHeight.pixels).isEqualTo(30f)
     }
 }

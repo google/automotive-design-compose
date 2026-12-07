@@ -41,8 +41,6 @@ import com.android.designcompose.definition.modifier.TextOverflow
 import com.android.designcompose.definition.view.Display
 import com.android.designcompose.definition.view.ViewStyle
 import com.android.designcompose.definition.view.copy
-import com.android.designcompose.definition.view.fontStretchOrNull
-import com.android.designcompose.definition.view.nodeSizeOrNull
 import com.android.designcompose.definition.view.strokeOrNull
 import com.android.designcompose.definition.view.viewStyle
 
@@ -50,11 +48,11 @@ import com.android.designcompose.definition.view.viewStyle
 // overridden on the component instance.
 internal fun mergeStylesWithVariant(
     base: ViewStyle,
-    override: ViewStyle,
+    override: ViewStyle?,
     instanceStyle: ViewStyle,
     defaultVariantStyle: ViewStyle,
 ): ViewStyle {
-    val merged = mergeStyles(base, override)
+    val merged = if (override != null) mergeStyles(base, override) else base
 
     return merged.copy {
         val originalLayoutStyle = defaultVariantStyle.layoutStyle
@@ -215,295 +213,337 @@ internal fun mergeStylesWithVariant(
 // TODO: look into if we can use proto's own merge functionalities.
 internal fun mergeStyles(base: ViewStyle, override: ViewStyle): ViewStyle {
     var mergedNodeStyle =
-        base.nodeStyle.copy {
-            if (override.nodeStyle.hasFontColor() && !override.nodeStyle.fontColor.hasNone())
-                fontColor = override.nodeStyle.fontColor
+        if (!override.hasNodeStyle()) {
+            base.nodeStyle
+        } else {
+            val updated =
+                base.nodeStyle.copy {
+                    if (
+                        override.nodeStyle.hasFontColor() && !override.nodeStyle.fontColor.hasNone()
+                    )
+                        fontColor = override.nodeStyle.fontColor
 
-            if (!override.nodeStyle.fontSize.hasNum() || override.nodeStyle.fontSize.num != 18.0f)
-                fontSize = override.nodeStyle.fontSize
+                    if (
+                        override.nodeStyle.hasFontSize() &&
+                            (!override.nodeStyle.fontSize.hasNum() ||
+                                override.nodeStyle.fontSize.num != 18.0f)
+                    )
+                        fontSize = override.nodeStyle.fontSize
 
-            if (
-                !override.nodeStyle.fontWeight.weight.hasNum() ||
-                    override.nodeStyle.fontWeight.weight.num != 400.0f
-            )
-                fontWeight = override.nodeStyle.fontWeight
-            if (
-                override.nodeStyle.fontStyle != FontStyle.FONT_STYLE_UNSPECIFIED &&
-                    override.nodeStyle.fontStyle != FontStyle.FONT_STYLE_NORMAL
-            )
-                fontStyle = override.nodeStyle.fontStyle
+                    if (
+                        override.nodeStyle.hasFontWeight() &&
+                            (!override.nodeStyle.fontWeight.weight.hasNum() ||
+                                override.nodeStyle.fontWeight.weight.num != 400.0f)
+                    )
+                        fontWeight = override.nodeStyle.fontWeight
+                    if (
+                        override.nodeStyle.fontStyle != FontStyle.FONT_STYLE_UNSPECIFIED &&
+                            override.nodeStyle.fontStyle != FontStyle.FONT_STYLE_NORMAL
+                    )
+                        fontStyle = override.nodeStyle.fontStyle
 
-            if (
-                override.nodeStyle.textDecoration != TextDecoration.TEXT_DECORATION_UNSPECIFIED &&
-                    override.nodeStyle.textDecoration != TextDecoration.TEXT_DECORATION_NONE
-            )
-                textDecoration = override.nodeStyle.textDecoration
+                    if (
+                        override.nodeStyle.textDecoration !=
+                            TextDecoration.TEXT_DECORATION_UNSPECIFIED &&
+                            override.nodeStyle.textDecoration != TextDecoration.TEXT_DECORATION_NONE
+                    )
+                        textDecoration = override.nodeStyle.textDecoration
 
-            if (override.nodeStyle.hasLetterSpacing())
-                letterSpacing = override.nodeStyle.letterSpacing
+                    if (override.nodeStyle.hasLetterSpacing())
+                        letterSpacing = override.nodeStyle.letterSpacing
 
-            if (override.nodeStyle.hasFontFamily()) fontFamily = override.nodeStyle.fontFamily
+                    if (override.nodeStyle.hasFontFamily())
+                        fontFamily = override.nodeStyle.fontFamily
 
-            if (override.nodeStyle.fontStretchOrNull?.value != 1.0f)
-                fontStretch = override.nodeStyle.fontStretch
+                    if (
+                        override.nodeStyle.hasFontStretch() &&
+                            override.nodeStyle.fontStretch.value != 1.0f
+                    )
+                        fontStretch = override.nodeStyle.fontStretch
 
-            if (
-                override.nodeStyle.backgroundsCount > 0 &&
-                    !override.nodeStyle.getBackgrounds(0).hasNone()
-            ) {
-                backgrounds.clear()
-                backgrounds.addAll(override.nodeStyle.backgroundsList)
-            }
+                    if (
+                        override.nodeStyle.backgroundsCount > 0 &&
+                            !override.nodeStyle.getBackgrounds(0).hasNone()
+                    ) {
+                        backgrounds.clear()
+                        backgrounds.addAll(override.nodeStyle.backgroundsList)
+                    }
 
-            if (override.nodeStyle.boxShadowsCount > 0) {
-                boxShadows.clear()
-                boxShadows.addAll(override.nodeStyle.boxShadowsList)
-            }
+                    if (override.nodeStyle.boxShadowsCount > 0) {
+                        boxShadows.clear()
+                        boxShadows.addAll(override.nodeStyle.boxShadowsList)
+                    }
 
-            if (
-                override.nodeStyle.strokeOrNull?.shaderDataOrNull != null ||
-                    (override.nodeStyle.strokeOrNull?.strokesCount ?: 0) > 0
-            )
-                stroke = override.nodeStyle.stroke
+                    if (
+                        override.nodeStyle.strokeOrNull?.shaderDataOrNull != null ||
+                            (override.nodeStyle.strokeOrNull?.strokesCount ?: 0) > 0
+                    )
+                        stroke = override.nodeStyle.stroke
 
-            if (override.nodeStyle.hasOpacity()) opacity = override.nodeStyle.opacity
+                    if (override.nodeStyle.hasOpacity()) opacity = override.nodeStyle.opacity
 
-            if (override.nodeStyle.hasTransform()) transform = override.nodeStyle.transform
+                    if (override.nodeStyle.hasTransform()) transform = override.nodeStyle.transform
 
-            if (override.nodeStyle.hasRelativeTransform())
-                relativeTransform = override.nodeStyle.relativeTransform
+                    if (override.nodeStyle.hasRelativeTransform())
+                        relativeTransform = override.nodeStyle.relativeTransform
 
-            if (
-                override.nodeStyle.textAlign != TextAlign.TEXT_ALIGN_UNSPECIFIED &&
-                    override.nodeStyle.textAlign != TextAlign.TEXT_ALIGN_LEFT
-            )
-                textAlign = override.nodeStyle.textAlign
+                    if (
+                        override.nodeStyle.textAlign != TextAlign.TEXT_ALIGN_UNSPECIFIED &&
+                            override.nodeStyle.textAlign != TextAlign.TEXT_ALIGN_LEFT
+                    )
+                        textAlign = override.nodeStyle.textAlign
 
-            if (
-                override.nodeStyle.textAlignVertical !=
-                    TextAlignVertical.TEXT_ALIGN_VERTICAL_UNSPECIFIED &&
-                    override.nodeStyle.textAlignVertical !=
-                        TextAlignVertical.TEXT_ALIGN_VERTICAL_TOP
-            )
-                textAlignVertical = override.nodeStyle.textAlignVertical
+                    if (
+                        override.nodeStyle.textAlignVertical !=
+                            TextAlignVertical.TEXT_ALIGN_VERTICAL_UNSPECIFIED &&
+                            override.nodeStyle.textAlignVertical !=
+                                TextAlignVertical.TEXT_ALIGN_VERTICAL_TOP
+                    )
+                        textAlignVertical = override.nodeStyle.textAlignVertical
 
-            if (
-                override.nodeStyle.textOverflow != TextOverflow.TEXT_OVERFLOW_UNSPECIFIED &&
-                    override.nodeStyle.textOverflow != TextOverflow.TEXT_OVERFLOW_CLIP
-            )
-                textOverflow = override.nodeStyle.textOverflow
+                    if (
+                        override.nodeStyle.textOverflow != TextOverflow.TEXT_OVERFLOW_UNSPECIFIED &&
+                            override.nodeStyle.textOverflow != TextOverflow.TEXT_OVERFLOW_CLIP
+                    )
+                        textOverflow = override.nodeStyle.textOverflow
 
-            if (override.nodeStyle.hasTextShadow()) textShadow = override.nodeStyle.textShadow
+                    if (override.nodeStyle.hasTextShadow())
+                        textShadow = override.nodeStyle.textShadow
 
-            if (override.nodeStyle.nodeSizeOrNull.let { it?.width != 0.0f || it.height != 0.0f })
-                nodeSize = override.nodeStyle.nodeSize
+                    if (
+                        override.nodeStyle.hasNodeSize() &&
+                            (override.nodeStyle.nodeSize.width != 0.0f ||
+                                override.nodeStyle.nodeSize.height != 0.0f)
+                    )
+                        nodeSize = override.nodeStyle.nodeSize
 
-            if (
-                !override.nodeStyle.lineHeight.hasPercent() ||
-                    override.nodeStyle.lineHeight.percent != 1.0f
-            )
-                lineHeight = override.nodeStyle.lineHeight
+                    if (
+                        override.nodeStyle.hasLineHeight() &&
+                            (!override.nodeStyle.lineHeight.hasPercent() ||
+                                override.nodeStyle.lineHeight.percent != 1.0f)
+                    )
+                        lineHeight = override.nodeStyle.lineHeight
 
-            if (override.nodeStyle.hasLineCount()) lineCount = override.nodeStyle.lineCount
+                    if (override.nodeStyle.hasLineCount()) lineCount = override.nodeStyle.lineCount
 
-            if (override.nodeStyle.fontFeaturesCount > 0) {
-                fontFeatures.clear()
-                fontFeatures.addAll(override.nodeStyle.fontFeaturesList)
-            }
+                    if (override.nodeStyle.fontFeaturesCount > 0) {
+                        fontFeatures.clear()
+                        fontFeatures.addAll(override.nodeStyle.fontFeaturesList)
+                    }
 
-            if (override.nodeStyle.filtersCount > 0) {
-                filters.clear()
-                filters.addAll(override.nodeStyle.filtersList)
-            }
+                    if (override.nodeStyle.filtersCount > 0) {
+                        filters.clear()
+                        filters.addAll(override.nodeStyle.filtersList)
+                    }
 
-            if (override.nodeStyle.backdropFiltersCount > 0) {
-                backdropFilters.clear()
-                backdropFilters.addAll(override.nodeStyle.backdropFiltersList)
-            }
+                    if (override.nodeStyle.backdropFiltersCount > 0) {
+                        backdropFilters.clear()
+                        backdropFilters.addAll(override.nodeStyle.backdropFiltersList)
+                    }
 
-            if (
-                override.nodeStyle.blendMode != BlendMode.BLEND_MODE_UNSPECIFIED &&
-                    override.nodeStyle.blendMode != BlendMode.BLEND_MODE_PASS_THROUGH
-            )
-                blendMode = override.nodeStyle.blendMode
+                    if (
+                        override.nodeStyle.blendMode != BlendMode.BLEND_MODE_UNSPECIFIED &&
+                            override.nodeStyle.blendMode != BlendMode.BLEND_MODE_PASS_THROUGH
+                    )
+                        blendMode = override.nodeStyle.blendMode
 
-            if (override.nodeStyle.hasHyperlink()) hyperlink = override.nodeStyle.hyperlink
+                    if (override.nodeStyle.hasHyperlink()) hyperlink = override.nodeStyle.hyperlink
 
-            if (
-                override.nodeStyle.displayType != Display.DISPLAY_UNSPECIFIED &&
-                    override.nodeStyle.displayType != Display.DISPLAY_FLEX
-            )
-                displayType = override.nodeStyle.displayType
+                    if (
+                        override.nodeStyle.displayType != Display.DISPLAY_UNSPECIFIED &&
+                            override.nodeStyle.displayType != Display.DISPLAY_FLEX
+                    )
+                        displayType = override.nodeStyle.displayType
 
-            if (
-                override.nodeStyle.flexWrap != FlexWrap.FLEX_WRAP_UNSPECIFIED &&
-                    override.nodeStyle.flexWrap != FlexWrap.FLEX_WRAP_NO_WRAP
-            )
-                flexWrap = override.nodeStyle.flexWrap
+                    if (
+                        override.nodeStyle.flexWrap != FlexWrap.FLEX_WRAP_UNSPECIFIED &&
+                            override.nodeStyle.flexWrap != FlexWrap.FLEX_WRAP_NO_WRAP
+                    )
+                        flexWrap = override.nodeStyle.flexWrap
 
-            if (override.nodeStyle.hasGridLayoutType())
-                gridLayoutType = override.nodeStyle.gridLayoutType
+                    if (override.nodeStyle.hasGridLayoutType())
+                        gridLayoutType = override.nodeStyle.gridLayoutType
 
-            if (override.nodeStyle.gridColumnsRows > 0)
-                gridColumnsRows = override.nodeStyle.gridColumnsRows
+                    if (override.nodeStyle.gridColumnsRows > 0)
+                        gridColumnsRows = override.nodeStyle.gridColumnsRows
 
-            if (override.nodeStyle.gridAdaptiveMinSize > 1)
-                gridAdaptiveMinSize = override.nodeStyle.gridAdaptiveMinSize
+                    if (override.nodeStyle.gridAdaptiveMinSize > 1)
+                        gridAdaptiveMinSize = override.nodeStyle.gridAdaptiveMinSize
 
-            if (override.nodeStyle.gridSpanContentsCount > 0) {
-                gridSpanContents.clear()
-                gridSpanContents.addAll(override.nodeStyle.gridSpanContentsList)
-            }
+                    if (override.nodeStyle.gridSpanContentsCount > 0) {
+                        gridSpanContents.clear()
+                        gridSpanContents.addAll(override.nodeStyle.gridSpanContentsList)
+                    }
 
-            if (
-                override.nodeStyle.overflow != Overflow.OVERFLOW_UNSPECIFIED &&
-                    override.nodeStyle.overflow != Overflow.OVERFLOW_VISIBLE
-            )
-                overflow = override.nodeStyle.overflow
+                    if (
+                        override.nodeStyle.overflow != Overflow.OVERFLOW_UNSPECIFIED &&
+                            override.nodeStyle.overflow != Overflow.OVERFLOW_VISIBLE
+                    )
+                        overflow = override.nodeStyle.overflow
 
-            if (override.nodeStyle.hasMaxChildren()) maxChildren = override.nodeStyle.maxChildren
+                    if (override.nodeStyle.hasMaxChildren())
+                        maxChildren = override.nodeStyle.maxChildren
 
-            if (override.nodeStyle.hasOverflowNodeId())
-                overflowNodeId = override.nodeStyle.overflowNodeId
+                    if (override.nodeStyle.hasOverflowNodeId())
+                        overflowNodeId = override.nodeStyle.overflowNodeId
 
-            if (override.nodeStyle.hasOverflowNodeName())
-                overflowNodeName = override.nodeStyle.overflowNodeName
+                    if (override.nodeStyle.hasOverflowNodeName())
+                        overflowNodeName = override.nodeStyle.overflowNodeName
 
-            if (override.nodeStyle.crossAxisItemSpacing != 0.0f)
-                crossAxisItemSpacing = override.nodeStyle.crossAxisItemSpacing
+                    if (override.nodeStyle.crossAxisItemSpacing != 0.0f)
+                        crossAxisItemSpacing = override.nodeStyle.crossAxisItemSpacing
 
-            if (
-                override.nodeStyle.horizontalSizing != LayoutSizing.LAYOUT_SIZING_UNSPECIFIED &&
-                    override.nodeStyle.horizontalSizing != LayoutSizing.LAYOUT_SIZING_FIXED
-            )
-                horizontalSizing = override.nodeStyle.horizontalSizing
+                    if (
+                        override.nodeStyle.horizontalSizing !=
+                            LayoutSizing.LAYOUT_SIZING_UNSPECIFIED &&
+                            override.nodeStyle.horizontalSizing != LayoutSizing.LAYOUT_SIZING_FIXED
+                    )
+                        horizontalSizing = override.nodeStyle.horizontalSizing
 
-            if (
-                override.nodeStyle.verticalSizing != LayoutSizing.LAYOUT_SIZING_UNSPECIFIED &&
-                    override.nodeStyle.verticalSizing != LayoutSizing.LAYOUT_SIZING_FIXED
-            )
-                verticalSizing = override.nodeStyle.verticalSizing
+                    if (
+                        override.nodeStyle.verticalSizing !=
+                            LayoutSizing.LAYOUT_SIZING_UNSPECIFIED &&
+                            override.nodeStyle.verticalSizing != LayoutSizing.LAYOUT_SIZING_FIXED
+                    )
+                        verticalSizing = override.nodeStyle.verticalSizing
 
-            if (override.nodeStyle.hasAspectRatio()) aspectRatio = override.nodeStyle.aspectRatio
+                    if (override.nodeStyle.hasAspectRatio())
+                        aspectRatio = override.nodeStyle.aspectRatio
 
-            if (
-                override.nodeStyle.pointerEvents != PointerEvents.POINTER_EVENTS_AUTO &&
-                    override.nodeStyle.pointerEvents != PointerEvents.POINTER_EVENTS_UNSPECIFIED
-            )
-                pointerEvents = override.nodeStyle.pointerEvents
+                    if (
+                        override.nodeStyle.pointerEvents != PointerEvents.POINTER_EVENTS_UNSPECIFIED
+                    )
+                        pointerEvents = override.nodeStyle.pointerEvents
 
-            if (override.nodeStyle.hasMeterData()) meterData = override.nodeStyle.meterData
-            if (override.nodeStyle.hasShaderData()) shaderData = override.nodeStyle.shaderData
+                    if (override.nodeStyle.hasMeterData()) meterData = override.nodeStyle.meterData
+                    if (override.nodeStyle.hasShaderData())
+                        shaderData = override.nodeStyle.shaderData
+                }
+
+            // Merge any deprecated protobuf values
+            protoVersionsMergeStyles(override, updated)
         }
 
-    // Merge any deprecated protobuf values
-    mergedNodeStyle = protoVersionsMergeStyles(override, mergedNodeStyle)
-
     val mergedLayoutStyle =
-        base.layoutStyle.copy {
-            if (
-                override.layoutStyle.positionType != PositionType.POSITION_TYPE_UNSPECIFIED &&
-                    override.layoutStyle.positionType != PositionType.POSITION_TYPE_RELATIVE
-            )
-                positionType = override.layoutStyle.positionType
+        if (!override.hasLayoutStyle()) {
+            base.layoutStyle
+        } else {
+            base.layoutStyle.copy {
+                if (
+                    override.layoutStyle.positionType != PositionType.POSITION_TYPE_UNSPECIFIED &&
+                        override.layoutStyle.positionType != PositionType.POSITION_TYPE_RELATIVE
+                )
+                    positionType = override.layoutStyle.positionType
 
-            if (
-                override.layoutStyle.flexDirection != FlexDirection.FLEX_DIRECTION_UNSPECIFIED &&
-                    override.layoutStyle.flexDirection != FlexDirection.FLEX_DIRECTION_ROW
-            )
-                flexDirection = override.layoutStyle.flexDirection
+                if (
+                    override.layoutStyle.flexDirection !=
+                        FlexDirection.FLEX_DIRECTION_UNSPECIFIED &&
+                        override.layoutStyle.flexDirection != FlexDirection.FLEX_DIRECTION_ROW
+                )
+                    flexDirection = override.layoutStyle.flexDirection
 
-            if (
-                override.layoutStyle.alignItems != AlignItems.ALIGN_ITEMS_UNSPECIFIED &&
-                    override.layoutStyle.alignItems != AlignItems.ALIGN_ITEMS_STRETCH
-            )
-                alignItems = override.layoutStyle.alignItems
+                if (
+                    override.layoutStyle.alignItems != AlignItems.ALIGN_ITEMS_UNSPECIFIED &&
+                        override.layoutStyle.alignItems != AlignItems.ALIGN_ITEMS_STRETCH
+                )
+                    alignItems = override.layoutStyle.alignItems
 
-            if (
-                override.layoutStyle.alignSelf != AlignSelf.ALIGN_SELF_UNSPECIFIED &&
-                    override.layoutStyle.alignSelf != AlignSelf.ALIGN_SELF_AUTO
-            )
-                alignSelf = override.layoutStyle.alignSelf
+                if (
+                    override.layoutStyle.alignSelf != AlignSelf.ALIGN_SELF_UNSPECIFIED &&
+                        override.layoutStyle.alignSelf != AlignSelf.ALIGN_SELF_AUTO
+                )
+                    alignSelf = override.layoutStyle.alignSelf
 
-            if (
-                override.layoutStyle.alignContent != AlignContent.ALIGN_CONTENT_UNSPECIFIED &&
-                    override.layoutStyle.alignContent != AlignContent.ALIGN_CONTENT_STRETCH
-            )
-                alignContent = override.layoutStyle.alignContent
+                if (
+                    override.layoutStyle.alignContent != AlignContent.ALIGN_CONTENT_UNSPECIFIED &&
+                        override.layoutStyle.alignContent != AlignContent.ALIGN_CONTENT_STRETCH
+                )
+                    alignContent = override.layoutStyle.alignContent
 
-            if (
-                override.layoutStyle.justifyContent != JustifyContent.JUSTIFY_CONTENT_UNSPECIFIED &&
-                    override.layoutStyle.justifyContent != JustifyContent.JUSTIFY_CONTENT_FLEX_START
-            )
-                justifyContent = override.layoutStyle.justifyContent
+                if (
+                    override.layoutStyle.justifyContent !=
+                        JustifyContent.JUSTIFY_CONTENT_UNSPECIFIED &&
+                        override.layoutStyle.justifyContent !=
+                            JustifyContent.JUSTIFY_CONTENT_FLEX_START
+                )
+                    justifyContent = override.layoutStyle.justifyContent
 
-            if (override.layoutStyle.top.isSet()) top = override.layoutStyle.top
+                if (override.layoutStyle.top.isSet()) top = override.layoutStyle.top
 
-            if (override.layoutStyle.left.isSet()) left = override.layoutStyle.left
+                if (override.layoutStyle.left.isSet()) left = override.layoutStyle.left
 
-            if (override.layoutStyle.bottom.isSet()) bottom = override.layoutStyle.bottom
+                if (override.layoutStyle.bottom.isSet()) bottom = override.layoutStyle.bottom
 
-            if (override.layoutStyle.right.isSet()) right = override.layoutStyle.right
+                if (override.layoutStyle.right.isSet()) right = override.layoutStyle.right
 
-            if (override.layoutStyle.hasMargin()) {
-                val baseMargin = base.layoutStyle.margin
-                val overrideMargin = override.layoutStyle.margin
-                margin = dimensionRect {
-                    start =
-                        if (overrideMargin.start.isSet()) overrideMargin.start else baseMargin.start
-                    end = if (overrideMargin.end.isSet()) overrideMargin.end else baseMargin.end
-                    top = if (overrideMargin.top.isSet()) overrideMargin.top else baseMargin.top
-                    bottom =
-                        if (overrideMargin.bottom.isSet()) overrideMargin.bottom
-                        else baseMargin.bottom
+                if (override.layoutStyle.hasMargin()) {
+                    val baseMargin = base.layoutStyle.margin
+                    val overrideMargin = override.layoutStyle.margin
+                    margin = dimensionRect {
+                        start =
+                            if (overrideMargin.start.isSet()) overrideMargin.start
+                            else baseMargin.start
+                        end = if (overrideMargin.end.isSet()) overrideMargin.end else baseMargin.end
+                        top = if (overrideMargin.top.isSet()) overrideMargin.top else baseMargin.top
+                        bottom =
+                            if (overrideMargin.bottom.isSet()) overrideMargin.bottom
+                            else baseMargin.bottom
+                    }
                 }
-            }
 
-            if (override.layoutStyle.hasPadding()) {
-                val basePadding = base.layoutStyle.padding
-                val overridePadding = override.layoutStyle.padding
-                padding = dimensionRect {
-                    start =
-                        if (overridePadding.start.isSet()) overridePadding.start
-                        else basePadding.start
-                    end = if (overridePadding.end.isSet()) overridePadding.end else basePadding.end
-                    top = if (overridePadding.top.isSet()) overridePadding.top else basePadding.top
-                    bottom =
-                        if (overridePadding.bottom.isSet()) overridePadding.bottom
-                        else basePadding.bottom
+                if (override.layoutStyle.hasPadding()) {
+                    val basePadding = base.layoutStyle.padding
+                    val overridePadding = override.layoutStyle.padding
+                    padding = dimensionRect {
+                        start =
+                            if (overridePadding.start.isSet()) overridePadding.start
+                            else basePadding.start
+                        end =
+                            if (overridePadding.end.isSet()) overridePadding.end
+                            else basePadding.end
+                        top =
+                            if (overridePadding.top.isSet()) overridePadding.top
+                            else basePadding.top
+                        bottom =
+                            if (overridePadding.bottom.isSet()) overridePadding.bottom
+                            else basePadding.bottom
+                    }
                 }
+
+                if (
+                    override.layoutStyle.itemSpacing.itemSpacingTypeCase !=
+                        ItemSpacing.ItemSpacingTypeCase.ITEMSPACINGTYPE_NOT_SET
+                )
+                    itemSpacing = override.layoutStyle.itemSpacing
+
+                if (override.layoutStyle.flexGrow != 0.0f) flexGrow = override.layoutStyle.flexGrow
+
+                if (override.layoutStyle.flexShrink != 0.0f)
+                    flexShrink = override.layoutStyle.flexShrink
+
+                if (override.layoutStyle.flexBasis.isSet())
+                    flexBasis = override.layoutStyle.flexBasis
+
+                if (
+                    override.layoutStyle.boundingBox.width != 0.0f ||
+                        override.layoutStyle.boundingBox.height != 0.0f
+                )
+                    boundingBox = override.layoutStyle.boundingBox
+
+                if (override.layoutStyle.width.isSet()) width = override.layoutStyle.width
+
+                if (override.layoutStyle.height.isSet()) height = override.layoutStyle.height
+
+                if (override.layoutStyle.minWidth.isSet()) minWidth = override.layoutStyle.minWidth
+
+                if (override.layoutStyle.minHeight.isSet())
+                    minHeight = override.layoutStyle.minHeight
+
+                if (override.layoutStyle.maxWidth.isSet()) maxWidth = override.layoutStyle.maxWidth
+
+                if (override.layoutStyle.maxHeight.isSet())
+                    maxHeight = override.layoutStyle.maxHeight
             }
-
-            if (
-                override.layoutStyle.itemSpacing.itemSpacingTypeCase !=
-                    ItemSpacing.ItemSpacingTypeCase.ITEMSPACINGTYPE_NOT_SET
-            )
-                itemSpacing = override.layoutStyle.itemSpacing
-
-            if (override.layoutStyle.flexGrow != 0.0f) flexGrow = override.layoutStyle.flexGrow
-
-            if (override.layoutStyle.flexShrink != 0.0f)
-                flexShrink = override.layoutStyle.flexShrink
-
-            if (override.layoutStyle.flexBasis.isSet()) flexBasis = override.layoutStyle.flexBasis
-
-            if (
-                override.layoutStyle.boundingBox.width != 0.0f ||
-                    override.layoutStyle.boundingBox.height != 0.0f
-            )
-                boundingBox = override.layoutStyle.boundingBox
-
-            if (override.layoutStyle.width.isSet()) width = override.layoutStyle.width
-
-            if (override.layoutStyle.height.isSet()) height = override.layoutStyle.height
-
-            if (override.layoutStyle.minWidth.isSet()) minWidth = override.layoutStyle.minWidth
-
-            if (override.layoutStyle.minHeight.isSet()) minHeight = override.layoutStyle.minHeight
-
-            if (override.layoutStyle.maxWidth.isSet()) maxWidth = override.layoutStyle.maxWidth
-
-            if (override.layoutStyle.maxHeight.isSet()) maxHeight = override.layoutStyle.maxHeight
         }
 
     return viewStyle {

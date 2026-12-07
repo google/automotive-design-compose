@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU16;
 
@@ -120,218 +121,316 @@ impl ViewStyle {
 }
 
 impl ViewStyle {
-    /// Compute the difference between this style and the given style, returning a style
-    /// that can be applied to this style to make it equal the given style using apply_non_default.
+    /// Computes the style delta between `self` and `other` for Kotlin `mergeStyles`.
+    ///
+    /// Populates `ViewStyle::new_default()` sentinels where unchanged properties must match
+    /// `mergeStyles` unset checks, while clearing `item_spacing` to `none` and `pointer_events`
+    /// to `POINTER_EVENTS_UNSPECIFIED` so unchanged instances never clobber base auto-layout
+    /// spacing or pointer events.
     pub fn difference(&self, other: &ViewStyle) -> ViewStyle {
+        self.difference_with_options(other, true).0
+    }
+
+    /// Computes a style delta like [`ViewStyle::difference`], returning `None` if no diffable
+    /// property changed (optionally ignoring `animation_override`).
+    pub fn difference_opt(
+        &self,
+        other: &ViewStyle,
+        include_animation_override: bool,
+    ) -> Option<ViewStyle> {
+        let (delta, changed) = self.difference_with_options(other, include_animation_override);
+        changed.then_some(delta)
+    }
+
+    fn difference_with_options(
+        &self,
+        other: &ViewStyle,
+        include_animation_override: bool,
+    ) -> (ViewStyle, bool) {
         let mut delta = ViewStyle::new_default();
+        // Clear fields whose `new_default()` sentinel (`Fixed(0)`, `POINTER_EVENTS_INHERIT`)
+        // differs from Kotlin `mergeStyles` unset checks, so unchanged instances do not clobber
+        // base auto-layout spacing or pointer events.
+        delta.layout_style_mut().item_spacing = protobuf::MessageField::none();
+        delta.node_style_mut().pointer_events = PointerEvents::POINTER_EVENTS_UNSPECIFIED.into();
+        let mut changed = false;
         if self.node_style().font_color != other.node_style().font_color {
             delta.node_style_mut().font_color = other.node_style().font_color.clone();
+            changed = true;
         }
         if self.node_style().font_size != other.node_style().font_size {
             delta.node_style_mut().font_size = other.node_style().font_size.clone();
+            changed = true;
         }
         if self.node_style().font_family != other.node_style().font_family {
             delta.node_style_mut().font_family = other.node_style().font_family.clone();
+            changed = true;
         }
         if self.node_style().font_weight != other.node_style().font_weight {
             delta.node_style_mut().font_weight = other.node_style().font_weight.clone();
+            changed = true;
         }
         if self.node_style().font_style != other.node_style().font_style {
             delta.node_style_mut().font_style = other.node_style().font_style;
+            changed = true;
         }
         if self.node_style().text_decoration != other.node_style().text_decoration {
             delta.node_style_mut().text_decoration = other.node_style().text_decoration;
+            changed = true;
         }
         if self.node_style().letter_spacing != other.node_style().letter_spacing {
             delta.node_style_mut().letter_spacing = other.node_style().letter_spacing;
+            changed = true;
         }
         if self.node_style().font_stretch != other.node_style().font_stretch {
             delta.node_style_mut().font_stretch = other.node_style().font_stretch.clone();
+            changed = true;
         }
         if self.node_style().backgrounds != other.node_style().backgrounds {
             delta.node_style_mut().backgrounds = other.node_style().backgrounds.clone();
+            changed = true;
         }
         if self.node_style().box_shadows != other.node_style().box_shadows {
             delta.node_style_mut().box_shadows = other.node_style().box_shadows.clone();
+            changed = true;
         }
         if self.node_style().stroke != other.node_style().stroke {
             delta.node_style_mut().stroke = other.node_style().stroke.clone();
+            changed = true;
         }
         if self.node_style().opacity != other.node_style().opacity {
             delta.node_style_mut().opacity = other.node_style().opacity;
+            changed = true;
         }
         if self.node_style().transform != other.node_style().transform {
             delta.node_style_mut().transform = other.node_style().transform.clone();
+            changed = true;
         }
         if self.node_style().relative_transform != other.node_style().relative_transform {
             delta.node_style_mut().relative_transform =
                 other.node_style().relative_transform.clone();
+            changed = true;
         }
         if self.node_style().text_align != other.node_style().text_align {
             delta.node_style_mut().text_align = other.node_style().text_align;
+            changed = true;
         }
         if self.node_style().text_align_vertical != other.node_style().text_align_vertical {
             delta.node_style_mut().text_align_vertical = other.node_style().text_align_vertical;
+            changed = true;
         }
         if self.node_style().text_overflow != other.node_style().text_overflow {
             delta.node_style_mut().text_overflow = other.node_style().text_overflow;
+            changed = true;
         }
         if self.node_style().text_shadow != other.node_style().text_shadow {
             delta.node_style_mut().text_shadow = other.node_style().text_shadow.clone();
+            changed = true;
         }
         if self.node_style().node_size != other.node_style().node_size {
             delta.node_style_mut().node_size = other.node_style().node_size.clone();
+            changed = true;
         }
         if self.node_style().line_height != other.node_style().line_height {
             delta.node_style_mut().line_height = other.node_style().line_height.clone();
+            changed = true;
         }
         if self.node_style().line_count != other.node_style().line_count {
             delta.node_style_mut().line_count = other.node_style().line_count;
+            changed = true;
         }
         if self.node_style().font_features != other.node_style().font_features {
             delta.node_style_mut().font_features = other.node_style().font_features.clone();
+            changed = true;
         }
         if self.node_style().filters != other.node_style().filters {
             delta.node_style_mut().filters = other.node_style().filters.clone();
+            changed = true;
         }
         if self.node_style().backdrop_filters != other.node_style().backdrop_filters {
             delta.node_style_mut().backdrop_filters = other.node_style().backdrop_filters.clone();
+            changed = true;
         }
         if self.node_style().blend_mode != other.node_style().blend_mode {
             delta.node_style_mut().blend_mode = other.node_style().blend_mode;
+            changed = true;
         }
         if self.node_style().hyperlink != other.node_style().hyperlink {
             delta.node_style_mut().hyperlink = other.node_style().hyperlink.clone();
+            changed = true;
         }
         if self.node_style().display_type != other.node_style().display_type {
             delta.node_style_mut().display_type = other.node_style().display_type;
+            changed = true;
         }
         if self.layout_style().position_type != other.layout_style().position_type {
             delta.layout_style_mut().position_type = other.layout_style().position_type;
+            changed = true;
         }
         if self.layout_style().flex_direction != other.layout_style().flex_direction {
             delta.layout_style_mut().flex_direction = other.layout_style().flex_direction;
+            changed = true;
         }
         if self.node_style().flex_wrap != other.node_style().flex_wrap {
             delta.node_style_mut().flex_wrap = other.node_style().flex_wrap;
+            changed = true;
         }
         if self.node_style().grid_layout_type != other.node_style().grid_layout_type {
             delta.node_style_mut().grid_layout_type = other.node_style().grid_layout_type;
+            changed = true;
         }
         if self.node_style().grid_columns_rows != other.node_style().grid_columns_rows {
             delta.node_style_mut().grid_columns_rows = other.node_style().grid_columns_rows;
+            changed = true;
         }
         if self.node_style().grid_adaptive_min_size != other.node_style().grid_adaptive_min_size {
             delta.node_style_mut().grid_adaptive_min_size =
                 other.node_style().grid_adaptive_min_size;
+            changed = true;
         }
         if self.node_style().grid_span_contents != other.node_style().grid_span_contents {
             delta.node_style_mut().grid_span_contents =
                 other.node_style().grid_span_contents.clone();
+            changed = true;
         }
         if self.node_style().overflow != other.node_style().overflow {
             delta.node_style_mut().overflow = other.node_style().overflow;
+            changed = true;
         }
         if self.node_style().max_children != other.node_style().max_children {
             delta.node_style_mut().max_children = other.node_style().max_children;
+            changed = true;
         }
         if self.node_style().overflow_node_id != other.node_style().overflow_node_id {
             delta.node_style_mut().overflow_node_id = other.node_style().overflow_node_id.clone();
+            changed = true;
         }
         if self.node_style().overflow_node_name != other.node_style().overflow_node_name {
             delta.node_style_mut().overflow_node_name =
                 other.node_style().overflow_node_name.clone();
+            changed = true;
         }
         if self.node_style().shader_data != other.node_style().shader_data {
             delta.node_style_mut().shader_data = other.node_style().shader_data.clone();
+            changed = true;
         }
         if self.layout_style().align_items != other.layout_style().align_items {
             delta.layout_style_mut().align_items = other.layout_style().align_items;
+            changed = true;
         }
         if self.layout_style().align_content != other.layout_style().align_content {
             delta.layout_style_mut().align_content = other.layout_style().align_content;
+            changed = true;
         }
         if self.layout_style().justify_content != other.layout_style().justify_content {
             delta.layout_style_mut().justify_content = other.layout_style().justify_content;
+            changed = true;
         }
         if self.layout_style().top != other.layout_style().top {
             delta.layout_style_mut().top = other.layout_style().top.clone();
+            changed = true;
         }
         if self.layout_style().left != other.layout_style().left {
             delta.layout_style_mut().left = other.layout_style().left.clone();
+            changed = true;
         }
         if self.layout_style().bottom != other.layout_style().bottom {
             delta.layout_style_mut().bottom = other.layout_style().bottom.clone();
+            changed = true;
         }
         if self.layout_style().right != other.layout_style().right {
             delta.layout_style_mut().right = other.layout_style().right.clone();
+            changed = true;
         }
         if self.layout_style().margin != other.layout_style().margin {
             delta.layout_style_mut().margin = other.layout_style().margin.clone();
+            changed = true;
         }
         if self.layout_style().padding != other.layout_style().padding {
             delta.layout_style_mut().padding = other.layout_style().padding.clone();
+            changed = true;
         }
         if self.layout_style().item_spacing != other.layout_style().item_spacing {
             delta.layout_style_mut().item_spacing = other.layout_style().item_spacing.clone();
+            changed = true;
         }
         if self.node_style().cross_axis_item_spacing != other.node_style().cross_axis_item_spacing {
             delta.node_style_mut().cross_axis_item_spacing =
                 other.node_style().cross_axis_item_spacing;
+            changed = true;
         }
         if self.layout_style().flex_grow != other.layout_style().flex_grow {
             delta.layout_style_mut().flex_grow = other.layout_style().flex_grow;
+            changed = true;
         }
         if self.layout_style().flex_shrink != other.layout_style().flex_shrink {
             delta.layout_style_mut().flex_shrink = other.layout_style().flex_shrink;
+            changed = true;
         }
         if self.layout_style().flex_basis != other.layout_style().flex_basis {
             delta.layout_style_mut().flex_basis = other.layout_style().flex_basis.clone();
+            changed = true;
         }
         if self.layout_style().width != other.layout_style().width {
             delta.layout_style_mut().width = other.layout_style().width.clone();
+            changed = true;
         }
         if self.layout_style().height != other.layout_style().height {
             delta.layout_style_mut().height = other.layout_style().height.clone();
+            changed = true;
         }
         if self.layout_style().max_width != other.layout_style().max_width {
             delta.layout_style_mut().max_width = other.layout_style().max_width.clone();
+            changed = true;
         }
         if self.layout_style().max_height != other.layout_style().max_height {
             delta.layout_style_mut().max_height = other.layout_style().max_height.clone();
+            changed = true;
         }
         if self.layout_style().min_width != other.layout_style().min_width {
             delta.layout_style_mut().min_width = other.layout_style().min_width.clone();
+            changed = true;
         }
         if self.layout_style().min_height != other.layout_style().min_height {
             delta.layout_style_mut().min_height = other.layout_style().min_height.clone();
+            changed = true;
         }
         if self.layout_style().bounding_box != other.layout_style().bounding_box {
             delta.layout_style_mut().bounding_box = other.layout_style().bounding_box.clone();
+            changed = true;
         }
         if self.node_style().aspect_ratio != other.node_style().aspect_ratio {
             delta.node_style_mut().aspect_ratio = other.node_style().aspect_ratio;
+            changed = true;
         }
         if self.node_style().pointer_events != other.node_style().pointer_events {
             delta.node_style_mut().pointer_events = other.node_style().pointer_events;
+            changed = true;
         }
         if self.node_style().meter_data != other.node_style().meter_data {
             delta.node_style_mut().meter_data = other.node_style().meter_data.clone();
+            changed = true;
         }
         if self.node_style().horizontal_sizing != other.node_style().horizontal_sizing {
             delta.node_style_mut().horizontal_sizing = other.node_style().horizontal_sizing;
+            changed = true;
         }
         if self.node_style().vertical_sizing != other.node_style().vertical_sizing {
             delta.node_style_mut().vertical_sizing = other.node_style().vertical_sizing;
+            changed = true;
         }
         if self.node_style().scalable_data != other.node_style().scalable_data {
             delta.node_style_mut().scalable_data = other.node_style().scalable_data.clone();
+            changed = true;
         }
-        if self.node_style().animation_override != other.node_style().animation_override {
+        if include_animation_override
+            && self.node_style().animation_override != other.node_style().animation_override
+        {
             delta.node_style_mut().animation_override =
                 other.node_style().animation_override.clone();
+            changed = true;
         }
-        delta
+        (delta, changed)
     }
 }
 
@@ -496,27 +595,56 @@ impl View {
         self.style.as_mut().expect("ViewStyle is required.")
     }
 
-    /** This function is now only called by a view that is a COMPONENT. */
-    pub fn find_view_by_id(&self, view_id: &str) -> Option<&View> {
-        if view_id == self.id {
+    fn find_view_by_exact_id(&self, exact_id: &str) -> Option<&View> {
+        if self.id == exact_id {
             return Some(self);
-        } else if let Some(id) = view_id.split(';').next_back() {
-            // If this is a descendent node of an instance, the last section is the node id
-            // of the view in the component. Example: I70:17;29:15
-            if self.id == id {
-                return Some(self);
-            }
         }
         if let Some(data) = &self.data.as_ref() {
             if let Some(View_data_type::Container { 0: Container { children, .. } }) =
                 &data.view_data_type
             {
                 for child in children {
-                    let result = child.find_view_by_id(view_id);
-                    if result.is_some() {
-                        return result;
+                    if let Some(result) = child.find_view_by_exact_id(exact_id) {
+                        return Some(result);
                     }
                 }
+            }
+        }
+        None
+    }
+
+    /// Generates candidate template IDs ordered from most-specific to least-specific for Figma's
+    /// `;`-delimited nested instance ID grammar (e.g., `"I100:1;10:20;20:11"` ->
+    /// `["I100:1;10:20;20:11", "I10:20;20:11", "20:11"]`).
+    ///
+    /// Figma prefixes multi-segment relative instance IDs with `'I'` (`>= 2` `;`-separated
+    /// segments) and omits `'I'` for single-segment leaf IDs.
+    fn instance_id_candidates(view_id: &str) -> Vec<Cow<'_, str>> {
+        let mut candidates = Vec::new();
+        candidates.push(Cow::Borrowed(view_id));
+
+        let mut rest = view_id;
+        while let Some((_, tail)) = rest.split_once(';') {
+            if tail.is_empty() {
+                break;
+            }
+            if tail.contains(';') {
+                candidates.push(Cow::Owned(format!("I{tail}")));
+            } else {
+                candidates.push(Cow::Borrowed(tail));
+            }
+            rest = tail;
+        }
+        candidates
+    }
+
+    /// Finds a descendant view inside this component (or view tree) matching `view_id`, trying
+    /// exact ID match first and then stripping leading `;`-delimited Figma instance segments in
+    /// descending specificity order so sibling nested instances sharing leaf IDs never alias.
+    pub fn find_view_by_id(&self, view_id: &str) -> Option<&View> {
+        for candidate in Self::instance_id_candidates(view_id) {
+            if let Some(found) = self.find_view_by_exact_id(candidate.as_ref()) {
+                return Some(found);
             }
         }
         None
@@ -785,6 +913,143 @@ mod tests {
         assert!(parent.find_view_by_id("parent").is_some());
         assert!(parent.find_view_by_id("I1;child").is_some());
         assert!(parent.find_view_by_id("nonexistent").is_none());
+    }
+
+    fn test_rect_view(id: &str, name: &str) -> View {
+        View::new_rect(
+            id,
+            name,
+            ViewShape::default(),
+            ViewStyle::new_default(),
+            None,
+            None,
+            ScrollInfo::new_default(),
+            None,
+            None,
+            RenderMethod::RENDER_METHOD_NONE,
+            HashMap::new(),
+        )
+    }
+
+    #[test]
+    fn test_find_view_by_id_multi_level_and_sibling_disambiguation() {
+        let mut root = test_rect_view("10:1", "Outer");
+        let early_bare_leaf = test_rect_view("30:1", "BareLeaf");
+
+        let mut inner_first = test_rect_view("20:1", "InnerFirst");
+        inner_first.add_child(test_rect_view("I20:1;30:1", "LeafFirst"));
+
+        let mut inner_second = test_rect_view("20:2", "InnerSecond");
+        inner_second.add_child(test_rect_view("I20:2;30:1", "LeafSecond"));
+
+        let mut mid = test_rect_view("50:11", "Mid");
+        let mut deep_inner = test_rect_view("I50:11;40:11", "DeepInner");
+        deep_inner.add_child(test_rect_view("I50:11;40:11;30:1", "DeepLeaf"));
+        mid.add_child(deep_inner);
+
+        root.add_child(early_bare_leaf);
+        root.add_child(inner_first);
+        root.add_child(inner_second);
+        root.add_child(mid.clone());
+
+        // 1-level lookup strips outer instance prefix to single-segment ID.
+        assert_eq!(
+            root.find_view_by_id("I100:1;20:2").map(|v| v.name.as_str()),
+            Some("InnerSecond")
+        );
+        // 2-level lookup preserves leading 'I' on 2-segment suffix and skips earlier "30:1" / "I20:1;30:1".
+        assert_eq!(
+            root.find_view_by_id("I100:1;20:2;30:1").map(|v| v.name.as_str()),
+            Some("LeafSecond")
+        );
+        // 3-level lookup matches multi-segment template node directly.
+        assert_eq!(
+            root.find_view_by_id("I100:1;50:11;40:11;30:1").map(|v| v.name.as_str()),
+            Some("DeepLeaf")
+        );
+        // Exact full-ID match wins over suffix matches.
+        assert_eq!(
+            root.find_view_by_id("I50:11;40:11").map(|v| v.name.as_str()),
+            Some("DeepInner")
+        );
+        // Intermediate template queried with outer-wrapped ID resolves 2-segment suffix.
+        assert_eq!(
+            mid.find_view_by_id("I100:1;50:11;40:11;30:1").map(|v| v.name.as_str()),
+            Some("DeepLeaf")
+        );
+        assert!(root.find_view_by_id("I100:1;99:9;").is_none());
+    }
+
+    #[test]
+    fn test_view_style_difference_clears_sentinels_and_preserves_overrides() {
+        use crate::positioning::ItemSpacing;
+
+        let mut base = ViewStyle::new_default();
+        base.layout_style_mut().item_spacing = Some(ItemSpacing::new_fixed(12)).into();
+        base.node_style_mut().pointer_events = PointerEvents::POINTER_EVENTS_AUTO.into();
+
+        // Unchanged item_spacing and pointer_events when another property changes:
+        let mut opacity_only = base.clone();
+        opacity_only.node_style_mut().opacity = Some(0.5);
+        let delta = base.difference(&opacity_only);
+        assert!(delta.layout_style().item_spacing.is_none());
+        assert_eq!(
+            delta.node_style().pointer_events.enum_value_or_default(),
+            PointerEvents::POINTER_EVENTS_UNSPECIFIED
+        );
+
+        // Explicit overrides to Fixed(0) and POINTER_EVENTS_INHERIT / NONE are preserved:
+        let mut explicit_override = base.clone();
+        explicit_override.layout_style_mut().item_spacing = Some(ItemSpacing::new_fixed(0)).into();
+        explicit_override.node_style_mut().pointer_events =
+            PointerEvents::POINTER_EVENTS_NONE.into();
+        let override_delta = base.difference(&explicit_override);
+        assert_eq!(
+            override_delta.layout_style().item_spacing,
+            Some(ItemSpacing::new_fixed(0)).into()
+        );
+        assert_eq!(
+            override_delta.node_style().pointer_events.enum_value_or_default(),
+            PointerEvents::POINTER_EVENTS_NONE
+        );
+
+        let mut inherit_override = base.clone();
+        inherit_override.node_style_mut().pointer_events =
+            PointerEvents::POINTER_EVENTS_INHERIT.into();
+        let inherit_delta = base.difference(&inherit_override);
+        assert_eq!(
+            inherit_delta.node_style().pointer_events.enum_value_or_default(),
+            PointerEvents::POINTER_EVENTS_INHERIT
+        );
+
+        // Explicit NONE -> AUTO pointer_events override is emitted.
+        let mut none_base = base.clone();
+        none_base.node_style_mut().pointer_events = PointerEvents::POINTER_EVENTS_NONE.into();
+        let mut auto_override = none_base.clone();
+        auto_override.node_style_mut().pointer_events = PointerEvents::POINTER_EVENTS_AUTO.into();
+        let auto_delta = none_base
+            .difference_opt(&auto_override, true)
+            .expect("NONE -> AUTO pointer_events override must produce a delta");
+        assert_eq!(
+            auto_delta.node_style().pointer_events.enum_value_or_default(),
+            PointerEvents::POINTER_EVENTS_AUTO
+        );
+
+        // Unchanged styles return None, and animation-only diff is suppressed when excluded.
+        assert!(base.difference_opt(&base, true).is_none());
+        let mut anim_only = base.clone();
+        anim_only.node_style_mut().animation_override =
+            Some(crate::animationspec::AnimationOverride::default()).into();
+        assert!(base.difference_opt(&anim_only, false).is_none());
+        assert!(base.difference_opt(&anim_only, true).is_some());
+
+        // Style + animation diff keeps non-animation changes while stripping animation_override.
+        anim_only.node_style_mut().opacity = Some(0.5);
+        let stripped = base
+            .difference_opt(&anim_only, false)
+            .expect("non-animation property change must survive animation stripping");
+        assert_eq!(stripped.node_style().opacity, Some(0.5));
+        assert!(stripped.node_style().animation_override.is_none());
     }
 
     #[test]

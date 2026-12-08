@@ -21,31 +21,34 @@ on:
   pull_request:
     paths:
       - "docs/**"
+      # Intentional double-i filename preserved to match existing workflow file
+      - ".github/workflows/giithub-pages.yml"
     branches:
       - main
       - 'wb/**'
   merge_group:
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
+# Least-privilege at workflow level; write/OIDC tokens are scoped to deploy job
 permissions:
   contents: read
-  pages: write
-  id-token: write
-# Allow one concurrent deployment
+# Isolate PR/merge_group runs from cancelling live main Pages deployments
 concurrency:
-  group: "pages"
-  cancel-in-progress: true
+  group: ${{ github.ref == 'refs/heads/main' && 'pages' || format('pages-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   # Build job
   build:
+    permissions:
+      contents: read
+      pages: read
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: docs
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@20cf305ff2072d973412fa9b1e3a4f227bda3c76 # v2.14.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - name: Checkout
@@ -53,11 +56,11 @@ jobs:
         with:
           submodules: 'recursive'
       - name: Setup Ruby
-        uses: ruby/setup-ruby@ae195bbe749a7cef685ac729197124a48305c1cb # v1.276.0
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
         with:
-          ruby-version: '3.1' # Not needed with a .ruby-version file
+          ruby-version: '3.1' # Resolve latest 3.1.x (3.1.7); docs/.ruby-version (3.1.4) lacks ubuntu-26.04 binaries
           bundler-cache: true # runs 'bundle install' and caches installed gems automatically
-          cache-version: 0 # Increment this number if you need to re-download cached gems
+          cache-version: 1 # Increment this number if you need to re-download cached gems
           working-directory: '${{ github.workspace }}/docs'
       - name: Setup Pages
         id: pages
@@ -77,7 +80,11 @@ jobs:
           path: "docs/_site/"
   # Deployment job
   deploy:
-    if: github.ref_name == 'main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -85,7 +92,7 @@ jobs:
     needs: build
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@20cf305ff2072d973412fa9b1e3a4f227bda3c76 # v2.14.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - name: Deploy to GitHub Pages

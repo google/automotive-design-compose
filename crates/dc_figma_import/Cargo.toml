@@ -26,9 +26,9 @@ readme = "README.md"
 
 [features]
 default = []
-fetch = ["clap"]
-dcf_info = ["clap"]
-fetch_layout = ["clap"]
+fetch = ["dep:clap", "dep:env_logger"]
+dcf_info = ["dep:clap"]
+fetch_layout = ["dep:clap"]
 test_fetches = ["fetch"]
 
 
@@ -49,12 +49,15 @@ image.workspace = true
 # layout dependencies
 taffy.workspace = true
 
-clap = { workspace = true, optional = true }
-
 # logging
 log.workspace = true
-env_logger.workspace = true
+
+# serialization diagnostics
 serde_path_to_error = "0.1.20"
+
+# CLI tools (optional)
+clap = { workspace = true, optional = true }
+env_logger = { workspace = true, optional = true }
 
 # async HTTP client
 tokio.workspace = true

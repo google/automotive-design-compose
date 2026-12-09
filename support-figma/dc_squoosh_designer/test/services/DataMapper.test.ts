@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { DataMapper } from "../../src/services/DataMapper";
 import { Variant } from "../../src/timeline/types";
 import { resolveVariantCustomKeyframeData } from "../../src/timeline/utils";

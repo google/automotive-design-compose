@@ -48,6 +48,12 @@ export class ControlPanel extends EventEmitter {
   private importFileInput: HTMLInputElement;
   private resetButton: HTMLButtonElement;
   private selectPreviewFrameButton: HTMLButtonElement;
+  private importMotionButton: HTMLButtonElement | null;
+  private motionModeSelect: HTMLSelectElement | null;
+  private motionRepeatSelect: HTMLSelectElement | null;
+  private motionDirectionSelect: HTMLSelectElement | null;
+  private clearAmbientButton: HTMLButtonElement | null;
+  private motionStatusDisplay: HTMLElement | null;
   private keyframeSelect: HTMLSelectElement;
   private fromVariantSelect: HTMLSelectElement;
   private animationNameInput: HTMLInputElement;
@@ -107,6 +113,22 @@ export class ControlPanel extends EventEmitter {
     this.selectPreviewFrameButton = document.getElementById(
       "select-preview-frame-button",
     ) as HTMLButtonElement;
+    this.importMotionButton = document.getElementById(
+      "import-motion-button",
+    ) as HTMLButtonElement | null;
+    this.motionModeSelect = document.getElementById(
+      "motion-mode-select",
+    ) as HTMLSelectElement | null;
+    this.motionRepeatSelect = document.getElementById(
+      "motion-repeat-select",
+    ) as HTMLSelectElement | null;
+    this.motionDirectionSelect = document.getElementById(
+      "motion-direction-select",
+    ) as HTMLSelectElement | null;
+    this.clearAmbientButton = document.getElementById(
+      "clear-ambient-button",
+    ) as HTMLButtonElement | null;
+    this.motionStatusDisplay = document.getElementById("motion-status");
     this.keyframeSelect = document.getElementById(
       "keyframe-select",
     ) as HTMLSelectElement;
@@ -214,6 +236,18 @@ export class ControlPanel extends EventEmitter {
     this.resetButton.onclick = () => this.emit("reset");
     this.pingButton.onclick = () => this.emit("ping");
     this.clearPreviewButton.onclick = () => this.emit("clear-preview");
+    if (this.importMotionButton) {
+      this.importMotionButton.onclick = () => {
+        const mode =
+          this.motionModeSelect?.value === "entry" ? "entry" : "ambient";
+        const repeatType = this.motionRepeatSelect?.value || "LoopForever";
+        const direction = this.motionDirectionSelect?.value || "Normal";
+        this.emit("import-motion", { mode, repeatType, direction });
+      };
+    }
+    if (this.clearAmbientButton) {
+      this.clearAmbientButton.onclick = () => this.emit("clear-ambient-motion");
+    }
 
     if (this.transitionSelect) {
       this.transitionSelect.addEventListener("change", () =>
@@ -548,5 +582,14 @@ export class ControlPanel extends EventEmitter {
    */
   public setSelectedFrame(index: number) {
     this.keyframeSelect.value = String(index);
+  }
+
+  /**
+   * Displays status/warnings from the most recent Figma Motion import.
+   */
+  public setMotionStatus(message: string) {
+    if (this.motionStatusDisplay) {
+      this.motionStatusDisplay.textContent = message;
+    }
   }
 }

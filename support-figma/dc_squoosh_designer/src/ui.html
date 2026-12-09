@@ -159,6 +159,39 @@
         />
         <button id="reset-button">Reset</button>
         <button id="select-preview-frame-button">Select Preview Frame</button>
+        <button
+          id="import-motion-button"
+          title="Import Figma Motion timelines into DesignCompose"
+        >
+          Import Motion
+        </button>
+        <select id="motion-mode-select" title="Motion export mode">
+          <option value="ambient">Ambient</option>
+          <option value="entry">Entry (*→V)</option>
+        </select>
+        <select id="motion-repeat-select" title="Motion repeat mode">
+          <option value="LoopForever">Loop</option>
+          <option value="NoRepeat">Once</option>
+        </select>
+        <select id="motion-direction-select" title="Motion playback direction">
+          <option value="Normal">Normal</option>
+          <option value="Reverse">Reverse</option>
+          <option value="Alternate">Alternate</option>
+        </select>
+        <button
+          id="clear-ambient-button"
+          title="Clear squoosh_ambient plugin data on selection"
+        >
+          Clear Motion
+        </button>
+        <span
+          id="motion-status"
+          style="
+            font-size: 11px;
+            margin-left: 6px;
+            color: var(--figma-color-text-secondary);
+          "
+        ></span>
         <input type="checkbox" id="continue-checkbox" checked />
         <label for="continue-checkbox" class="figma-label">Continue</label>
         <input type="checkbox" id="throttle-updates-checkbox" checked />

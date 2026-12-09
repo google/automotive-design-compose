@@ -167,7 +167,6 @@ pub fn validate_easing(easing: &Easing, context: &str) -> Result<(), String> {
     }
     Ok(())
 }
-
 /// Defines the easing of an animation. This can be a predefined curve,
 /// a custom cubic bezier curve, or a spring curve.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -209,7 +208,7 @@ pub struct KeyFrame {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
 pub enum RepeatType {
-    /// A string indicating no repetition ("NoRepeat") or infinite looping ("LoopForever").
+    /// A string indicating "NoRepeat" or "LoopForever".
     String(String),
     /// Repeats the animation a specific number of times.
     Repeat {
@@ -416,6 +415,103 @@ pub struct AnimationMatrixJson {
         deserialize_with = "deserialize_custom_timelines_map"
     )]
     pub custom_keyframe_data: std::collections::HashMap<String, CustomTimeline>,
+}
+
+/// Optional normalized transform origin `(0..1, 0..1)` for a `NodeAnimation`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct NodePivotJson {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Lifecycle/event trigger controlling when a `NodeAnimation` activates.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimationTriggerJson {
+    #[serde(alias = "unspecified", alias = "UNSPECIFIED", alias = "ANIMATION_TRIGGER_UNSPECIFIED")]
+    Unspecified,
+    #[serde(alias = "on_visible", alias = "ON_VISIBLE", alias = "ANIMATION_TRIGGER_ON_VISIBLE")]
+    OnVisible,
+}
+
+impl Default for AnimationTriggerJson {
+    fn default() -> Self {
+        AnimationTriggerJson::OnVisible
+    }
+}
+
+/// Trigger-scoped keyframe animation stored in `sharedPluginData["designcompose"]["squoosh_ambient"]`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct NodeAnimationJson {
+    pub duration: Duration,
+    #[serde(default)]
+    pub initial_delay: Option<Duration>,
+    #[serde(default)]
+    pub repeat_type: RepeatType,
+    #[serde(default)]
+    pub direction: PlaybackDirectionJson,
+    #[serde(default)]
+    pub trigger: AnimationTriggerJson,
+    #[serde(default, deserialize_with = "deserialize_custom_timelines_map")]
+    pub timelines: std::collections::HashMap<String, CustomTimeline>,
+    #[serde(default)]
+    pub pivot: Option<NodePivotJson>,
+    #[serde(default)]
+    pub source_hash: Option<String>,
+    #[serde(default)]
+    pub source_file_version: Option<String>,
+}
+
+/// Allows `squoosh_ambient` plugin data to encode either a single `NodeAnimationJson` object or
+/// a JSON array of multiple trigger-scoped `NodeAnimationJson` entries.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum NodeAnimationsJson {
+    Single(NodeAnimationJson),
+    Multiple(Vec<NodeAnimationJson>),
+}
+
+impl NodeAnimationsJson {
+    pub fn into_vec(self) -> Vec<NodeAnimationJson> {
+        match self {
+            NodeAnimationsJson::Single(one) => vec![one],
+            NodeAnimationsJson::Multiple(many) => many,
+        }
+    }
+}
+
+impl NodeAnimationJson {
+    /// Validates duration, delay, keyframe fractions, and spring easing parameters.
+    pub fn validate(&self) -> Result<(), String> {
+        let dur_secs = self.duration.secs as f64 + self.duration.nanos / 1e9;
+        if !dur_secs.is_finite() || dur_secs <= 0.0 {
+            return Err(format!(
+                "NodeAnimation duration must be positive and finite (got {}s)",
+                dur_secs
+            ));
+        }
+        if let Some(delay) = &self.initial_delay {
+            let delay_secs = delay.secs as f64 + delay.nanos / 1e9;
+            if !delay_secs.is_finite() || delay_secs < 0.0 {
+                return Err(format!(
+                    "NodeAnimation initial_delay must be non-negative and finite (got {}s)",
+                    delay_secs
+                ));
+            }
+        }
+        for (prop_name, timeline) in &self.timelines {
+            validate_easing(&timeline.target_easing, prop_name)?;
+            for keyframe in &timeline.keyframes {
+                if !keyframe.fraction.is_finite() || !(0.0..=1.0).contains(&keyframe.fraction) {
+                    return Err(format!(
+                        "NodeAnimation keyframe fraction {} for property '{}' is out of range [0.0, 1.0]",
+                        keyframe.fraction, prop_name
+                    ));
+                }
+                validate_easing(&keyframe.easing, prop_name)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl AnimationSpec {
@@ -1084,5 +1180,52 @@ mod tests {
         let bad_duration =
             SpringCurveJson { bounce: Some(0.2), duration_secs: Some(0.0), ..Default::default() };
         assert!(bad_duration.resolve_and_validate("bad_dur").is_err());
+    }
+
+    #[test]
+    fn test_deserialize_and_validate_node_animation_with_spring_hold_direction() {
+        let json_str = r#"{
+            "duration": { "secs": 1, "nanos": 500000000 },
+            "initial_delay": { "secs": 0, "nanos": 250000000 },
+            "repeat_type": "LoopForever",
+            "direction": "Alternate",
+            "trigger": "OnVisible",
+            "pivot": { "x": 0.5, "y": 0.5 },
+            "source_hash": "fnv1a64:v1:0123456789abcdef",
+            "source_file_version": "42",
+            "timelines": {
+                "translateX": {
+                    "targetEasing": "Hold",
+                    "keyframes": [
+                        { "fraction": 0.0, "value": -20.0, "easing": "Linear" },
+                        {
+                            "fraction": 1.0,
+                            "value": 120.0,
+                            "easing": { "Spring": { "mass": 1.0, "stiffness": 240.0, "damping": 18.0 } }
+                        }
+                    ]
+                }
+            }
+        }"#;
+        let anim: NodeAnimationJson = serde_json::from_str(json_str).unwrap();
+        assert!(anim.validate().is_ok());
+        assert_eq!(anim.repeat_type, RepeatType::String("LoopForever".to_string()));
+        assert_eq!(anim.direction, PlaybackDirectionJson::Alternate);
+        assert_eq!(anim.trigger, AnimationTriggerJson::OnVisible);
+        assert_eq!(anim.pivot, Some(NodePivotJson { x: 0.5, y: 0.5 }));
+        assert_eq!(anim.source_hash.as_deref(), Some("fnv1a64:v1:0123456789abcdef"));
+        assert_eq!(anim.source_file_version.as_deref(), Some("42"));
+        let tl = &anim.timelines["translateX"];
+        assert_eq!(tl.target_easing, Easing::String("Hold".to_string()));
+        assert!(matches!(tl.keyframes[1].easing, Easing::Spring { .. }));
+
+        // Validation catches zero duration, out-of-range keyframe fraction, and undamped springs.
+        let mut invalid = anim.clone();
+        invalid.duration = Duration { secs: 0, nanos: 0.0 };
+        assert!(invalid.validate().is_err());
+
+        let mut invalid_frac = anim;
+        invalid_frac.timelines.get_mut("translateX").unwrap().keyframes[1].fraction = 1.2;
+        assert!(invalid_frac.validate().is_err());
     }
 }

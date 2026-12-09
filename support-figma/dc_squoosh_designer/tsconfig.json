@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "es6",
-    "lib": ["es6", "dom"],
+    "lib": ["es6", "dom", "es2020.bigint"],
     "skipLibCheck": true,
     "strict": true,
     "typeRoots": [

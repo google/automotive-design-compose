@@ -277,6 +277,9 @@ internal fun resolveVariantsRecursively(
                     viewFromTree.id,
                     customizations.getMatchingVariant(view.componentInfo)
                         ?: viewFromTree.componentInfo.name,
+                    VariantTransitionResolver.extractExplicitOverride(overrideStyle)
+                        ?: VariantTransitionResolver.extractExplicitOverride(viewFromTree.style),
+                    hasCustomVariantTransition = customVariantTransition != null,
                 )
             if (variantNodeName != null && variantNodeName != viewFromTree.componentInfo.name) {
                 // Find the view associated with the variant name
@@ -296,7 +299,13 @@ internal fun resolveVariantsRecursively(
                     view = variantView
                 }
             }
-            variantTransition.selectedVariant(viewFromTree, view, customVariantTransition)
+            variantTransition.selectedVariant(
+                viewFromTree,
+                view,
+                customVariantTransition,
+                overrideStyle,
+                docDcVersion = document.c.header.dcVersion,
+            )
         }
     } else {
         overrideViewData =
@@ -685,6 +694,8 @@ internal fun generateReplacementListChildNode(
                 clearMeterData()
                 clearHyperlink()
                 clearShaderData()
+                clearAnimationOverride()
+                nodeAnimations.clear()
             }
         }
     }

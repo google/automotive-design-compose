@@ -16,11 +16,15 @@
 
 package com.android.designcompose.squoosh
 
+import android.content.Context
+import android.database.ContentObserver
+import android.provider.Settings
 import android.util.Log
 import android.util.SizeF
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.TargetBasedAnimation
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,6 +43,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -209,7 +214,88 @@ private fun SquooshResolvedNode.applyLayoutConstraints(constraints: Constraints,
 
 // Mutable field to remember animation information that is computed during the layout phase which
 // shouldn't invalidate anything as it mutates.
-internal class AnimationValueHolder(var animationJob: Job?)
+internal class AnimationValueHolder(
+    var animationJob: Job?,
+    var isRunningInfiniteOnly: Boolean = false,
+)
+
+/** Injectable test seam overriding [Settings.Global.ANIMATOR_DURATION_SCALE] in [SquooshRoot]. */
+internal val LocalAnimatorDurationScaleOverride = compositionLocalOf<Float?> { null }
+
+internal fun readAnimatorDurationScale(context: Context): Float =
+    try {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+    } catch (_: Throwable) {
+        1f
+    }
+
+@Composable
+internal fun rememberAnimatorDurationScale(): Float {
+    val override = LocalAnimatorDurationScaleOverride.current
+    if (override != null) return override
+    val context = LocalContext.current
+    val scaleState = remember(context) { mutableFloatStateOf(readAnimatorDurationScale(context)) }
+    DisposableEffect(context) {
+        val resolver = context.contentResolver
+        val observer =
+            object : ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) {
+                    scaleState.floatValue = readAnimatorDurationScale(context)
+                }
+            }
+        try {
+            resolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+                false,
+                observer,
+            )
+        } catch (_: SecurityException) {
+            // Safe fallback when content resolver observation is restricted.
+        }
+        onDispose {
+            try {
+                resolver.unregisterContentObserver(observer)
+            } catch (_: IllegalArgumentException) {
+                // Already unregistered.
+            }
+        }
+    }
+    return scaleState.floatValue
+}
+
+/**
+ * Drives Squoosh animation frames cleanly across finite and infinite loops:
+ * - Uses [withFrameNanos] while any finite animation is active (interaction, variant transition, or
+ *   finite `ON_VISIBLE` ambient timeline) so finite animations advance and settle.
+ * - Switches to [withInfiniteAnimationFrameNanos] when only infinite ambient loops remain active so
+ *   Compose's [androidx.compose.ui.platform.InfiniteAnimationPolicy] governs infinite loops.
+ */
+internal suspend fun runSquooshAnimationLoop(
+    hasActiveFinite: () -> Boolean,
+    hasActiveInfinite: () -> Boolean,
+    onModeChanged: (isInfiniteOnly: Boolean) -> Unit = {},
+    onFrame: (frameTimeNanos: Long) -> Unit,
+) {
+    while (true) {
+        val finiteActive = hasActiveFinite()
+        val infiniteActive = hasActiveInfinite()
+        if (!finiteActive && !infiniteActive) {
+            onModeChanged(false)
+            break
+        }
+        if (finiteActive) {
+            onModeChanged(false)
+            withFrameNanos(onFrame)
+        } else {
+            onModeChanged(true)
+            withInfiniteAnimationFrameNanos(onFrame)
+        }
+    }
+}
 
 // Track if we're the root component, or (in the near future) if we are a list item so that we can
 // share information across similar list items.
@@ -412,6 +498,7 @@ fun SquooshRoot(
     // and only invalidate rendering. So animation progression doesn't cause or require
     // recomposition, resulting in a good performance uplift.
     val animPlayTimeNanosState: MutableState<Map<Int, Long>> = remember { mutableStateOf(mapOf()) }
+    val ambientController = remember { SquooshAmbientController() }
 
     // Get the interaction state with all of the animated actions applied. We use this to generate
     // the tree with all actions applied (which is then used as the "dest" in the animation).
@@ -546,7 +633,7 @@ fun SquooshRoot(
                 // If this transition interrupted another one operating on the same element, then
                 // sample the position of the interrupted animation.
                 // XXX: This won't be correct for more than two states.
-                val initialValue: Float =
+                val startValue: Float =
                     if (animationRequest.interruptedId != null) {
                         // XXX: This is a read of volatile animation state during Composition; this
                         //      means we will do a recompose on the next animation frame. We might
@@ -555,41 +642,55 @@ fun SquooshRoot(
                         val interruptedAnimationPlayTime =
                             animPlayTimeNanosState.value[animationRequest.interruptedId]
                         val interruptedAnimation = currentAnimations[animationRequest.interruptedId]
-                        if (
-                            interruptedAnimation?.animation != null &&
-                                interruptedAnimationPlayTime != null
-                        ) {
-                            val playTimeNanos =
-                                interruptedAnimationPlayTime -
-                                    interruptedAnimation.delayTimeMs * 1000000L
-                            interruptedAnimation.animation.getValueFromNanos(
-                                interruptedAnimationPlayTime
-                            )
-                        } else {
-                            1f
-                        }
+                        val interruptedProgress =
+                            if (
+                                interruptedAnimation?.animation != null &&
+                                    interruptedAnimationPlayTime != null
+                            ) {
+                                val playTimeNanos =
+                                    (interruptedAnimationPlayTime -
+                                            interruptedAnimation.delayTimeMs.toLong() * 1_000_000L)
+                                        .coerceAtLeast(0L)
+                                interruptedAnimation.animation.getValueFromNanos(playTimeNanos)
+                            } else {
+                                1f
+                            }
+                        resolveInterruptedInitialValue(
+                            interruptedProgress,
+                            animationRequest.variant?.stopType,
+                        )
                     } else {
-                        1f
+                        0f
                     }
 
+                val delayMs = animationRequest.transition.delayMillis()
                 val animation =
                     TargetBasedAnimation(
                         animationSpec = animationRequest.transition.animationSpec(),
                         typeConverter = Float.VectorConverter,
-                        initialValue = 1f - initialValue,
+                        initialValue = startValue,
                         targetValue = 1f,
                     )
                 animationControl.animation = animation
+                animationControl.parentDelayMillis = delayMs
+                if (startValue != 0f) {
+                    animationControl.setInitialValue(startValue)
+                }
                 nextAnimations[animationRequest.animationId] =
                     SquooshAnimationRenderingInfo(
                         control = animationControl,
                         animation = animation,
                         action = animationRequest.action,
                         variant = animationRequest.variant,
-                        delayTimeMs = animationRequest.transition.delayMillis(),
+                        delayTimeMs = delayMs,
                     )
             } else {
                 // Update the control with one that knows about new nodes.
+                animationControl.animation = animationRenderingInfo.animation
+                animationControl.parentDelayMillis = animationRenderingInfo.delayTimeMs
+                if (animationRenderingInfo.animation.initialValue != 0f) {
+                    animationControl.setInitialValue(animationRenderingInfo.animation.initialValue)
+                }
                 animationRenderingInfo.control = animationControl
                 nextAnimations[animationRequest.animationId] = animationRenderingInfo
             }
@@ -600,7 +701,11 @@ fun SquooshRoot(
         // have a key in transitions...
         currentAnimations.clear()
         currentAnimations.putAll(nextAnimations)
+    } else {
+        currentAnimations.clear()
     }
+    val animatorDurationScale = rememberAnimatorDurationScale()
+    ambientController.syncTree(presentationRoot, animatorDurationScale)
 
     // The presentationRoot tree doesn't have any layout values. It has to copy them all
     // from the two trees it was based on.
@@ -724,6 +829,7 @@ fun SquooshRoot(
                         shaderBrushCache,
                         appContext = LocalContext.current,
                         scrollOffset,
+                        ambientController = ambientController,
                     )
                     .semantics {
                         sDocRenderStatus = DocRenderStatus.Rendered
@@ -747,6 +853,7 @@ fun SquooshRoot(
                     interactionScope,
                     variantTransitions,
                     scrollOffset,
+                    ambientController,
                 ),
             content = {
                 // Now render all of the children
@@ -1023,6 +1130,7 @@ private fun squooshLayoutMeasurePolicy(
     interactionScope: CoroutineScope,
     variantTransitions: SquooshVariantTransition,
     scrollOffset: State<Offset>,
+    ambientController: SquooshAmbientController,
 ): MeasurePolicy =
     object : MeasurePolicy {
         private fun subscribeIntrinsicMeasurables(measurables: List<IntrinsicMeasurable>) {
@@ -1143,14 +1251,32 @@ private fun squooshLayoutMeasurePolicy(
             // Only update animations if we need an animation job and don't
             // have one. The job itself, once running, will keep itself
             // up-to-date, and will eventually remove itself once complete.
-            val needsAnimationJob =
+            val hasActiveFinite =
                 interactionState.animations.isNotEmpty() ||
-                    variantTransitions.transitions.isNotEmpty()
-            if (!needsAnimationJob) return
+                    variantTransitions.transitions.isNotEmpty() ||
+                    ambientController.hasActiveFiniteAnimations()
+            val hasActiveInfinite = ambientController.hasActiveInfiniteAnimations()
+            val needsAnimationJob = hasActiveFinite || hasActiveInfinite
+            if (!needsAnimationJob) {
+                animationJob.animationJob?.cancel()
+                animationJob.animationJob = null
+                animationJob.isRunningInfiniteOnly = false
+                return
+            }
 
             val currentAnimationJob = animationJob.animationJob
             val hasAnimationJob = currentAnimationJob != null && currentAnimationJob.isActive
-            if (hasAnimationJob) return
+            if (hasAnimationJob) {
+                if (hasActiveFinite && animationJob.isRunningInfiniteOnly) {
+                    // A newly started finite animation must not wait behind a suspended
+                    // withInfiniteAnimationFrameNanos call under an InfiniteAnimationPolicy.
+                    currentAnimationJob.cancel()
+                    animationJob.animationJob = null
+                    animationJob.isRunningInfiniteOnly = false
+                } else {
+                    return
+                }
+            }
 
             // We need an animation job and don't have one, so let's launch one!
             animationJob.animationJob =
@@ -1163,50 +1289,54 @@ private fun squooshLayoutMeasurePolicy(
                     // We also complete transitions in this block, and that action does
                     // cause a recomposition via the subscription that SquooshRoot makes
                     // to the InteractionState's list of transitions.
-                    while (
-                        interactionState.animations.isNotEmpty() ||
-                            variantTransitions.transitions.isNotEmpty()
-                    ) {
-                        // withFrameNanos runs its closure outside of this recomposition
-                        // phase -- because the body of the code only changes mutable
-                        // state which is only used at render time, Compose only re-runs
-                        // the render block.
-                        withFrameNanos { frameTimeNanos ->
-                            val nanos = HashMap(animPlayTimeNanosState.value)
-                            val animsToRemove = HashSet<Int>()
-                            for ((id, anim) in currentAnimations) {
-                                // If we haven't started this animation yet, then start it
-                                // now.
-                                if (anim.startTimeNanos == 0L) {
-                                    anim.startTimeNanos =
-                                        frameTimeNanos + anim.delayTimeMs * 1000000
+                    runSquooshAnimationLoop(
+                        hasActiveFinite = {
+                            interactionState.animations.isNotEmpty() ||
+                                variantTransitions.transitions.isNotEmpty() ||
+                                ambientController.hasActiveFiniteAnimations()
+                        },
+                        hasActiveInfinite = { ambientController.hasActiveInfiniteAnimations() },
+                        onModeChanged = { infiniteOnly ->
+                            animationJob.isRunningInfiniteOnly = infiniteOnly
+                        },
+                    ) { frameTimeNanos ->
+                        if (ambientController.hasActiveAnimations()) {
+                            ambientController.tick(frameTimeNanos)
+                        }
+                        val nanos = HashMap(animPlayTimeNanosState.value)
+                        val animsToRemove = HashSet<Int>()
+                        for ((id, anim) in currentAnimations) {
+                            // If we haven't started this animation yet, then start it
+                            // now. (SquooshAnimationControl/SquooshAnimatedItem apply each
+                            // item's own delayMillis relative to startTimeNanos.)
+                            if (anim.startTimeNanos == 0L) {
+                                anim.startTimeNanos = frameTimeNanos
+                            }
+
+                            val playTimeNanos = frameTimeNanos - anim.startTimeNanos
+                            if (playTimeNanos < 0L) continue
+
+                            // Update the value in animPlayTimeNanosState with the current play
+                            // time
+                            nanos[id] = playTimeNanos
+
+                            // If the animation is complete, then we need to remove it
+                            // from the transitions list, and apply it to the base
+                            // interaction state.
+                            if (anim.control.isFinishedFromNanos(playTimeNanos)) {
+                                nanos.remove(id)
+                                if (anim.action != null) {
+                                    animsToRemove.add(id)
+                                    interactionState.squooshCompleteAnimatedAction(anim.action)
                                 }
-
-                                val playTimeNanos = frameTimeNanos - anim.startTimeNanos
-                                if (playTimeNanos < 0L) continue
-
-                                // Update the value in animPlayTimeNanosState with the current play
-                                // time
-                                nanos[id] = playTimeNanos
-
-                                // If the animation is complete, then we need to remove it
-                                // from the transitions list, and apply it to the base
-                                // interaction state.
-                                if (anim.control.isFinishedFromNanos(playTimeNanos)) {
-                                    nanos.remove(id)
-                                    if (anim.action != null) {
-                                        animsToRemove.add(id)
-                                        interactionState.squooshCompleteAnimatedAction(anim.action)
-                                    }
-                                    if (anim.variant != null) {
-                                        animsToRemove.add(id)
-                                        variantTransitions.completedAnimatedVariant(anim.variant)
-                                    }
+                                if (anim.variant != null) {
+                                    animsToRemove.add(id)
+                                    variantTransitions.completedAnimatedVariant(anim.variant)
                                 }
                             }
-                            for (id in animsToRemove) currentAnimations.remove(id)
-                            animPlayTimeNanosState.value = nanos
                         }
+                        for (id in animsToRemove) currentAnimations.remove(id)
+                        animPlayTimeNanosState.value = nanos
                     }
                 }
         }

@@ -85,12 +85,25 @@ internal fun Modifier.squooshRender(
     shaderBrushCache: ShaderBrushCache,
     appContext: Context,
     scrollOffset: State<Offset>,
+    ambientController: SquooshAmbientController? = null,
 ): Modifier =
     this.then(
         Modifier.drawWithContent {
             val parentNode = node.view
             computedPathCache.collect()
             val animPlayTimesMap = animPlayTimeNanosState.value
+            // Read ambient frame clock inside draw phase only to avoid forcing recomposition.
+            ambientController?.observeDrawFrame()
+            val activeTransitionLayoutIds =
+                if (animations.isEmpty()) {
+                    emptySet()
+                } else {
+                    HashSet<Int>().apply {
+                        for (transition in animations.values) {
+                            addAll(transition.control.targetLayoutIds())
+                        }
+                    }
+                }
             for ((id, transition) in animations) {
                 val animPlayTimeNanos = animPlayTimesMap[id]
                 if (animPlayTimeNanos == null) {
@@ -221,11 +234,19 @@ internal fun Modifier.squooshRender(
 
                                         // Draw the mask as DstIn
                                         drawContext.canvas.saveLayer(nodeSize.toRect(), dstInPaint)
-                                        translate(
-                                            pendingMask.computedLayout!!.left * density + leftInset,
-                                            pendingMask.computedLayout!!.top * density + topInset,
-                                        ) {
-                                            renderNode(pendingMask!!, newVariableState)
+                                        withAmbientSnapshot(
+                                            ambientController,
+                                            activeTransitionLayoutIds,
+                                            pendingMask,
+                                        ) { maskNode ->
+                                            maskNode.computedLayout?.let { maskLayout ->
+                                                translate(
+                                                    maskLayout.left * density + leftInset,
+                                                    maskLayout.top * density + topInset,
+                                                ) {
+                                                    renderNode(maskNode, newVariableState)
+                                                }
+                                            }
                                         }
 
                                         drawContext.canvas.restore()
@@ -245,16 +266,22 @@ internal fun Modifier.squooshRender(
 
                                     drawContext.canvas.saveLayer(nodeSize.toRect(), Paint())
                                 } else {
-                                    val childLayout = child.computedLayout
-                                    if (childLayout != null) {
-                                        translate(
-                                            childLayout.left * density + leftInset,
-                                            childLayout.top * density + topInset,
-                                        ) {
-                                            renderNode(child!!, newVariableState)
+                                    val targetChild = child
+                                    withAmbientSnapshot(
+                                        ambientController,
+                                        activeTransitionLayoutIds,
+                                        targetChild,
+                                    ) { drawnChild ->
+                                        drawnChild.computedLayout?.let { childLayout ->
+                                            translate(
+                                                childLayout.left * density + leftInset,
+                                                childLayout.top * density + topInset,
+                                            ) {
+                                                renderNode(drawnChild, newVariableState)
+                                            }
                                         }
                                     }
-                                    child = child.nextSibling
+                                    child = targetChild.nextSibling
                                 }
                             }
 
@@ -266,11 +293,19 @@ internal fun Modifier.squooshRender(
 
                                 // Draw the mask as DstIn
                                 drawContext.canvas.saveLayer(nodeSize.toRect(), dstInPaint)
-                                translate(
-                                    pendingMask.computedLayout!!.left * density + leftInset,
-                                    pendingMask.computedLayout!!.top * density + topInset,
-                                ) {
-                                    renderNode(pendingMask, newVariableState)
+                                withAmbientSnapshot(
+                                    ambientController,
+                                    activeTransitionLayoutIds,
+                                    pendingMask,
+                                ) { maskNode ->
+                                    maskNode.computedLayout?.let { maskLayout ->
+                                        translate(
+                                            maskLayout.left * density + leftInset,
+                                            maskLayout.top * density + topInset,
+                                        ) {
+                                            renderNode(maskNode, newVariableState)
+                                        }
+                                    }
                                 }
 
                                 drawContext.canvas.restore()
@@ -283,12 +318,34 @@ internal fun Modifier.squooshRender(
                     nodeRenderCount++
                     if (scroll) drawContext.canvas.restore()
                 }
-                renderNode(node, variableState)
+                withAmbientSnapshot(ambientController, activeTransitionLayoutIds, node) { rootNode
+                    ->
+                    renderNode(rootNode, variableState)
+                }
             }
             if (renderTime > 16)
                 Log.d(TAG, "$docName rendered $nodeRenderCount nodes in ${renderTime}ms")
         }
     )
+
+private inline fun withAmbientSnapshot(
+    controller: SquooshAmbientController?,
+    activeTransitionLayoutIds: Set<Int>,
+    target: SquooshResolvedNode,
+    block: (SquooshResolvedNode) -> Unit,
+) {
+    val snapshot =
+        if (controller != null && target.layoutId !in activeTransitionLayoutIds) {
+            controller.frameFor(target.layoutId)?.let { controller.applyForDraw(target, it) }
+        } else {
+            null
+        }
+    try {
+        block(target)
+    } finally {
+        snapshot?.restore(target)
+    }
+}
 
 @OptIn(ExperimentalTextApi::class)
 private fun squooshTextRender(

@@ -32,7 +32,12 @@
 
 use crate::tools::libdcf_info::{parse_dcf_info, DcfError};
 use clap::Parser;
+use dc_bundle::animationspec;
 use dc_bundle::definition_file::load_design_def;
+use dc_bundle::design_compose_definition::DesignComposeDefinition;
+use dc_bundle::reaction::{action, trigger};
+use dc_bundle::transition::{easing::Easing_type, transition::Transition_type};
+use dc_bundle::view::{view_data::View_data_type, View};
 use serde::Serialize;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -73,6 +78,9 @@ pub struct Args {
     pub node: Option<String>,
     #[clap(long)]
     pub varinfo: bool,
+    /// Print all animation sources (AnimationOverride, NodeAnimation, Reactions) per view
+    #[clap(long)]
+    pub animations: bool,
     // Output format as JSON
     #[clap(long)]
     pub json: bool,
@@ -147,6 +155,10 @@ pub fn dcf_info(args: Args) -> Result<(), ParseError> {
             }
         }
 
+        if args.animations {
+            format_animations_report(&doc, &mut writer)?;
+        }
+
         if let Some(node) = node {
             writeln!(writer, "Dumping file from node: {}:", node)?;
             if let Some(view) =
@@ -178,5 +190,409 @@ pub fn dcf_info(args: Args) -> Result<(), ParseError> {
         }
     }
 
+    Ok(())
+}
+
+#[derive(Default)]
+struct AnimationTally {
+    overrides: usize,
+    node_animations: usize,
+    reactions: usize,
+}
+
+fn format_proto_duration(d: Option<&protobuf::well_known_types::duration::Duration>) -> String {
+    match d {
+        Some(dur) => format!("{:.3}s", dur.seconds as f64 + dur.nanos as f64 / 1e9),
+        None => "0.000s".to_string(),
+    }
+}
+
+fn format_anim_easing(e: Option<&animationspec::Easing>) -> String {
+    use animationspec::easing::Type;
+    match e.and_then(|x| x.type_.as_ref()) {
+        Some(Type::Linear(_)) => "Linear".to_string(),
+        Some(Type::Hold(_)) => "Hold".to_string(),
+        Some(Type::Bezier(b)) => format!("Bezier({:.2},{:.2},{:.2},{:.2})", b.p0, b.p1, b.p2, b.p3),
+        Some(Type::Spring(s)) => {
+            format!(
+                "Spring(m={:.2},k={:.1},c={:.1},v0={:.1})",
+                s.mass, s.stiffness, s.damping, s.initial_velocity
+            )
+        }
+        None | Some(_) => "Default".to_string(),
+    }
+}
+
+fn format_repeat_type(r: Option<&animationspec::RepeatType>) -> String {
+    use animationspec::repeat_type::Type;
+    match r.and_then(|x| x.type_.as_ref()) {
+        Some(Type::NoRepeat(_)) => "NoRepeat".to_string(),
+        Some(Type::Repeat(n)) => format!("Repeat({n})"),
+        Some(Type::LoopForever(_)) => "LoopForever".to_string(),
+        None | Some(_) => "NoRepeat".to_string(),
+    }
+}
+
+fn format_direction(d: protobuf::EnumOrUnknown<animationspec::PlaybackDirection>) -> &'static str {
+    match d.enum_value() {
+        Ok(animationspec::PlaybackDirection::PLAYBACK_DIRECTION_REVERSE) => "Reverse",
+        Ok(animationspec::PlaybackDirection::PLAYBACK_DIRECTION_ALTERNATE) => "Alternate",
+        _ => "Normal",
+    }
+}
+
+fn format_trigger(t: protobuf::EnumOrUnknown<animationspec::AnimationTrigger>) -> &'static str {
+    match t.enum_value() {
+        Ok(animationspec::AnimationTrigger::ANIMATION_TRIGGER_ON_VISIBLE) => "OnVisible",
+        _ => "Unspecified",
+    }
+}
+
+fn format_anim_spec_summary(spec: &animationspec::AnimationSpec) -> String {
+    use animationspec::animations::Type;
+    let delay = format_proto_duration(spec.initial_delay.as_ref());
+    let anim_str = match spec.animation.as_ref().and_then(|a| a.type_.as_ref()) {
+        Some(Type::Smooth(s)) => format!(
+            "Smooth(dur={}, repeat={}, dir={}, easing={})",
+            format_proto_duration(s.duration.as_ref()),
+            format_repeat_type(s.repeat_type.as_ref()),
+            format_direction(s.direction),
+            format_anim_easing(s.easing.as_ref())
+        ),
+        Some(Type::KeyFrame(kf)) => format!(
+            "KeyFrame(steps={}, repeat={}, dir={})",
+            kf.steps.len(),
+            format_repeat_type(kf.repeat_type.as_ref()),
+            format_direction(kf.direction)
+        ),
+        None | Some(_) => "Default".to_string(),
+    };
+    let mut keys: Vec<&str> = spec.custom_keyframe_data.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    if keys.is_empty() {
+        format!("delay={delay}, {anim_str}")
+    } else {
+        format!("delay={delay}, {anim_str}, custom_keyframe_data=[{}]", keys.join(", "))
+    }
+}
+
+fn format_timelines_summary(
+    timelines: &std::collections::HashMap<String, animationspec::CustomTimeline>,
+) -> String {
+    let mut keys: Vec<&String> = timelines.keys().collect();
+    keys.sort();
+    let parts: Vec<String> = keys
+        .into_iter()
+        .map(|k| {
+            let tl = &timelines[k];
+            let easings: Vec<String> =
+                tl.keyframes.iter().map(|kf| format_anim_easing(kf.easing.as_ref())).collect();
+            format!(
+                "{k}({} kfs [{}], target={})",
+                tl.keyframes.len(),
+                easings.join(" -> "),
+                format_anim_easing(tl.target_easing.as_ref())
+            )
+        })
+        .collect();
+    parts.join("; ")
+}
+
+fn format_reaction_easing(e: Option<&dc_bundle::transition::Easing>) -> String {
+    match e.and_then(|x| x.easing_type.as_ref()) {
+        Some(Easing_type::Bezier(b)) => {
+            format!("Bezier({:.2},{:.2},{:.2},{:.2})", b.x1, b.y1, b.x2, b.y2)
+        }
+        Some(Easing_type::Spring(s)) => {
+            format!("Spring(m={:.2},k={:.1},c={:.1})", s.mass, s.stiffness, s.damping)
+        }
+        None | Some(_) => "Default".to_string(),
+    }
+}
+
+fn format_reaction_line(r: &dc_bundle::reaction::Reaction) -> String {
+    let trig = match r.trigger.as_ref().and_then(|t| t.trigger_type.as_ref()) {
+        Some(trigger::Trigger_type::Click(_)) => "ON_CLICK".to_string(),
+        Some(trigger::Trigger_type::Hover(_)) => "ON_HOVER".to_string(),
+        Some(trigger::Trigger_type::Press(_)) => "ON_PRESS".to_string(),
+        Some(trigger::Trigger_type::Drag(_)) => "ON_DRAG".to_string(),
+        Some(trigger::Trigger_type::KeyDown(_)) => "KEY_DOWN".to_string(),
+        Some(trigger::Trigger_type::AfterTimeout(t)) => format!("AFTER_TIMEOUT({:.3}s)", t.timeout),
+        Some(trigger::Trigger_type::MouseEnter(m)) => format!("MOUSE_ENTER({:.3}s)", m.delay),
+        Some(trigger::Trigger_type::MouseLeave(m)) => format!("MOUSE_LEAVE({:.3}s)", m.delay),
+        Some(trigger::Trigger_type::MouseUp(m)) => format!("MOUSE_UP({:.3}s)", m.delay),
+        Some(trigger::Trigger_type::MouseDown(m)) => format!("MOUSE_DOWN({:.3}s)", m.delay),
+        None | Some(_) => "UNKNOWN".to_string(),
+    };
+    let act = match r.action.as_ref().and_then(|a| a.action_type.as_ref()) {
+        Some(action::Action_type::Back(_)) => "BACK".to_string(),
+        Some(action::Action_type::Close(_)) => "CLOSE".to_string(),
+        Some(action::Action_type::Url(u)) => format!("URL({})", u.url),
+        Some(action::Action_type::Node(n)) => {
+            let nav = n.navigation.enum_value_or_default();
+            let dest = n.destination_id.as_deref().unwrap_or("<none>");
+            let trans = match n.transition.as_ref().and_then(|t| t.transition_type.as_ref()) {
+                Some(Transition_type::SmartAnimate(sa)) => format!(
+                    "SmartAnimate(dur={:.3}s, easing={})",
+                    sa.duration,
+                    format_reaction_easing(sa.easing.as_ref())
+                ),
+                Some(Transition_type::Dissolve(d)) => format!("Dissolve(dur={:.3}s)", d.duration),
+                Some(Transition_type::MoveIn(m)) => format!("MoveIn(dur={:.3}s)", m.duration),
+                Some(Transition_type::MoveOut(m)) => format!("MoveOut(dur={:.3}s)", m.duration),
+                Some(Transition_type::Push(p)) => format!("Push(dur={:.3}s)", p.duration),
+                Some(Transition_type::SlideIn(s)) => format!("SlideIn(dur={:.3}s)", s.duration),
+                Some(Transition_type::SlideOut(s)) => format!("SlideOut(dur={:.3}s)", s.duration),
+                Some(Transition_type::ScrollAnimate(s)) => {
+                    format!("ScrollAnimate(dur={:.3}s)", s.duration)
+                }
+                None | Some(_) => "Instant".to_string(),
+            };
+            format!("{nav:?} -> {dest} [{trans}]")
+        }
+        None | Some(_) => "NONE".to_string(),
+    };
+    format!("{trig} => {act}")
+}
+
+fn normalize_variant_name_for_report(name: &str) -> String {
+    let mut parts: Vec<String> = name
+        .split(',')
+        .map(|p| {
+            let trimmed = p.trim();
+            if let Some((k, v)) = trimmed.split_once('=') {
+                format!("{}={}", k.trim(), v.trim())
+            } else {
+                trimmed.to_string()
+            }
+        })
+        .filter(|p| !p.is_empty())
+        .collect();
+    parts.sort();
+    parts.join(",")
+}
+
+fn collect_rest_smart_animate_pairs(
+    doc: &DesignComposeDefinition,
+) -> std::collections::HashSet<(String, String)> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut variant_id_to_name: HashMap<String, String> = HashMap::new();
+    for (encoded_query, view) in &doc.views {
+        if let Ok(dc_bundle::definition::NodeQuery::NodeVariant(vname, _)) =
+            dc_bundle::definition::NodeQuery::decode(encoded_query)
+        {
+            variant_id_to_name.insert(view.id.clone(), normalize_variant_name_for_report(&vname));
+        }
+    }
+
+    fn walk_reactions(
+        view: &View,
+        from_variant: &str,
+        variant_id_to_name: &HashMap<String, String>,
+        pairs: &mut HashSet<(String, String)>,
+    ) {
+        for r in &view.reactions {
+            let is_reversible = matches!(
+                r.trigger.as_ref().and_then(|t| t.trigger_type.as_ref()),
+                Some(trigger::Trigger_type::Hover(_)) | Some(trigger::Trigger_type::Press(_))
+            );
+            if let Some(action::Action_type::Node(n)) =
+                r.action.as_ref().and_then(|a| a.action_type.as_ref())
+            {
+                if n.navigation.enum_value() == Ok(action::node::Navigation::NAVIGATION_CHANGE_TO)
+                    && matches!(
+                        n.transition.as_ref().and_then(|t| t.transition_type.as_ref()),
+                        Some(Transition_type::SmartAnimate(_))
+                    )
+                {
+                    if let Some(dest_id) = n.destination_id.as_deref() {
+                        if let Some(to_variant) = variant_id_to_name.get(dest_id) {
+                            pairs.insert((from_variant.to_string(), to_variant.clone()));
+                            if is_reversible {
+                                pairs.insert((to_variant.clone(), from_variant.to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(View_data_type::Container(c)) =
+            view.data.as_ref().and_then(|d| d.view_data_type.as_ref())
+        {
+            for child in &c.children {
+                walk_reactions(child, from_variant, variant_id_to_name, pairs);
+            }
+        }
+    }
+
+    let mut pairs = HashSet::new();
+    for (encoded_query, view) in &doc.views {
+        if let Ok(dc_bundle::definition::NodeQuery::NodeVariant(vname, _)) =
+            dc_bundle::definition::NodeQuery::decode(encoded_query)
+        {
+            let norm = normalize_variant_name_for_report(&vname);
+            walk_reactions(view, &norm, &variant_id_to_name, &mut pairs);
+        }
+    }
+    pairs
+}
+
+fn classify_transition_provenance(
+    t: &animationspec::TransitionSpec,
+    rest_pairs: &std::collections::HashSet<(String, String)>,
+) -> &'static str {
+    let pair = (
+        normalize_variant_name_for_report(&t.source_variant),
+        normalize_variant_name_for_report(&t.target_variant),
+    );
+    let matches_rest_pair = rest_pairs.contains(&pair);
+    let has_plugin_only_fields = t.animation_name != "Default"
+        || !t.timelines.is_empty()
+        || t.spec.as_ref().is_some_and(|s| {
+            !s.custom_keyframe_data.is_empty()
+                || s.interrupt_type.is_some()
+                || s.initial_delay.as_ref().is_some_and(|d| d.seconds != 0 || d.nanos != 0)
+        });
+    if matches_rest_pair && !has_plugin_only_fields {
+        "REST Smart Animate"
+    } else if matches_rest_pair {
+        "Plugin Override (coexists/shadows REST)"
+    } else {
+        "Plugin Override"
+    }
+}
+
+fn print_view_animations(
+    view: &View,
+    path: &str,
+    writer: &mut dyn Write,
+    tally: &mut AnimationTally,
+    rest_pairs: &std::collections::HashSet<(String, String)>,
+) -> Result<(), ParseError> {
+    let ns = view.style.as_ref().and_then(|s| s.node_style.as_ref());
+    let anim_override = ns.and_then(|s| s.animation_override.as_ref());
+    let node_animations = ns.map(|s| s.node_animations.as_slice()).unwrap_or(&[]);
+    let has_reactions = !view.reactions.is_empty();
+
+    if anim_override.is_some() || !node_animations.is_empty() || has_reactions {
+        writeln!(writer, "  Node: {path} (id={}, name={:?})", view.id, view.name)?;
+    }
+
+    if let Some(ovr) = anim_override {
+        tally.overrides += 1;
+        use animationspec::animation_override::Animation_override;
+        match ovr.animation_override.as_ref() {
+            Some(Animation_override::DisableAnimations(_)) => {
+                writeln!(writer, "    [Override] DisableAnimations (source=Plugin Override)")?;
+            }
+            Some(Animation_override::NoOverride(_)) => {
+                writeln!(writer, "    [Override] NoOverride (Default reset)")?;
+            }
+            Some(Animation_override::Custom(spec)) => {
+                writeln!(
+                    writer,
+                    "    [Override] Custom (source=Plugin Override): {}",
+                    format_anim_spec_summary(spec)
+                )?;
+            }
+            Some(Animation_override::Matrix(matrix)) => {
+                writeln!(
+                    writer,
+                    "    [Override] Matrix: default_spec={}, transitions={}",
+                    matrix
+                        .default_spec
+                        .as_ref()
+                        .map(format_anim_spec_summary)
+                        .unwrap_or_else(|| "None".to_string()),
+                    matrix.transitions.len()
+                )?;
+                for t in &matrix.transitions {
+                    let provenance = classify_transition_provenance(t, rest_pairs);
+                    let spec_str = t
+                        .spec
+                        .as_ref()
+                        .map(format_anim_spec_summary)
+                        .unwrap_or_else(|| "None".to_string());
+                    let tl_str = if t.timelines.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", timelines=[{}]", format_timelines_summary(&t.timelines))
+                    };
+                    writeln!(
+                        writer,
+                        "      - {} -> {} [{}] [source={}]: {}{}",
+                        t.source_variant,
+                        t.target_variant,
+                        t.animation_name,
+                        provenance,
+                        spec_str,
+                        tl_str
+                    )?;
+                }
+            }
+            None | Some(_) => {}
+        }
+    }
+
+    if !node_animations.is_empty() {
+        tally.node_animations += 1;
+        for (idx, anim) in node_animations.iter().enumerate() {
+            writeln!(
+                writer,
+                "    [NodeAnimation #{idx}] trigger={}, direction={}, dur={}, delay={}, repeat={}, pivot=({:.2},{:.2}), source_hash={}, source_file_version={}, timelines=[{}]",
+                format_trigger(anim.trigger),
+                format_direction(anim.direction),
+                format_proto_duration(anim.duration.as_ref()),
+                format_proto_duration(anim.initial_delay.as_ref()),
+                format_repeat_type(anim.repeat_type.as_ref()),
+                anim.pivot_x.unwrap_or(0.5),
+                anim.pivot_y.unwrap_or(0.5),
+                anim.source_hash.as_deref().unwrap_or("none"),
+                anim.source_file_version.as_deref().unwrap_or("none"),
+                format_timelines_summary(&anim.timelines)
+            )?;
+        }
+    }
+
+    if has_reactions {
+        tally.reactions += 1;
+        writeln!(writer, "    [Reactions] count={}", view.reactions.len())?;
+        for r in &view.reactions {
+            writeln!(writer, "      - {}", format_reaction_line(r))?;
+        }
+    }
+
+    if let Some(View_data_type::Container(c)) =
+        view.data.as_ref().and_then(|d| d.view_data_type.as_ref())
+    {
+        for child in &c.children {
+            let child_path = format!("{path}/{}", child.name);
+            print_view_animations(child, &child_path, writer, tally, rest_pairs)?;
+        }
+    }
+    Ok(())
+}
+
+/// Writes a structured breakdown of all 3 animation sources across every view in `doc`.
+pub fn format_animations_report(
+    doc: &DesignComposeDefinition,
+    writer: &mut dyn Write,
+) -> Result<(), ParseError> {
+    let mut tally = AnimationTally::default();
+    let rest_pairs = collect_rest_smart_animate_pairs(doc);
+    writeln!(writer, "Animations Report:")?;
+    let mut keys: Vec<&String> = doc.views.keys().collect();
+    keys.sort();
+    for key in keys {
+        let view = &doc.views[key];
+        let root_path = format!("[{key}] {}", view.name);
+        print_view_animations(view, &root_path, writer, &mut tally, &rest_pairs)?;
+    }
+    writeln!(
+        writer,
+        "Total views with AnimationOverride={}, NodeAnimation={}, Reactions={}",
+        tally.overrides, tally.node_animations, tally.reactions
+    )?;
     Ok(())
 }

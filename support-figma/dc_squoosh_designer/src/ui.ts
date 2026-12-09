@@ -106,6 +106,30 @@ class AnimationUI {
     this.controlPanel.on("reset", () =>
       parent.postMessage({ pluginMessage: { type: "reset-data" } }, "*"),
     );
+    this.controlPanel.on("import-motion", (payload: unknown) => {
+      const { mode, repeatType, direction } = payload as {
+        mode: string;
+        repeatType: string;
+        direction: string;
+      };
+      parent.postMessage(
+        {
+          pluginMessage: {
+            type: "import-motion",
+            mode,
+            repeatType,
+            direction,
+          },
+        },
+        "*",
+      );
+    });
+    this.controlPanel.on("clear-ambient-motion", () =>
+      parent.postMessage(
+        { pluginMessage: { type: "clear-ambient-motion" } },
+        "*",
+      ),
+    );
     this.controlPanel.on("ping", () => {
       parent.postMessage({ pluginMessage: { type: "ping" } }, "*");
     });
@@ -701,6 +725,10 @@ class AnimationUI {
       }
       case "preview-update-complete": {
         this.playbackController.acknowledgePreviewUpdate();
+        break;
+      }
+      case "motion-import-result": {
+        this.controlPanel.setMotionStatus(pluginMessage.summary || "");
         break;
       }
     }

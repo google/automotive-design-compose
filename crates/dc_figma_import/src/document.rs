@@ -4260,4 +4260,412 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn unified_three_source_dcf_roundtrip() {
+        use crate::reaction_schema::{EasingJson as ReactionEasingJson, SpringJson, TriggerJson};
+        use dc_bundle::animationspec::animation_override::Animation_override;
+        use dc_bundle::animationspec::animations::Type as AnimType;
+        use dc_bundle::animationspec::easing::Type as EasingType;
+        use dc_bundle::animationspec::repeat_type::Type as RepeatTypeProto;
+        use dc_bundle::animationspec::{AnimationTrigger, PlaybackDirection};
+        use dc_bundle::definition::NodeQuery;
+        use dc_bundle::definition_file::{load_design_def, save_design_def};
+        use dc_bundle::design_compose_definition::{
+            DesignComposeDefinition, DesignComposeDefinitionHeader,
+        };
+        use dc_squoosh_animation::{
+            AnimatableProperty, AnimationTrigger as ParsedTrigger, KeyframeValue,
+            ParsedNodeAnimation, PlaybackDirection as ParsedDirection, RepeatMode,
+        };
+        use std::time::Duration as StdDuration;
+
+        fn with_node_anim_plugin(
+            mut node: figma_schema::Node,
+            json_str: &str,
+        ) -> figma_schema::Node {
+            node.shared_plugin_data
+                .entry("designcompose".to_string())
+                .or_default()
+                .insert("squoosh_ambient".to_string(), json_str.to_string());
+            node
+        }
+
+        // Source 1 (dc_squoosh_designer matrix) + Source 2 (REST prototype interactions)
+        // + Source 3 (Figma Motion keyframe timelines via squoosh_ambient) in one document.
+        let squoosh_matrix = serde_json::json!({
+            "default_spec": smooth_json_spec(300),
+            "transitions": [
+                {
+                    "from": "State=Idle",
+                    "to": "State=Active",
+                    "name": "AlertPop",
+                    "spec": smooth_json_spec(500)
+                }
+            ]
+        })
+        .to_string();
+
+        let node_anim_json = serde_json::json!({
+            "duration": { "secs": 1, "nanos": 0 },
+            "initial_delay": { "secs": 0, "nanos": 0 },
+            "repeat_type": "LoopForever",
+            "direction": "Alternate",
+            "trigger": "OnVisible",
+            "pivot": { "x": 0.5, "y": 0.5 },
+            "source_hash": "fnv1a64:v1:1234567890abcdef",
+            "source_file_version": "spike-1",
+            "timelines": {
+                "translateX": {
+                    "target_easing": "Linear",
+                    "keyframes": [
+                        { "fraction": 0.0, "value_json": -20.0, "easing": "Linear" },
+                        { "fraction": 0.5, "value_json": 0.0, "easing": "Hold" },
+                        {
+                            "fraction": 1.0,
+                            "value_json": 20.0,
+                            "easing": {
+                                "Spring": {
+                                    "mass": 1.0,
+                                    "stiffness": 220.0,
+                                    "damping": 22.0,
+                                    "initial_velocity": 0.0
+                                }
+                            }
+                        }
+                    ]
+                },
+                "opacity": {
+                    "target_easing": "Linear",
+                    "keyframes": [
+                        { "fraction": 0.0, "value_json": 0.25, "easing": "Linear" },
+                        {
+                            "fraction": 1.0,
+                            "value_json": 1.0,
+                            "easing": { "Bezier": { "p0": 0.42, "p1": 0.0, "p2": 0.58, "p3": 1.0 } }
+                        }
+                    ]
+                },
+                "scaleX": {
+                    "target_easing": "Linear",
+                    "keyframes": [
+                        { "fraction": 0.0, "value_json": 0.9, "easing": "Linear" },
+                        { "fraction": 1.0, "value_json": 1.1, "easing": "EaseInOut" }
+                    ]
+                }
+            }
+        })
+        .to_string();
+
+        let page_children = vec![
+            test_frame(
+                "10:0",
+                "#Main",
+                vec![test_instance(
+                    "10:1",
+                    "#ClusterCard",
+                    "20:2",
+                    vec![test_frame("I10:1;20:21", "ShimmerBand", vec![])],
+                )],
+            ),
+            with_squoosh(
+                test_component_set(
+                    "20:0",
+                    "ClusterCard",
+                    vec![
+                        with_interactions(
+                            test_component("20:1", "State=Idle", vec![]),
+                            vec![smart_animate_change_to_with_easing(
+                                TriggerJson::OnPress,
+                                "20:2",
+                                ReactionEasingJson::CustomSpring {
+                                    spring: SpringJson {
+                                        mass: 1.0,
+                                        stiffness: 300.0,
+                                        damping: 20.0,
+                                    },
+                                },
+                                0.45,
+                            )],
+                        ),
+                        test_component(
+                            "20:2",
+                            "State=Active",
+                            vec![with_node_anim_plugin(
+                                test_frame("20:21", "ShimmerBand", vec![]),
+                                &node_anim_json,
+                            )],
+                        ),
+                    ],
+                ),
+                &squoosh_matrix,
+            ),
+        ];
+
+        let mut doc = make_test_document(test_file_response(
+            "Unified 3-Source Motion Spike",
+            page_children,
+            &[],
+            &[],
+        ));
+        let mut errors = Vec::new();
+        let views = doc
+            .nodes(&vec![NodeQuery::name("#Main")], &vec![], &mut errors, HiddenNodePolicy::Skip)
+            .expect("Document::nodes must succeed");
+        assert!(errors.is_empty(), "Unexpected conversion errors: {errors:?}");
+
+        let dc_def = DesignComposeDefinition::new_with_details(
+            views,
+            doc.encoded_image_map(),
+            doc.component_sets().clone(),
+            doc.build_variable_map(),
+        );
+        let header = DesignComposeDefinitionHeader::current(
+            "2026-12-07T00:00:00Z".to_string(),
+            "Unified 3-Source Motion Spike".to_string(),
+            "spike-1".to_string(),
+            "spike_motion_3source".to_string(),
+        );
+
+        let tmp_dir = tempfile::tempdir().expect("tempdir");
+        let tmp_dcf = tmp_dir.path().join("unified_3source_spike.dcf");
+        save_design_def(&tmp_dcf, &header, &dc_def).expect("save_design_def must succeed");
+        if let Some(out_path) = std::env::var_os("DC_WRITE_SPIKE_DCF") {
+            let out_path = std::path::PathBuf::from(out_path);
+            if let Some(parent) = out_path.parent() {
+                std::fs::create_dir_all(parent).expect("create spike dcf parent dir");
+            }
+            save_design_def(&out_path, &header, &dc_def)
+                .expect("write DC_WRITE_SPIKE_DCF artifact");
+        }
+
+        let (loaded_header, loaded_doc) =
+            load_design_def(&tmp_dcf).expect("load_design_def must succeed");
+        assert_eq!(loaded_header.id, "spike_motion_3source");
+
+        let reloaded_views = loaded_doc.views().expect("views decode");
+        let cs_view = reloaded_views.get(&NodeQuery::component_set("ClusterCard")).unwrap();
+        let idle_view =
+            reloaded_views.get(&NodeQuery::variant("State=Idle", "ClusterCard")).unwrap();
+        let active_view =
+            reloaded_views.get(&NodeQuery::variant("State=Active", "ClusterCard")).unwrap();
+        let main_view = reloaded_views.get(&NodeQuery::name("#Main")).unwrap();
+        let card_inst = main_view.find_view_by_id("10:1").unwrap();
+
+        // Verify Sources 1 + 2 coexist inside merged AnimationMatrix without overwriting each other.
+        for view in [cs_view, idle_view, active_view, card_inst] {
+            let Some(Animation_override::Matrix(matrix)) = view_animation_override(view) else {
+                panic!("Expected AnimationOverride::Matrix on {}", view.name);
+            };
+            assert!(matrix.default_spec.is_some());
+            assert_eq!(
+                matrix.transitions.len(),
+                3,
+                "Expected plugin 'AlertPop' plus REST forward/reverse 'Default' transitions on {}: {:?}",
+                view.name,
+                matrix
+                    .transitions
+                    .iter()
+                    .map(|t| (&t.source_variant, &t.target_variant, &t.animation_name))
+                    .collect::<Vec<_>>()
+            );
+
+            let alert_pop = matrix
+                .transitions
+                .iter()
+                .find(|t| {
+                    t.source_variant == "State=Idle"
+                        && t.target_variant == "State=Active"
+                        && t.animation_name == "AlertPop"
+                })
+                .expect("Plugin named transition 'AlertPop' must survive REST merge");
+            let Some(AnimType::Smooth(pop_smooth)) =
+                alert_pop.spec.as_ref().unwrap().animation.as_ref().unwrap().type_.as_ref()
+            else {
+                panic!("Expected Smooth for AlertPop");
+            };
+            assert_eq!(pop_smooth.duration.as_ref().unwrap().nanos, 500_000_000);
+
+            let rest_default = matrix
+                .transitions
+                .iter()
+                .find(|t| {
+                    t.source_variant == "State=Idle"
+                        && t.target_variant == "State=Active"
+                        && t.animation_name == "Default"
+                })
+                .expect("REST transition 'Default' must survive alongside named plugin transition");
+            assert!(
+                matrix.transitions.iter().any(|t| {
+                    t.source_variant == "State=Active"
+                        && t.target_variant == "State=Idle"
+                        && t.animation_name == "Default"
+                }),
+                "Reversible OnPress REST return transition must also be present"
+            );
+            let Some(AnimType::Smooth(rest_smooth)) =
+                rest_default.spec.as_ref().unwrap().animation.as_ref().unwrap().type_.as_ref()
+            else {
+                panic!("Expected Smooth for REST transition");
+            };
+            assert_eq!(rest_smooth.duration.as_ref().unwrap().nanos, 450_000_000);
+            assert!(matches!(
+                rest_smooth.easing.as_ref().unwrap().type_.as_ref().unwrap(),
+                EasingType::Spring(s)
+                    if (s.mass - 1.0).abs() < 1e-4
+                        && (s.stiffness - 300.0).abs() < 1e-4
+                        && (s.damping - 20.0).abs() < 1e-4
+            ));
+        }
+
+        // Verify Source 2 View.reactions preserved on State=Idle variant.
+        assert_eq!(idle_view.reactions.len(), 1);
+        assert!(idle_view.reactions[0].trigger.is_some());
+        assert!(idle_view.reactions[0].action.is_some());
+
+        // Verify Source 3 NodeAnimation is preserved on both template variant child and #Main instance child.
+        let shimmer_template = active_view.find_view_by_id("20:21").unwrap();
+        let shimmer_inst = card_inst.find_view_by_id("I10:1;20:21").unwrap();
+        for shimmer in [shimmer_template, shimmer_inst] {
+            assert!(
+                view_animation_override(shimmer).is_none(),
+                "NodeAnimation on child must not clobber animation_override"
+            );
+            assert_eq!(shimmer.style().node_style().node_animations.len(), 1);
+            let anim_proto = &shimmer.style().node_style().node_animations[0];
+            assert!(matches!(
+                anim_proto.repeat_type.as_ref().unwrap().type_.as_ref().unwrap(),
+                RepeatTypeProto::LoopForever(_)
+            ));
+            assert_eq!(
+                anim_proto.direction.enum_value(),
+                Ok(PlaybackDirection::PLAYBACK_DIRECTION_ALTERNATE)
+            );
+            assert_eq!(
+                anim_proto.trigger.enum_value(),
+                Ok(AnimationTrigger::ANIMATION_TRIGGER_ON_VISIBLE)
+            );
+            assert_eq!(anim_proto.source_hash.as_deref(), Some("fnv1a64:v1:1234567890abcdef"));
+            assert_eq!(anim_proto.source_file_version.as_deref(), Some("spike-1"));
+
+            let parsed = ParsedNodeAnimation::from(anim_proto.clone());
+            assert!((parsed.duration_secs - 1.0).abs() < 1e-6);
+            assert_eq!(parsed.repeat_mode, RepeatMode::LoopForever);
+            assert_eq!(parsed.direction, ParsedDirection::Alternate);
+            assert_eq!(parsed.trigger, ParsedTrigger::OnVisible);
+
+            let tx0 = parsed.evaluate_property(
+                &AnimatableProperty::TranslateX,
+                &KeyframeValue::Scalar(0.0),
+                StdDuration::ZERO,
+            );
+            assert_eq!(tx0, Some(KeyframeValue::Scalar(-20.0)));
+
+            // Segment [0.0, 0.5) has kf2.easing = Hold, so forward t=0.25 stays pinned at -20.0.
+            let tx25 = parsed.evaluate_property(
+                &AnimatableProperty::TranslateX,
+                &KeyframeValue::Scalar(0.0),
+                StdDuration::from_millis(250),
+            );
+            assert_eq!(tx25, Some(KeyframeValue::Scalar(-20.0)));
+
+            // At t=0.5, value snaps to 0.0; at t=0.75 (Spring segment), progress enters (0.0, 20.0+].
+            let tx50 = parsed.evaluate_property(
+                &AnimatableProperty::TranslateX,
+                &KeyframeValue::Scalar(0.0),
+                StdDuration::from_millis(500),
+            );
+            assert_eq!(tx50, Some(KeyframeValue::Scalar(0.0)));
+
+            let Some(KeyframeValue::Scalar(tx75)) = parsed.evaluate_property(
+                &AnimatableProperty::TranslateX,
+                &KeyframeValue::Scalar(0.0),
+                StdDuration::from_millis(750),
+            ) else {
+                panic!("Expected Scalar at t=0.75");
+            };
+            assert!(tx75 > 0.0, "Spring segment at t=0.75 must advance above 0.0, got {tx75}");
+
+            let tx100 = parsed.evaluate_property(
+                &AnimatableProperty::TranslateX,
+                &KeyframeValue::Scalar(0.0),
+                StdDuration::from_secs(1),
+            );
+            assert_eq!(tx100, Some(KeyframeValue::Scalar(20.0)));
+
+            // Alternate reverse half-cycle at t=1.5 -> fraction=0.5 with is_reverse=true -> Hold segment (0.0, 0.5] holds 0.0.
+            let tx150 = parsed.evaluate_property(
+                &AnimatableProperty::TranslateX,
+                &KeyframeValue::Scalar(0.0),
+                StdDuration::from_millis(1500),
+            );
+            assert_eq!(tx150, Some(KeyframeValue::Scalar(0.0)));
+
+            // Reverse half-cycle at t=1.75 -> fraction=0.25 with is_reverse=true -> Hold segment (0.0, 0.5] holds higher-fraction kf2 (0.0)!
+            let tx175 = parsed.evaluate_property(
+                &AnimatableProperty::TranslateX,
+                &KeyframeValue::Scalar(0.0),
+                StdDuration::from_millis(1750),
+            );
+            assert_eq!(tx175, Some(KeyframeValue::Scalar(0.0)));
+
+            let Some(KeyframeValue::Scalar(op50)) = parsed.evaluate_property(
+                &AnimatableProperty::Opacity,
+                &KeyframeValue::Scalar(1.0),
+                StdDuration::from_millis(500),
+            ) else {
+                panic!("Expected Opacity scalar");
+            };
+            assert!(
+                (op50 - 0.625).abs() < 1e-4,
+                "Symmetric ease-in-out at 0.5 should be ~0.625, got {op50}"
+            );
+
+            let Some(KeyframeValue::Scalar(sx100)) = parsed.evaluate_property(
+                &AnimatableProperty::ScaleX,
+                &KeyframeValue::Scalar(1.0),
+                StdDuration::from_secs(1),
+            ) else {
+                panic!("Expected ScaleX scalar");
+            };
+            assert!((sx100 - 1.1).abs() < 1e-5);
+        }
+
+        #[cfg(feature = "dcf_info")]
+        {
+            let mut report = Vec::new();
+            crate::tools::dcf_info::format_animations_report(&loaded_doc, &mut report)
+                .expect("format_animations_report must succeed");
+            let report_str = String::from_utf8(report).expect("utf-8 report");
+            assert!(report_str.contains("[Override]"), "Report missing [Override]:\n{report_str}");
+            assert!(
+                report_str.contains("[source=REST Smart Animate]"),
+                "Report missing REST provenance:\n{report_str}"
+            );
+            assert!(
+                report_str.contains("[source=Plugin Override"),
+                "Report missing Plugin Override provenance:\n{report_str}"
+            );
+            assert!(
+                report_str.contains("[NodeAnimation #0]"),
+                "Report missing [NodeAnimation]:\n{report_str}"
+            );
+            assert!(
+                report_str.contains("trigger=OnVisible, direction=Alternate"),
+                "Report missing trigger/direction:\n{report_str}"
+            );
+            assert!(
+                report_str.contains("source_hash=fnv1a64:v1:1234567890abcdef"),
+                "Report missing source_hash:\n{report_str}"
+            );
+            assert!(
+                report_str.contains("source_file_version=spike-1"),
+                "Report missing source_file_version:\n{report_str}"
+            );
+            assert!(
+                report_str.contains("[Reactions]"),
+                "Report missing [Reactions]:\n{report_str}"
+            );
+        }
+    }
 }

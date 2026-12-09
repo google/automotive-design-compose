@@ -268,6 +268,7 @@ dependencies = [
  "clap",
  "dc_bundle",
  "dc_layout",
+ "dc_squoosh_animation",
  "env_logger",
  "futures",
  "image",

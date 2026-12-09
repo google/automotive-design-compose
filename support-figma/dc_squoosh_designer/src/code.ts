@@ -45,6 +45,19 @@ import {
   updateFigmaPreview,
   tagOriginalNodeId,
 } from "./plugin/preview";
+import {
+  applyNodeAnimationToNode,
+  checkMotionStaleness,
+  extractMotionFromNodeTree,
+  mergeMotionEntryIntoSquooshJson,
+  MOTION_STALE_STATUS_MESSAGE,
+} from "./plugin/motion_extractor";
+import {
+  DcPlaybackDirectionJson,
+  DcRepeatTypeJson,
+  MotionCapableNode,
+  MotionImportMode,
+} from "./plugin/motion_types";
 let hasSavedSize = false;
 let windowSize = { width: PREFERRED_WIDTH, height: PREFERRED_HEIGHT };
 
@@ -211,6 +224,26 @@ async function updateSelection() {
   }
 
   const selection = figma.currentPage.selection;
+
+  // Report staleness status if any selected node's live Motion tracks diverged from squoosh_ambient.
+  let staleDetected = false;
+  for (const selected of selection) {
+    const staleness = checkMotionStaleness(
+      selected as unknown as MotionCapableNode,
+    );
+    if (staleness.isStale) {
+      staleDetected = true;
+      break;
+    }
+  }
+  if (staleDetected) {
+    figma.ui.postMessage({
+      type: "motion-import-result",
+      count: 0,
+      warnings: [],
+      summary: MOTION_STALE_STATUS_MESSAGE,
+    });
+  }
 
   // Check if selection is inside the preview frame
   if (animationNodeId && selection.length > 0) {
@@ -601,6 +634,170 @@ async function updateSelection() {
             }
           }
         })();
+      }
+      if (msg.type === "import-motion") {
+        (async () => {
+          const selection = figma.currentPage.selection;
+          if (selection.length === 0) {
+            const summary = "Select a node or variant to import Figma Motion";
+            figma.notify(summary);
+            figma.ui.postMessage({
+              type: "motion-import-result",
+              count: 0,
+              warnings: [],
+              summary,
+            });
+            return;
+          }
+
+          const mode: MotionImportMode =
+            msg.mode === "entry" ? "entry" : "ambient";
+          const repeatType: DcRepeatTypeJson =
+            msg.repeatType === "NoRepeat" ? "NoRepeat" : "LoopForever";
+          const direction: DcPlaybackDirectionJson =
+            msg.direction === "Reverse" || msg.direction === "Alternate"
+              ? msg.direction
+              : "Normal";
+
+          let importedCount = 0;
+          let apiSeen = false;
+          const allWarnings: Array<{
+            nodeId: string;
+            nodeName: string;
+            property: string;
+            reason: string;
+          }> = [];
+
+          for (const node of selection) {
+            const { items, warnings, apiAvailable } = extractMotionFromNodeTree(
+              node as unknown as MotionCapableNode,
+              { repeatType, direction },
+            );
+            apiSeen = apiSeen || apiAvailable;
+            allWarnings.push(...warnings);
+
+            if (mode === "ambient") {
+              for (const item of items) {
+                applyNodeAnimationToNode(item.node, item.nodeAnimation);
+                importedCount += 1;
+              }
+            } else {
+              const { componentSet, singleComponent } =
+                await resolveComponentContext(node);
+              const fallbackVariant =
+                node.type === "COMPONENT"
+                  ? node
+                  : singleComponent
+                    ? singleComponent
+                    : componentSet && node.type === "COMPONENT_SET"
+                      ? null
+                      : null;
+
+              for (const item of items) {
+                const targetVariant =
+                  item.node.type === "COMPONENT" && item.node.setSharedPluginData
+                    ? item.node
+                    : fallbackVariant
+                      ? (fallbackVariant as unknown as MotionCapableNode)
+                      : null;
+                if (!targetVariant || !targetVariant.setSharedPluginData) {
+                  allWarnings.push({
+                    nodeId: item.nodeId,
+                    nodeName: item.nodeName,
+                    property: "entry",
+                    reason:
+                      "Entry (*->V) mode requires a Component or Variant selection",
+                  });
+                  continue;
+                }
+                const existing = targetVariant.getSharedPluginData
+                  ? targetVariant.getSharedPluginData(
+                      "designcompose",
+                      "squoosh",
+                    )
+                  : "";
+                const merged = mergeMotionEntryIntoSquooshJson(
+                  existing,
+                  targetVariant.name,
+                  item.nodeAnimation,
+                  {
+                    replaceExistingWildcard:
+                      msg.replaceExistingWildcard === true,
+                  },
+                );
+                for (const w of merged.warnings) {
+                  allWarnings.push({
+                    nodeId: item.nodeId,
+                    nodeName: item.nodeName,
+                    property: "entry",
+                    reason: w,
+                  });
+                }
+                if (merged.collisionDetected && !merged.replacedExisting) {
+                  continue;
+                }
+                targetVariant.setSharedPluginData(
+                  "designcompose",
+                  "squoosh",
+                  merged.json,
+                );
+                importedCount += 1;
+              }
+            }
+          }
+
+          const warnSuffix =
+            allWarnings.length > 0
+              ? ` (${allWarnings.length} warning${allWarnings.length === 1 ? "" : "s"})`
+              : "";
+          const summary =
+            importedCount > 0
+              ? `Imported ${importedCount} Motion timeline${importedCount === 1 ? "" : "s"} [${mode}]${warnSuffix}`
+              : apiSeen
+                ? `No supported Figma Motion keyframes found on selection${warnSuffix}`
+                : "Figma Motion API not present on selection (requires Figma Motion beta)";
+
+          figma.notify(summary);
+          figma.ui.postMessage({
+            type: "motion-import-result",
+            count: importedCount,
+            warnings: allWarnings,
+            summary,
+          });
+          if (importedCount > 0) {
+            updateSelection();
+          }
+        })();
+      }
+      if (msg.type === "clear-ambient-motion") {
+        const selection = figma.currentPage.selection;
+        let cleared = 0;
+        const clearRecursive = (n: SceneNode) => {
+          const existing = n.getSharedPluginData(
+            "designcompose",
+            "squoosh_ambient",
+          );
+          if (existing) {
+            n.setSharedPluginData("designcompose", "squoosh_ambient", "");
+            cleared += 1;
+          }
+          if ("children" in n) {
+            for (const child of n.children) {
+              clearRecursive(child);
+            }
+          }
+        };
+        for (const node of selection) {
+          clearRecursive(node);
+        }
+        const summary = `Cleared squoosh_ambient on ${cleared} node${cleared === 1 ? "" : "s"}`;
+        figma.notify(summary);
+        figma.ui.postMessage({
+          type: "motion-import-result",
+          count: cleared,
+          warnings: [],
+          summary,
+        });
       }
       if (msg.type === "update-node-transform") {
         (async () => {

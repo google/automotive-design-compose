@@ -41,19 +41,150 @@ pub struct BezierCurve {
     pub p3: f32,
 }
 
-/// Defines the easing of an animation. This can be a predefined curve
-/// or a custom cubic bezier curve. This corresponds to the "Easing" dropdown
-/// in the plugin UI.
+/// Minimum allowed viscous damping coefficient at import time (matches `SpringCurve` proto docs
+/// to prevent undamped oscillation).
+pub const MIN_IMPORT_SPRING_DAMPING: f32 = 1e-4;
+
+/// Shared single-source-of-truth validator for spring curve parameters across REST Smart Animate,
+/// raw plugin spring JSON, and bounce/duration spring conversion.
+///
+/// Enforces finite `mass > 0`, finite `stiffness > 0`, finite `damping > 1e-4`, and finite
+/// `initial_velocity`.
+pub fn validate_spring_params(
+    mass: f32,
+    stiffness: f32,
+    damping: f32,
+    initial_velocity: f32,
+    context: &str,
+) -> Result<(f32, f32, f32, f32), String> {
+    if !mass.is_finite() || mass <= 0.0 {
+        return Err(format!(
+            "Invalid spring mass {} in {} (must be finite and > 0)",
+            mass, context
+        ));
+    }
+    if !stiffness.is_finite() || stiffness <= 0.0 {
+        return Err(format!(
+            "Invalid spring stiffness {} in {} (must be finite and > 0)",
+            stiffness, context
+        ));
+    }
+    if !damping.is_finite() || damping <= MIN_IMPORT_SPRING_DAMPING {
+        return Err(format!(
+            "Invalid spring damping {} in {} (must be finite and > {})",
+            damping, context, MIN_IMPORT_SPRING_DAMPING
+        ));
+    }
+    if !initial_velocity.is_finite() {
+        return Err(format!(
+            "Invalid spring initial_velocity {} in {} (must be finite)",
+            initial_velocity, context
+        ));
+    }
+    Ok((mass, stiffness, damping, initial_velocity))
+}
+
+/// Defines a damped spring curve for custom easing.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct SpringCurveJson {
+    pub mass: f32,
+    pub stiffness: f32,
+    pub damping: f32,
+    pub initial_velocity: f32,
+    /// Optional Figma normalized bounce in `[0.0, 1.0)` when raw stiffness/damping are omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounce: Option<f32>,
+    /// Optional duration in seconds paired with `bounce` when deriving physical spring constants.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<f32>,
+}
+
+impl Default for SpringCurveJson {
+    fn default() -> Self {
+        Self {
+            mass: 1.0,
+            stiffness: 100.0,
+            damping: 15.0,
+            initial_velocity: 0.0,
+            bounce: None,
+            duration_secs: None,
+        }
+    }
+}
+
+impl SpringCurveJson {
+    /// Resolves and validates `(mass, stiffness, damping, initial_velocity)` via
+    /// `validate_spring_params`, converting `(bounce, duration_secs)` when `bounce` is provided.
+    pub fn resolve_and_validate(&self, context: &str) -> Result<(f32, f32, f32, f32), String> {
+        if let Some(bounce) = self.bounce {
+            if !bounce.is_finite() || !(0.0..1.0).contains(&bounce) {
+                return Err(format!(
+                    "Invalid spring bounce {} in {} (must be finite and in [0.0, 1.0))",
+                    bounce, context
+                ));
+            }
+            let dur = self.duration_secs.unwrap_or(0.5);
+            if !dur.is_finite() || dur <= 0.0 {
+                return Err(format!(
+                    "Invalid spring duration_secs {} in {} (must be finite and > 0)",
+                    dur, context
+                ));
+            }
+            if !self.mass.is_finite() || self.mass <= 0.0 {
+                return Err(format!(
+                    "Invalid spring mass {} in {} (must be finite and > 0)",
+                    self.mass, context
+                ));
+            }
+            let m = self.mass as f64;
+            let omega = std::f64::consts::TAU / (dur as f64);
+            let k = omega * omega * m;
+            let zeta = 1.0 - (bounce as f64);
+            let c = 2.0 * zeta * (k * m).sqrt();
+            return validate_spring_params(
+                m as f32,
+                k as f32,
+                c as f32,
+                self.initial_velocity,
+                context,
+            );
+        }
+        validate_spring_params(
+            self.mass,
+            self.stiffness,
+            self.damping,
+            self.initial_velocity,
+            context,
+        )
+    }
+}
+
+/// Validates any easing specification (currently enforcing spring parameter invariants).
+pub fn validate_easing(easing: &Easing, context: &str) -> Result<(), String> {
+    if let Easing::Spring { spring } = easing {
+        spring.resolve_and_validate(context)?;
+    }
+    Ok(())
+}
+
+/// Defines the easing of an animation. This can be a predefined curve,
+/// a custom cubic bezier curve, or a spring curve.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
 pub enum Easing {
-    /// A predefined easing curve, like "Linear", "EaseIn", etc.
+    /// A predefined easing curve, like "Linear", "EaseIn", "Hold", etc.
     String(String),
     /// A custom cubic bezier curve, selected when "Custom Bezier" is chosen.
     Bezier {
         /// The bezier curve definition.
         #[serde(rename = "Bezier")]
         bezier: BezierCurve,
+    },
+    /// A damped spring easing curve.
+    Spring {
+        #[serde(rename = "Spring")]
+        spring: SpringCurveJson,
     },
 }
 
@@ -94,6 +225,18 @@ impl Default for RepeatType {
     }
 }
 
+/// Playback direction across cycles, orthogonal to `RepeatType`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PlaybackDirectionJson {
+    #[default]
+    #[serde(alias = "normal", alias = "NORMAL", alias = "PLAYBACK_DIRECTION_NORMAL")]
+    Normal,
+    #[serde(alias = "reverse", alias = "REVERSE", alias = "PLAYBACK_DIRECTION_REVERSE")]
+    Reverse,
+    #[serde(alias = "alternate", alias = "ALTERNATE", alias = "PLAYBACK_DIRECTION_ALTERNATE")]
+    Alternate,
+}
+
 /// Defines a smooth animation between two values.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
@@ -104,6 +247,8 @@ pub struct SmoothAnimation {
     pub repeat_type: RepeatType,
     /// The easing curve to use for the animation.
     pub easing: Easing,
+    /// Playback direction across cycles (defaults to Normal).
+    pub direction: PlaybackDirectionJson,
 }
 
 /// Defines an animation composed of multiple keyframes.
@@ -114,6 +259,8 @@ pub struct KeyFrameAnimation {
     pub steps: Vec<KeyFrame>,
     /// The repetition behavior of the animation.
     pub repeat_type: RepeatType,
+    /// Playback direction across cycles (defaults to Normal).
+    pub direction: PlaybackDirectionJson,
 }
 
 /// Represents one of two types of animations, corresponding to the "Animation Type"
@@ -271,6 +418,28 @@ pub struct AnimationMatrixJson {
     pub custom_keyframe_data: std::collections::HashMap<String, CustomTimeline>,
 }
 
+impl AnimationSpec {
+    /// Validates easings and custom keyframe timelines in this specification.
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(smooth) = &self.animation.smooth {
+            validate_easing(&smooth.easing, "SmoothAnimation")?;
+        }
+        for (prop_name, timeline) in self.timelines.iter().chain(self.custom_keyframe_data.iter()) {
+            validate_easing(&timeline.target_easing, prop_name)?;
+            for keyframe in &timeline.keyframes {
+                if !keyframe.fraction.is_finite() || !(0.0..=1.0).contains(&keyframe.fraction) {
+                    return Err(format!(
+                        "Keyframe fraction {} for property '{}' is out of range [0.0, 1.0]",
+                        keyframe.fraction, prop_name
+                    ));
+                }
+                validate_easing(&keyframe.easing, prop_name)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl TransitionSpecJson {
     /// Validates the transition spec fields.
     pub fn validate(&self) -> Result<(), String> {
@@ -281,14 +450,19 @@ impl TransitionSpecJson {
                 "TransitionSpec 'from' and 'to' cannot both be wildcards (* -> *)".to_string()
             );
         }
+        if let Some(spec) = &self.spec {
+            spec.validate()?;
+        }
         for (prop_name, timeline) in self.timelines.iter().chain(self.custom_keyframe_data.iter()) {
+            validate_easing(&timeline.target_easing, prop_name)?;
             for keyframe in &timeline.keyframes {
-                if !(0.0..=1.0).contains(&keyframe.fraction) {
+                if !keyframe.fraction.is_finite() || !(0.0..=1.0).contains(&keyframe.fraction) {
                     return Err(format!(
                         "Keyframe fraction {} for property '{}' is out of range [0.0, 1.0]",
                         keyframe.fraction, prop_name
                     ));
                 }
+                validate_easing(&keyframe.easing, prop_name)?;
             }
         }
         Ok(())
@@ -298,6 +472,9 @@ impl TransitionSpecJson {
 impl AnimationMatrixJson {
     /// Validates the animation matrix structure and all transition specs.
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(default_spec) = &self.default_spec {
+            default_spec.validate().map_err(|e| format!("default_spec invalid: {}", e))?;
+        }
         for (idx, transition) in self.transitions.iter().enumerate() {
             transition.validate().map_err(|e| format!("Transition [{}] invalid: {}", idx, e))?;
         }
@@ -328,6 +505,7 @@ impl AnimationOverrideJson {
     /// Validates the animation override.
     pub fn validate(&self) -> Result<(), String> {
         match self {
+            AnimationOverrideJson::Custom(spec) => spec.validate(),
             AnimationOverrideJson::Matrix(matrix) => matrix.validate(),
             _ => Ok(()),
         }
@@ -880,5 +1058,31 @@ mod tests {
         } else {
             unreachable!("Expected Matrix");
         }
+    }
+
+    #[test]
+    fn test_validate_spring_params_and_bounce_conversion() {
+        assert!(validate_spring_params(1.0, 100.0, 15.0, 0.0, "test").is_ok());
+        assert!(validate_spring_params(0.0, 100.0, 15.0, 0.0, "test").is_err());
+        assert!(validate_spring_params(1.0, 0.0, 15.0, 0.0, "test").is_err());
+        assert!(validate_spring_params(1.0, 100.0, 1e-4, 0.0, "test").is_err());
+        assert!(validate_spring_params(1.0, 100.0, 0.0, 0.0, "test").is_err());
+        assert!(validate_spring_params(1.0, 100.0, 15.0, f32::NAN, "test").is_err());
+
+        let bounce_spring =
+            SpringCurveJson { bounce: Some(0.25), duration_secs: Some(0.5), ..Default::default() };
+        let (m, k, c, v0) = bounce_spring.resolve_and_validate("bounce").unwrap();
+        assert_eq!(m, 1.0);
+        assert!(k > 100.0);
+        assert!(c > MIN_IMPORT_SPRING_DAMPING);
+        assert_eq!(v0, 0.0);
+
+        let bad_bounce =
+            SpringCurveJson { bounce: Some(1.0), duration_secs: Some(0.5), ..Default::default() };
+        assert!(bad_bounce.resolve_and_validate("bad_bounce").is_err());
+
+        let bad_duration =
+            SpringCurveJson { bounce: Some(0.2), duration_secs: Some(0.0), ..Default::default() };
+        assert!(bad_duration.resolve_and_validate("bad_dur").is_err());
     }
 }

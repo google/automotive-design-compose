@@ -28,3 +28,6 @@ serde = { version = "1.0", features = ["derive"] }
 dc_bundle.workspace = true
 thiserror = "1.0"
 log.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

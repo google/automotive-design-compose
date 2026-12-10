@@ -17,10 +17,11 @@
 //! The protobuf structs are generated from `animations.proto`.
 
 use crate::animation_spec_schema::{
-    AnimationMatrixJson, AnimationOverrideJson, AnimationSpec as AnimationSpecJson,
-    Animations as AnimationsJson, BezierCurve as BezierCurveJson,
-    CustomKeyframe as CustomKeyframeJson, CustomTimeline as CustomTimelineJson, Duration,
-    Easing as EasingJson, KeyFrame as KeyFrameJson, KeyFrameAnimation as KeyFrameAnimationJson,
+    validate_spring_params, AnimationMatrixJson, AnimationOverrideJson,
+    AnimationSpec as AnimationSpecJson, Animations as AnimationsJson,
+    BezierCurve as BezierCurveJson, CustomKeyframe as CustomKeyframeJson,
+    CustomTimeline as CustomTimelineJson, Duration, Easing as EasingJson, KeyFrame as KeyFrameJson,
+    KeyFrameAnimation as KeyFrameAnimationJson, PlaybackDirectionJson,
     RepeatType as RepeatTypeJson, SmoothAnimation as SmoothAnimationJson, StopType as StopTypeJson,
     TransitionSpecJson,
 };
@@ -32,8 +33,8 @@ use crate::HiddenNodePolicy;
 use dc_bundle::animationspec;
 use dc_bundle::animationspec::{
     animation_override, animations, easing, repeat_type, stop_type, AnimationSpec, Animations,
-    BezierCurve, CustomKeyframe, CustomTimeline, Easing, KeyFrame, KeyFrameAnimation, RepeatType,
-    SmoothAnimation, StopType,
+    BezierCurve, CustomKeyframe, CustomTimeline, Easing, KeyFrame, KeyFrameAnimation,
+    PlaybackDirection, RepeatType, SmoothAnimation, SpringCurve, StopType,
 };
 use dc_bundle::transition::easing::Easing_type;
 use dc_bundle::view::view_data::View_data_type;
@@ -350,6 +351,16 @@ impl From<AnimationsJson> for Animations {
     }
 }
 
+impl From<PlaybackDirectionJson> for PlaybackDirection {
+    fn from(json: PlaybackDirectionJson) -> Self {
+        match json {
+            PlaybackDirectionJson::Normal => PlaybackDirection::PLAYBACK_DIRECTION_NORMAL,
+            PlaybackDirectionJson::Reverse => PlaybackDirection::PLAYBACK_DIRECTION_REVERSE,
+            PlaybackDirectionJson::Alternate => PlaybackDirection::PLAYBACK_DIRECTION_ALTERNATE,
+        }
+    }
+}
+
 /// Converts from the JSON `SmoothAnimationJson` to the protobuf `SmoothAnimation`.
 impl From<SmoothAnimationJson> for SmoothAnimation {
     fn from(json: SmoothAnimationJson) -> Self {
@@ -357,6 +368,7 @@ impl From<SmoothAnimationJson> for SmoothAnimation {
             duration: Some(json.duration.into()).into(),
             repeat_type: Some(json.repeat_type.into()).into(),
             easing: Some(json.easing.into()).into(),
+            direction: PlaybackDirection::from(json.direction).into(),
             ..Default::default()
         }
     }
@@ -368,6 +380,7 @@ impl From<KeyFrameAnimationJson> for KeyFrameAnimation {
         KeyFrameAnimation {
             steps: json.steps.into_iter().map(|x| x.into()).collect(),
             repeat_type: Some(json.repeat_type.into()).into(),
+            direction: PlaybackDirection::from(json.direction).into(),
             ..Default::default()
         }
     }
@@ -421,54 +434,81 @@ impl From<EasingJson> for Easing {
                     easing.type_ = Some(easing::Type::Linear(
                         ::protobuf::well_known_types::empty::Empty::new(),
                     ));
+                } else if s_norm == "hold" {
+                    easing.type_ =
+                        Some(easing::Type::Hold(::protobuf::well_known_types::empty::Empty::new()));
                 } else if s_norm == "easein" {
-                    easing.type_ = Some(easing::Type::Bezier(Default::default()));
-                    if let Some(easing::Type::Bezier(ref mut b)) = easing.type_ {
-                        b.p0 = 0.42;
-                        b.p1 = 0.0;
-                        b.p2 = 1.0;
-                        b.p3 = 1.0;
-                    }
+                    easing.type_ = Some(easing::Type::Bezier(BezierCurve {
+                        p0: 0.42,
+                        p1: 0.0,
+                        p2: 1.0,
+                        p3: 1.0,
+                        ..Default::default()
+                    }));
                 } else if s_norm == "easeout" {
-                    easing.type_ = Some(easing::Type::Bezier(Default::default()));
-                    if let Some(easing::Type::Bezier(ref mut b)) = easing.type_ {
-                        b.p0 = 0.0;
-                        b.p1 = 0.0;
-                        b.p2 = 0.58;
-                        b.p3 = 1.0;
-                    }
+                    easing.type_ = Some(easing::Type::Bezier(BezierCurve {
+                        p0: 0.0,
+                        p1: 0.0,
+                        p2: 0.58,
+                        p3: 1.0,
+                        ..Default::default()
+                    }));
                 } else if s_norm == "easeinout" || s_norm == "easeinandout" {
-                    easing.type_ = Some(easing::Type::Bezier(Default::default()));
-                    if let Some(easing::Type::Bezier(ref mut b)) = easing.type_ {
-                        b.p0 = 0.42;
-                        b.p1 = 0.0;
-                        b.p2 = 0.58;
-                        b.p3 = 1.0;
-                    }
+                    easing.type_ = Some(easing::Type::Bezier(BezierCurve {
+                        p0: 0.42,
+                        p1: 0.0,
+                        p2: 0.58,
+                        p3: 1.0,
+                        ..Default::default()
+                    }));
                 } else if s_norm == "easeincubic" {
-                    easing.type_ = Some(easing::Type::Bezier(Default::default()));
-                    if let Some(easing::Type::Bezier(ref mut b)) = easing.type_ {
-                        b.p0 = 0.32;
-                        b.p1 = 0.0;
-                        b.p2 = 0.67;
-                        b.p3 = 0.0;
-                    }
+                    easing.type_ = Some(easing::Type::Bezier(BezierCurve {
+                        p0: 0.32,
+                        p1: 0.0,
+                        p2: 0.67,
+                        p3: 0.0,
+                        ..Default::default()
+                    }));
                 } else if s_norm == "easeoutcubic" {
-                    easing.type_ = Some(easing::Type::Bezier(Default::default()));
-                    if let Some(easing::Type::Bezier(ref mut b)) = easing.type_ {
-                        b.p0 = 0.33;
-                        b.p1 = 1.0;
-                        b.p2 = 0.68;
-                        b.p3 = 1.0;
-                    }
+                    easing.type_ = Some(easing::Type::Bezier(BezierCurve {
+                        p0: 0.33,
+                        p1: 1.0,
+                        p2: 0.68,
+                        p3: 1.0,
+                        ..Default::default()
+                    }));
                 } else if s_norm == "easeinoutcubic" {
-                    easing.type_ = Some(easing::Type::Bezier(Default::default()));
-                    if let Some(easing::Type::Bezier(ref mut b)) = easing.type_ {
-                        b.p0 = 0.645;
-                        b.p1 = 0.045;
-                        b.p2 = 0.355;
-                        b.p3 = 1.0;
-                    }
+                    easing.type_ = Some(easing::Type::Bezier(BezierCurve {
+                        p0: 0.645,
+                        p1: 0.045,
+                        p2: 0.355,
+                        p3: 1.0,
+                        ..Default::default()
+                    }));
+                } else if s_norm == "easeinback" {
+                    easing.type_ = Some(easing::Type::Bezier(BezierCurve {
+                        p0: 0.36,
+                        p1: 0.0,
+                        p2: 0.66,
+                        p3: -0.56,
+                        ..Default::default()
+                    }));
+                } else if s_norm == "easeoutback" {
+                    easing.type_ = Some(easing::Type::Bezier(BezierCurve {
+                        p0: 0.34,
+                        p1: 1.56,
+                        p2: 0.64,
+                        p3: 1.0,
+                        ..Default::default()
+                    }));
+                } else if s_norm == "easeinandoutback" || s_norm == "easeinoutback" {
+                    easing.type_ = Some(easing::Type::Bezier(BezierCurve {
+                        p0: 0.68,
+                        p1: -0.6,
+                        p2: 0.32,
+                        p3: 1.6,
+                        ..Default::default()
+                    }));
                 } else {
                     // Default to linear if entirely unknown Token
                     easing.type_ = Some(easing::Type::Linear(
@@ -479,6 +519,26 @@ impl From<EasingJson> for Easing {
             EasingJson::Bezier { bezier: b } => {
                 easing.type_ = Some(easing::Type::Bezier(b.into()));
             }
+            EasingJson::Spring { spring: s } => match s.resolve_and_validate("plugin EasingJson") {
+                Ok((mass, stiffness, damping, initial_velocity)) => {
+                    easing.type_ = Some(easing::Type::Spring(SpringCurve {
+                        mass,
+                        stiffness,
+                        damping,
+                        initial_velocity,
+                        ..Default::default()
+                    }));
+                }
+                Err(err) => {
+                    log::warn!(
+                        "Figma Import: Rejecting invalid plugin spring easing ({}); falling back to Linear",
+                        err
+                    );
+                    easing.type_ = Some(easing::Type::Linear(
+                        ::protobuf::well_known_types::empty::Empty::new(),
+                    ));
+                }
+            },
         }
         easing
     }
@@ -529,9 +589,9 @@ impl From<Duration> for ::protobuf::well_known_types::duration::Duration {
 
 /// Converts a `reaction_schema::EasingJson` to a protobuf `animationspec::Easing`.
 ///
-/// Since `animationspec::Easing` supports only `Linear` and cubic `BezierCurve`, Figma spring
-/// presets (`Gentle`, `Quick`, `Bouncy`, `Slow`, `CustomSpring`) are approximated with a smooth
-/// ease-out cubic bezier curve so `SMART_ANIMATE` transitions still animate instead of snapping.
+/// Figma REST spring presets (`Gentle`, `Quick`, `Bouncy`, `Slow`, `CustomSpring`) are validated
+/// through the shared `validate_spring_params` validator and encoded directly as `SpringCurve`,
+/// falling back to `Linear` with a warning when physical spring invariants are violated.
 pub(crate) fn easing_json_to_anim_easing(easing_json: &ReactionEasingJson) -> Easing {
     let easing_type: Easing_type = easing_json.clone().into();
     let mut anim_easing = Easing::new();
@@ -550,18 +610,34 @@ pub(crate) fn easing_json_to_anim_easing(easing_json: &ReactionEasingJson) -> Ea
                 }));
             }
         }
-        Easing_type::Spring(_) => {
-            log::debug!(
-                "Approximating Figma spring easing {:?} with ease-out cubic bezier for TransitionSpec",
-                easing_json
-            );
-            anim_easing.type_ = Some(easing::Type::Bezier(BezierCurve {
-                p0: 0.22,
-                p1: 1.0,
-                p2: 0.36,
-                p3: 1.0,
-                ..Default::default()
-            }));
+        Easing_type::Spring(s) => {
+            match validate_spring_params(
+                s.mass,
+                s.stiffness,
+                s.damping,
+                0.0,
+                "REST Smart Animate spring",
+            ) {
+                Ok((mass, stiffness, damping, initial_velocity)) => {
+                    anim_easing.type_ = Some(easing::Type::Spring(SpringCurve {
+                        mass,
+                        stiffness,
+                        damping,
+                        initial_velocity,
+                        ..Default::default()
+                    }));
+                }
+                Err(err) => {
+                    log::warn!(
+                        "Figma Import: Rejecting invalid Figma REST Smart Animate spring ({:?}): {}; falling back to Linear",
+                        easing_json,
+                        err
+                    );
+                    anim_easing.type_ = Some(easing::Type::Linear(
+                        ::protobuf::well_known_types::empty::Empty::new(),
+                    ));
+                }
+            }
         }
         _ => {
             anim_easing.type_ =
@@ -815,9 +891,60 @@ pub(crate) fn parse_squoosh_plugin_override(
     node.animation_override.as_ref().map(|o| AnimationOverride::from(o).into())
 }
 
+/// Returns every `(source_variant, target_variant)` pair in `rest_matrix` that is shadowed by an
+/// explicit higher-precedence plugin `AnimationOverride` (`DisableAnimations`, `Custom`, or a
+/// `Matrix` rule on the same `(source_variant, target_variant)` pair).
+pub(crate) fn find_shadowed_rest_pairs(
+    plugin_override: &animationspec::AnimationOverride,
+    rest_matrix: &animationspec::AnimationMatrix,
+) -> Vec<(String, String)> {
+    match plugin_override.animation_override.as_ref() {
+        Some(animation_override::Animation_override::DisableAnimations(_))
+        | Some(animation_override::Animation_override::Custom(_)) => rest_matrix
+            .transitions
+            .iter()
+            .map(|t| (t.source_variant.clone(), t.target_variant.clone()))
+            .collect(),
+        Some(animation_override::Animation_override::Matrix(existing)) => {
+            let existing_pairs: HashSet<(&str, &str)> = existing
+                .transitions
+                .iter()
+                .map(|t| (t.source_variant.as_str(), t.target_variant.as_str()))
+                .collect();
+            rest_matrix
+                .transitions
+                .iter()
+                .filter(|t| {
+                    existing_pairs.contains(&(t.source_variant.as_str(), t.target_variant.as_str()))
+                })
+                .map(|t| (t.source_variant.clone(), t.target_variant.clone()))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn warn_shadowed_rest_transitions(
+    owner_label: &str,
+    plugin_override: Option<&animationspec::AnimationOverride>,
+    rest_matrix: &animationspec::AnimationMatrix,
+) {
+    let Some(ovr) = plugin_override else {
+        return;
+    };
+    for (from, to) in find_shadowed_rest_pairs(ovr, rest_matrix) {
+        log::warn!(
+            "Figma Import: Plugin animation override on '{}' shadows Figma REST Smart Animate reaction ({} -> {})",
+            owner_label,
+            from,
+            to
+        );
+    }
+}
+
 /// Merges a lower-precedence `AnimationMatrix` into an optional `AnimationOverride` without
 /// overriding explicit `DisableAnimations`, `Custom`, unrecognized variants, existing
-/// `default_spec`, or existing `(source_variant, target_variant)` matrix pairs.
+/// `default_spec`, or existing `(source_variant, target_variant, animation_name)` tuples.
 fn merge_matrix_into_override(
     target: &mut Option<animationspec::AnimationOverride>,
     lower_matrix: &animationspec::AnimationMatrix,
@@ -832,13 +959,19 @@ fn merge_matrix_into_override(
             if existing.default_spec.is_none() && lower_matrix.default_spec.is_some() {
                 existing.default_spec = lower_matrix.default_spec.clone();
             }
-            let existing_pairs: HashSet<(String, String)> = existing
+            let existing_keys: HashSet<(String, String, String)> = existing
                 .transitions
                 .iter()
-                .map(|t| (t.source_variant.clone(), t.target_variant.clone()))
+                .map(|t| {
+                    (t.source_variant.clone(), t.target_variant.clone(), t.animation_name.clone())
+                })
                 .collect();
             for t in &lower_matrix.transitions {
-                if !existing_pairs.contains(&(t.source_variant.clone(), t.target_variant.clone())) {
+                if !existing_keys.contains(&(
+                    t.source_variant.clone(),
+                    t.target_variant.clone(),
+                    t.animation_name.clone(),
+                )) {
                     existing.transitions.push(t.clone());
                 }
             }
@@ -963,6 +1096,11 @@ impl<'a> AnimationOverridePropagator<'a> {
         let mut effective = merge_override_tiers(variant_override, cs_override.as_ref());
 
         if let Some(matrix) = self.get_or_synthesize_matrix(cs_node) {
+            warn_shadowed_rest_transitions(
+                &format!("{} ({})", cs_node.name, variant_id),
+                effective.as_ref(),
+                &matrix,
+            );
             merge_matrix_into_override(&mut effective, &matrix);
         }
 
@@ -1046,6 +1184,15 @@ impl<'a> AnimationOverridePropagator<'a> {
         let explicit = self.resolve_explicit_or_template_override(view);
         if let Some(comp_id) = comp_id {
             if let Some(cs_node) = self.component_id_index.get(comp_id).copied() {
+                if explicit.as_ref().is_some_and(is_explicit_animation_override) {
+                    if let Some(rest_matrix) = self.get_or_synthesize_matrix(cs_node) {
+                        warn_shadowed_rest_transitions(
+                            &format!("{} ({})", view.name, view.id),
+                            explicit.as_ref(),
+                            &rest_matrix,
+                        );
+                    }
+                }
                 let lower = self.resolve_effective_variant_override(comp_id, cs_node);
                 return merge_override_tiers(explicit, lower.as_ref());
             }
@@ -1060,6 +1207,11 @@ impl<'a> AnimationOverridePropagator<'a> {
         {
             let mut effective = explicit;
             if let Some(matrix) = self.get_or_synthesize_matrix(cs_node) {
+                warn_shadowed_rest_transitions(
+                    &format!("{} ({})", cs_node.name, cs_node.id),
+                    effective.as_ref(),
+                    &matrix,
+                );
                 merge_matrix_into_override(&mut effective, &matrix);
             }
             return effective;
@@ -1606,6 +1758,7 @@ mod tests {
             duration: Duration { secs: 2, nanos: 0.0 },
             repeat_type: RepeatTypeJson::String("LoopForever".to_string()),
             easing: EasingJson::String("Linear".to_string()),
+            direction: PlaybackDirectionJson::Alternate,
         };
         let proto_smooth: SmoothAnimation = json_smooth.into();
         assert_eq!(proto_smooth.duration.get_or_default().seconds, 2);
@@ -1618,6 +1771,10 @@ mod tests {
             proto_smooth.easing.get_or_default().type_,
             Some(easing::Type::Linear(_))
         ));
+        assert_eq!(
+            proto_smooth.direction.enum_value(),
+            Ok(PlaybackDirection::PLAYBACK_DIRECTION_ALTERNATE)
+        );
     }
 
     #[test]
@@ -1625,6 +1782,7 @@ mod tests {
         let json_keyframe = KeyFrameAnimationJson {
             steps: vec![KeyFrameJson::default()],
             repeat_type: RepeatTypeJson::Repeat { repeat: 3 },
+            direction: PlaybackDirectionJson::Reverse,
         };
         let proto_keyframe: KeyFrameAnimation = json_keyframe.into();
         assert_eq!(proto_keyframe.steps.len(), 1);
@@ -1632,6 +1790,10 @@ mod tests {
             proto_keyframe.repeat_type.get_or_default().type_,
             Some(repeat_type::Type::Repeat(3))
         ));
+        assert_eq!(
+            proto_keyframe.direction.enum_value(),
+            Ok(PlaybackDirection::PLAYBACK_DIRECTION_REVERSE)
+        );
     }
 
     #[test]
@@ -1910,27 +2072,48 @@ mod tests {
         }
 
         let spring_variants = [
-            ReactionEasingJson::Gentle,
-            ReactionEasingJson::Quick,
-            ReactionEasingJson::Bouncy,
-            ReactionEasingJson::Slow,
-            ReactionEasingJson::CustomSpring {
-                spring: SpringJson { mass: 1.0, stiffness: 220.0, damping: 18.0 },
-            },
+            (ReactionEasingJson::Gentle, (1.0_f32, 100.0_f32, 15.0_f32)),
+            (ReactionEasingJson::Quick, (1.0, 300.0, 20.0)),
+            (ReactionEasingJson::Bouncy, (1.0, 600.0, 15.0)),
+            (ReactionEasingJson::Slow, (1.0, 80.0, 20.0)),
+            (
+                ReactionEasingJson::CustomSpring {
+                    spring: SpringJson { mass: 1.0, stiffness: 220.0, damping: 18.0 },
+                },
+                (1.0, 220.0, 18.0),
+            ),
         ];
-        for variant in spring_variants {
+        for (variant, (mass, stiffness, damping)) in spring_variants {
             let converted = easing_json_to_anim_easing(&variant);
             match converted.type_ {
-                Some(easing::Type::Bezier(b)) => {
-                    assert!((b.p0 - 0.22).abs() < 1e-6);
-                    assert!((b.p1 - 1.0).abs() < 1e-6);
-                    assert!((b.p2 - 0.36).abs() < 1e-6);
-                    assert!((b.p3 - 1.0).abs() < 1e-6);
+                Some(easing::Type::Spring(s)) => {
+                    assert!((s.mass - mass).abs() < 1e-6);
+                    assert!((s.stiffness - stiffness).abs() < 1e-6);
+                    assert!((s.damping - damping).abs() < 1e-6);
+                    assert!((s.initial_velocity - 0.0).abs() < 1e-6);
                 }
                 other => {
-                    panic!("Expected ease-out Bezier for spring {:?}, got {:?}", variant, other)
+                    panic!("Expected SpringCurve for spring {:?}, got {:?}", variant, other)
                 }
             }
+        }
+
+        // Invalid REST CustomSpring parameters (undamped / non-positive / non-finite) fall back to Linear.
+        for bad_spring in [
+            SpringJson { mass: 0.0, stiffness: 200.0, damping: 15.0 },
+            SpringJson { mass: 1.0, stiffness: -10.0, damping: 15.0 },
+            SpringJson { mass: 1.0, stiffness: 200.0, damping: 1e-4 },
+            SpringJson { mass: 1.0, stiffness: 200.0, damping: 0.0 },
+            SpringJson { mass: f32::NAN, stiffness: 200.0, damping: 15.0 },
+        ] {
+            let converted = easing_json_to_anim_easing(&ReactionEasingJson::CustomSpring {
+                spring: bad_spring,
+            });
+            assert!(
+                matches!(converted.type_, Some(easing::Type::Linear(_))),
+                "Invalid REST spring must fall back to Linear, got {:?}",
+                converted.type_
+            );
         }
 
         // IEEE-754 f32 duration rounding, non-positive / non-finite clamping, and huge f32 bounds.
@@ -2839,5 +3022,81 @@ mod tests {
         propagator.propagate(&mut deep_unmodified_plain);
         assert!(view_animation_override(&mid_template_plain).is_none());
         assert!(view_animation_override(&deep_unmodified_plain).is_none());
+    }
+
+    #[test]
+    fn test_plugin_spring_validation_and_rest_shadowing_detection() {
+        use crate::animation_spec_schema::SpringCurveJson;
+
+        // Valid raw and bounce plugin springs convert to SpringCurve; invalid ones fall back to Linear.
+        let valid_raw: Easing = EasingJson::Spring {
+            spring: SpringCurveJson {
+                mass: 1.0,
+                stiffness: 300.0,
+                damping: 20.0,
+                initial_velocity: 1.5,
+                bounce: None,
+                duration_secs: None,
+            },
+        }
+        .into();
+        assert!(matches!(valid_raw.type_, Some(easing::Type::Spring(_))));
+
+        let valid_bounce: Easing = EasingJson::Spring {
+            spring: SpringCurveJson {
+                bounce: Some(0.2),
+                duration_secs: Some(0.4),
+                ..Default::default()
+            },
+        }
+        .into();
+        assert!(matches!(valid_bounce.type_, Some(easing::Type::Spring(_))));
+
+        let invalid_undamped: Easing = EasingJson::Spring {
+            spring: SpringCurveJson {
+                mass: 1.0,
+                stiffness: 300.0,
+                damping: 0.0,
+                initial_velocity: 0.0,
+                bounce: None,
+                duration_secs: None,
+            },
+        }
+        .into();
+        assert!(matches!(invalid_undamped.type_, Some(easing::Type::Linear(_))));
+
+        let invalid_bounce: Easing = EasingJson::Spring {
+            spring: SpringCurveJson {
+                bounce: Some(1.0),
+                duration_secs: Some(0.4),
+                ..Default::default()
+            },
+        }
+        .into();
+        assert!(matches!(invalid_bounce.type_, Some(easing::Type::Linear(_))));
+
+        // Shadowing detection: plugin matrix rule covering same (from, to) shadows REST transition.
+        let rest_matrix = animationspec::AnimationMatrix {
+            transitions: vec![
+                build_smart_animate_transition_spec("S=A", "S=B", &ReactionEasingJson::Linear, 0.2),
+                build_smart_animate_transition_spec("S=B", "S=C", &ReactionEasingJson::Linear, 0.3),
+            ],
+            ..Default::default()
+        };
+        let plugin_json: AnimationOverrideJson =
+            serde_json::from_str(&test_support::squoosh_matrix_json(None, &[("S=A", "S=B", 500)]))
+                .unwrap();
+        let plugin_ovr: animationspec::AnimationOverride =
+            AnimationOverride::from(&plugin_json).into();
+        let shadowed = find_shadowed_rest_pairs(&plugin_ovr, &rest_matrix);
+        assert_eq!(shadowed, vec![("S=A".to_string(), "S=B".to_string())]);
+
+        // DisableAnimations shadows all REST transitions on the ComponentSet.
+        let disable_json: AnimationOverrideJson =
+            serde_json::from_str(test_support::SQUOOSH_DISABLE).unwrap();
+        let disable_ovr: animationspec::AnimationOverride =
+            AnimationOverride::from(&disable_json).into();
+        let shadowed_all = find_shadowed_rest_pairs(&disable_ovr, &rest_matrix);
+        assert_eq!(shadowed_all.len(), 2);
     }
 }

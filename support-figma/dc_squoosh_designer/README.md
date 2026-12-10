@@ -39,7 +39,7 @@ This approach allows for a non-destructive preview of the animation without modi
 
 ### Figma Motion
 
-The plugin also exports animations made with Figma Motion keyframes. DesignCompose cannot read Motion through the Figma REST API, so the **Import Motion** button saves a copy of the keyframes as plugin data. The export must be repeated after every Motion edit. See [Figma Motion](MANUAL.md#figma-motion) in the manual for the steps, the supported tracks and the limits, and [DATA_FORMAT.md](DATA_FORMAT.md#figma-motion-export) for the stored data.
+The plugin also exports animations made with Figma Motion keyframes. DesignCompose cannot read Motion through the Figma REST API, so the **Import Motion** button saves a copy of the keyframes of every animated layer in the document as plugin data. No selection is needed. The export must be repeated after every Motion edit. See [Figma Motion](MANUAL.md#figma-motion) in the manual for the steps, the supported tracks and the limits, and [DATA_FORMAT.md](DATA_FORMAT.md#figma-motion-export) for the stored data.
 
 ### Debugging and Comparison
 

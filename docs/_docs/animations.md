@@ -60,7 +60,7 @@ DesignCompose takes animations from three places in a Figma file.
 | Smart Animate prototype links | The Figma **Prototype** tab | DesignCompose reads them from the Figma file. |
 | Figma Motion keyframes | The Figma Motion timeline | You export them with the DC Squoosh Designer plugin. |
 
-A `customVariantTransition` set in code (see above) is used before any of them.
+For a variant change, a `customVariantTransition` set in code (see above) is asked first. When it returns a transition, that transition is used. When it returns `null`, the Figma sources are used. It does not change Figma Motion animations.
 
 ### Variant transitions from the plugin
 
@@ -78,15 +78,17 @@ DesignCompose uses the easing and the duration of the interaction. For **While h
 
 Interactions with another animation, such as Dissolve, Move in, Push or Slide in, and interactions with another action, such as Navigate to, Open overlay or Scroll to, are not turned into variant transitions.
 
-DesignCompose reads interactions from the Figma file directly. For a layer where the file has none, it uses the data saved by **Sync Prototype changes**.
+The easing and the duration come only from interactions that the Figma file itself returns. Data saved by **Sync Prototype changes** is not used for them.
 
 ### Which transition wins
 
-When the plugin and a prototype link both define the transition between the same two variants, the plugin transition is used. DesignCompose logs a warning for the prototype link when it fetches the document.
+A transition between two named variants is used before a transition that starts from any variant. This holds wherever the two come from: a prototype link from variant A to variant B is used before a plugin transition from any variant to B. DesignCompose logs no warning in that case.
+
+When the plugin and a prototype link both define the transition between the same two named variants, the plugin transition is used. DesignCompose logs a warning for the prototype link when it fetches the document.
 
 A plugin setting that covers a whole component, such as one custom animation for every change or animations switched off, replaces all prototype links of that component.
 
-Plugin data on an instance is used before plugin data on the variant, and plugin data on the variant before plugin data on the component set.
+For the same pair of variants, and for settings that cover a whole component, plugin data on an instance is used before plugin data on the variant, and plugin data on the variant before plugin data on the component set.
 
 ## Figma Motion
 
@@ -101,28 +103,28 @@ The copy is not live. **Press Import Motion again after every change to the Moti
 ### Export step by step
 
 1. **Animate in Figma Motion.** Add keyframes to the layer by hand. Do not use animation styles; they are not exported.
-2. **Select what to export.** Select the animated layer. To export many layers at once, select a frame, a component or a component set that contains them. Import Motion exports every animated layer inside the selection.
-3. **Open the plugin.** Run *DC Squoosh designer* from the Figma plugins menu.
-4. **Choose the options** in the **Figma Motion** row: **Mode**, **Repeat** and **Direction**.
-5. **Press Import Motion.**
-6. **Check the result.** Read the status line and the issue indicator next to it.
-7. **Press Import Motion again after every Motion edit.**
+2. **Open the plugin.** Run *DC Squoosh designer* from the Figma plugins menu.
+3. **Press Import Motion** in the **Figma Motion** row. You do not need to select anything. The plugin exports every animated layer on every page of the document.
+4. **Check the result.** Read the status line and the issue indicator next to it.
+5. **Press Import Motion again after every Motion edit.**
 
-Layers outside the selection are not touched. A layer with the same name in another variant keeps its old export until you select and export that variant too.
+### What Import Motion does
 
-### Options
+Each animated layer gets one export, saved on the layer. The export holds all animated properties of the layer. The animation starts when the layer becomes visible.
 
-| Option | Values | Meaning |
-|---|---|---|
-| **Mode** | **Ambient** | Saves the animation on each animated layer. It starts when the layer becomes visible. |
-| | **Entry (\*→V)** | Saves the animation on a variant, as a transition from any variant to this variant. Select a component or a variant first. |
-| **Repeat** | **Loop** | The animation repeats forever. |
-| | **Once** | The animation plays one time. |
-| **Direction** | **Normal**, **Reverse**, **Alternate** | The playback direction. |
+- **First export of a layer.** The animation repeats forever and plays forward.
+- **Later exports.** The layer keeps the repeat and the direction that are stored in its export. Import Motion never changes them. If a stored value is not valid, the plugin uses the default instead and lists the layer as a note in the Motion issues panel.
+- **Unchanged layers.** A layer whose keyframes did not change is not written again.
+- **Instances.** Instances and the layers inside them are not exported. They use the export of their main component.
+- **Exports without keyframes.** If you remove the Motion keyframes of a layer, its export stays. The plugin lists the layer as a warning. Use **Clear Motion** to remove the export.
 
 One loop is as long as the Motion timeline of the frame, not as long as the last keyframe of the layer. A layer whose last keyframe is at 1.5 s on a 2.2 s timeline holds its last value for 0.7 s before the loop starts again.
 
-Entry keeps one animated layer per variant. If the variant already has a plugin transition from any variant, that transition is kept and the export reports it.
+### Entry mode
+
+The **Mode** select offers a second kind of export, **Entry (\*→V)**. It works on the selection, not on the whole document. Select a component or a variant, choose **Repeat** and **Direction**, and press Import Motion. The plugin saves the keyframes on the variant, as a transition from any variant to this variant.
+
+DesignCompose stores and imports these keyframes but does not play them yet. Entry keeps one animated layer per variant. If the variant already has a plugin transition from any variant, that transition is kept and the export reports it.
 
 ### What is exported
 
@@ -153,11 +155,12 @@ Any other Motion track is skipped. The plugin lists every skipped track and ever
 
 ### Check that it worked
 
-- **Status line.** After Import Motion the plugin says how many timelines it exported, for example `Imported 3 Motion timelines [ambient]`.
+- **Status line.** After Import Motion the plugin says how many layers it exported, for example `Imported 12 Motion timelines (2 new, 3 updated, 7 unchanged)`.
 - **Issue indicator.** The button with the warning triangle in the Figma Motion row shows the number of issues. It is amber with warnings and red with errors. Press it to open the **Motion issues** panel. Each issue names the layer, says what is wrong and says what to do. Press the layer name to select the layer in Figma.
-- **Check Motion.** This button checks every layer on the current page. The plugin also runs the check when it opens and when you switch pages. It reports:
+- **Check Motion.** This button checks every layer in the document without changing anything. The plugin also runs the check when it opens and after every Import Motion. It reports:
   - layers that have Motion keyframes but no export;
-  - Ambient exports that are out of date, because the keyframes changed after the export;
+  - exports that are out of date, because the keyframes changed after the export;
+  - exports on layers that have no Motion keyframes any more;
   - layers that use animation styles;
   - layers with keyframes on tracks that are not exported;
   - layers over the import limit described below.
@@ -167,11 +170,13 @@ Any other Motion track is skipped. The plugin lists every skipped track and ever
   cargo run --features="dcf_info" --bin dcf_info -- <file.dcf> --animations
   ```
 
-**Clear Motion** removes the Ambient export from the selected layers and from every layer inside them. It does not change the Motion keyframes.
+If Figma cannot load the other pages, the plugin works on the current page only and says so in the Motion issues panel.
+
+**Clear Motion** removes the export from the selected layers and from every layer inside them. It does not change the Motion keyframes. It is the only Motion button that uses the selection.
 
 ### Limits
 
-DesignCompose imports Ambient animations up to these limits. It logs a warning when it drops something.
+DesignCompose imports Motion exports up to these limits. It logs a warning when it drops something.
 
 | Limit | Value | What is dropped |
 |---|---|---|
@@ -179,7 +184,7 @@ DesignCompose imports Ambient animations up to these limits. It logs a warning w
 | Animated properties per layer | 32 | Properties after the first 32, in sorted order of property name. |
 | Keyframes per property | 128 | Keyframes after the first 128, in order of time. |
 
-The first limit counts the animated layers inside one variant (one component). Layers outside components are counted per top-level frame. Hidden layers do not count. **Check Motion** reports the layers that would be dropped as errors. The fetch log names the variant or frame:
+The first limit counts the animated layers inside one variant (one component). Layers outside components are counted per top-level frame. Hidden layers count only when DesignCompose is set to import hidden layers. **Check Motion** reports the layers that would be dropped as errors. The fetch log names the variant or frame:
 
 ```
 Figma Import: '<name>' (<id>) has 70 nodes with squoosh_ambient (cap 64 per variant or top-level frame); deterministically keeping first 64 by sorted node ID and skipping 6

@@ -88,9 +88,9 @@ The **Import Motion** button copies Figma Motion keyframes into plugin data, bec
 
 The plugin reads `manualKeyframeTracks` of each node. It does not read `animationStyles`; Figma does not turn animation styles into keyframes.
 
-### Ambient mode: `squoosh_ambient`
+### Layer animation: `squoosh_ambient`
 
-Ambient mode stores one animation on each animated node.
+Import Motion stores one animation on each animated node of the document. Instances and the nodes inside them are skipped; the importer applies the animation of a main component to its instances.
 
 *   **Namespace:** `designcompose`
 *   **Key:** `squoosh_ambient`
@@ -141,8 +141,8 @@ This key is separate from `squoosh`. Writing one does not change the other.
 |---|---|
 | `duration` | Length of one cycle. It is the longest Motion timeline of the node, or the time of the last keyframe if that is later. In the example the timeline is 2.2 s and the last keyframe is at 1.5 s, so the fractions end at 0.68. |
 | `initial_delay` | Delay before the animation starts. The plugin writes 0. |
-| `repeat_type` | `"LoopForever"` (Loop) or `"NoRepeat"` (Once). |
-| `direction` | `"Normal"`, `"Reverse"` or `"Alternate"`. |
+| `repeat_type` | `"LoopForever"` (repeat forever), `"NoRepeat"` (play once) or `{ "Repeat": n }` (repeat `n` times). The plugin writes `"LoopForever"` on the first export of a node. |
+| `direction` | `"Normal"`, `"Reverse"` or `"Alternate"`. The plugin writes `"Normal"` on the first export of a node. |
 | `trigger` | `"OnVisible"`: the animation starts when the node becomes visible. A payload without `trigger` is read as `"OnVisible"`. |
 | `pivot` | Pivot for rotation and scale. The plugin writes the centre, `0.5, 0.5`. |
 | `timelines` | One timeline per animated property. See the table below. |
@@ -172,9 +172,15 @@ Timeline keys and the Motion tracks they come from:
 
 Every other track is skipped. If several tracks drive the same property (for example `TRANSLATION_X` and `TRANSLATION_XY`), only one of them is exported for that property. Check Motion reports the other.
 
+Exporting a node again:
+
+*   Import Motion keeps the `repeat_type` and the `direction` of the stored payload. A stored value that is not one of the values above is replaced by `"LoopForever"` or `"Normal"`, and the plugin reports the node. A stored payload without `repeat_type` is read as `"NoRepeat"`, and one without `direction` as `"Normal"`, as the importer reads them.
+*   If the new payload equals the stored one, the plugin does not write it.
+*   If the node has no exportable keyframes any more, the stored payload is left in place and Check Motion reports it. **Clear Motion** sets the key to an empty string.
+
 ### Entry mode: a `* -> V` row in `squoosh`
 
-Entry mode does not write `squoosh_ambient`. It adds one transition to the Transition Matrix of the selected variant, in the `squoosh` key described above:
+Entry mode works on the selection. It does not write `squoosh_ambient`. It adds one transition to the Transition Matrix of the selected variant, in the `squoosh` key described above:
 
 ```json
 {
@@ -209,7 +215,7 @@ The importer applies these limits to `squoosh_ambient` and logs a warning when i
 
 | Limit | Value | Rule |
 |---|---|---|
-| Nodes with `squoosh_ambient` per variant | 64 | Counted per component. Nodes outside components are counted per top-level frame. Hidden nodes do not count. The first 64 in string order of node id are kept. |
+| Nodes with `squoosh_ambient` per variant | 64 | Counted per component. Nodes outside components are counted per top-level frame. Hidden nodes count only when the importer is told to import hidden nodes. The first 64 in string order of node id are kept. |
 | Timelines per node | 32 | The first 32 in sorted order of timeline key are kept. |
 | Keyframes per timeline | 128 | The first 128 in order of `fraction` are kept. |
 

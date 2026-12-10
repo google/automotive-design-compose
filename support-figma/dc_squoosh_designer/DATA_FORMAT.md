@@ -84,7 +84,7 @@ At runtime (in HAR and DriverUI), transition animation resolution follows a dete
 
 ## Figma Motion export
 
-The **Import Motion** button copies Figma Motion keyframes into plugin data, because DesignCompose cannot read Motion through the Figma REST API. See [Figma Motion](MANUAL.md#figma-motion) in the manual for how to use it.
+The **Import Motion** button on the plugin's Motion tab copies Figma Motion keyframes into plugin data, because DesignCompose cannot read Motion through the Figma REST API. The Motion tab and the manual call the stored copy the *import* of a layer; this document calls it the export payload. See [Figma Motion](MANUAL.md#figma-motion) in the manual for how to use it.
 
 The plugin reads `manualKeyframeTracks` of each node. It does not read `animationStyles`; Figma does not turn animation styles into keyframes.
 
@@ -141,7 +141,7 @@ This key is separate from `squoosh`. Writing one does not change the other.
 |---|---|
 | `duration` | Length of one cycle. It is the longest Motion timeline of the node, or the time of the last keyframe if that is later. In the example the timeline is 2.2 s and the last keyframe is at 1.5 s, so the fractions end at 0.68. |
 | `initial_delay` | Delay before the animation starts. The plugin writes 0. |
-| `repeat_type` | `"LoopForever"` (repeat forever), `"NoRepeat"` (play once) or `{ "Repeat": n }` (repeat `n` times). The plugin writes `"LoopForever"` on the first export of a node. |
+| `repeat_type` | `"LoopForever"` (repeat forever), `"NoRepeat"` (play once) or `{ "Repeat": n }` (repeat `n` times). The plugin writes `"LoopForever"` on the first export of a node. The **Repeat** control on the node's row of the Motion list writes `"LoopForever"` (Loop) or `"NoRepeat"` (Once). It applies to every timeline of the node. |
 | `direction` | `"Normal"`, `"Reverse"` or `"Alternate"`. The plugin writes `"Normal"` on the first export of a node. |
 | `trigger` | `"OnVisible"`: the animation starts when the node becomes visible. A payload without `trigger` is read as `"OnVisible"`. |
 | `pivot` | Pivot for rotation and scale. The plugin writes the centre, `0.5, 0.5`. |
@@ -170,13 +170,14 @@ Timeline keys and the Motion tracks they come from:
 | `fills[i]` (solid colour) | `fills.<i>.solid` |
 | `strokes[i]` (solid colour) | `strokes.<i>.solid` |
 
-Every other track is skipped. If several tracks drive the same property (for example `TRANSLATION_X` and `TRANSLATION_XY`), only one of them is exported for that property. Check Motion reports the other.
+Every other track is skipped. If several tracks drive the same property (for example `TRANSLATION_X` and `TRANSLATION_XY`), only one of them is exported for that property. The plugin reports the other.
 
 Exporting a node again:
 
 *   Import Motion keeps the `repeat_type` and the `direction` of the stored payload, read as the importer reads them. A stored payload without `repeat_type` is read as `"NoRepeat"`, and one without `direction` as `"Normal"`. A `repeat_type` text other than `"LoopForever"` and `"NoRepeat"` (in any letter case) plays once in the importer, so the plugin writes `"NoRepeat"` and reports the node. A stored value that the importer cannot read at all (for example a number, or an unknown `direction`) is replaced by `"LoopForever"` or `"Normal"`, and the plugin reports the node.
 *   If the new payload equals the stored one, the plugin does not write it.
-*   If the node has no exportable keyframes any more, the stored payload is left in place and Check Motion reports it. **Clear Motion** sets the key to an empty string.
+*   If the node has no exportable keyframes any more, the stored payload is left in place and the plugin reports it. **Clear** on the node's row of the Motion list, and **Clear selected**, set the key to an empty string.
+*   Setting **Repeat** on the node's row of the Motion list exports that node again with the chosen `repeat_type` and the stored `direction`; no other node is written. If the node has no exportable keyframes any more, only `repeat_type` is replaced in the stored payload.
 
 ### Entry mode: a `* -> V` row in `squoosh`
 
@@ -221,4 +222,4 @@ The importer applies these limits to `squoosh_ambient` and logs a warning when i
 | Timelines per node | 32 | The first 32 in sorted order of timeline key are kept. |
 | Keyframes per timeline | 128 | The first 128 in order of `fraction` are kept. |
 
-The plugin's **Check Motion** applies the first rule and reports the nodes that would be dropped.
+The plugin's **Check** applies the first rule and reports the nodes that would be dropped.

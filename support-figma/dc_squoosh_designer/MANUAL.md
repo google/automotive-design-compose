@@ -36,8 +36,9 @@ These appear when a node exists in one variant but not in another.
 ## User Interface Guide
 
 ### 1. Selecting and Previewing
-*   **Toolbar:** The top of the plugin has two rows. The first row holds the preview and transition controls. The second row, **Figma Motion**, exports Motion keyframes (see [Figma Motion](#figma-motion)). The rows wrap when the plugin window is narrow, so no control is cut off.
+*   **Tabs:** The plugin has two tabs. **Transitions** holds the tools described on this page: the preview and transition toolbar, the timeline and the properties panels. **Motion** imports animations made in Figma's Motion panel (see [Figma Motion](#figma-motion)). The plugin opens on the tab that was shown the last time. The toolbar wraps when the plugin window is narrow, so no control is cut off.
 *   **Select a Component Set:** To start, select a component instance on your canvas that belongs to a Component Set with multiple variants.
+*   **Nothing to edit:** The Transitions tab works on exactly one selected layer that belongs to a component or a component set. With nothing selected, several layers selected, or a layer outside components, a line under the toolbar says what to select. The controls that need such a selection are then switched off: Play, Export, Import, Reset, the variant selector, the timeline and the properties panels. The preview frame buttons, Continue, Throttle and the developer tools stay available. The Transitions tab follows the selection only while it is shown.
 *   **Select Preview Frame:** Click the **"Select Preview Frame"** button in the Control Panel, then select a Frame on your canvas. The plugin will clone your component into this frame to show a live preview of the animation.
 *   **Throttle:** Check the **"Throttle"** box to limit preview updates to 60fps. This makes dragging the playhead smoother by dropping intermediate frames if Figma is processing slowly.
 
@@ -96,41 +97,108 @@ You can animate a wide range of Figma properties. When you add a new timeline to
 
 ## Figma Motion
 
-The **Figma Motion** row of the toolbar exports animations made with Figma Motion keyframes to DesignCompose.
+Designers make animations in Figma's Motion panel. The **Motion** tab of the plugin imports those animations into DesignCompose and shows what was imported. The plugin does not create or change Motion keyframes.
 
-### Why Motion must be exported
+### Why Motion must be imported
 
-DesignCompose reads a Figma file through the Figma REST API. The REST API does not return Motion keyframes. The plugin reads the keyframes inside Figma and saves a copy as plugin data, which the REST API does return.
+DesignCompose reads a Figma file through the Figma REST API. The REST API does not return Motion keyframes. **Import Motion** reads the keyframes inside Figma and saves a copy on each animated layer as plugin data, which the REST API does return. This manual calls that copy the *import* of the layer.
 
-The copy is not live. **Press Import Motion again after every change to the Motion keyframes.** Until you do, DesignCompose keeps playing the old animation.
+The import is not live. **Press Import Motion again after every change in the Motion panel.** Until you do, DesignCompose keeps playing the old animation.
 
 The plugin reads Motion as a normal plugin. It needs no special Figma setting.
 
-### Export step by step
+### Step by step
 
-1.  **Animate in Figma Motion.** Add keyframes to the layer by hand. Do not use animation styles; they are not exported (see [What is not exported](#what-is-not-exported)).
-2.  **Open the plugin.** Run *DC Squoosh designer* from the Figma plugins menu.
-3.  **Press Import Motion** in the Figma Motion row. You do not need to select anything. The plugin exports every animated layer on every page of the document. On a large document the status line shows the page it is working on.
-4.  **Check the result.** Read the status line and look at the issue indicator next to it (see [Check that it worked](#check-that-it-worked)).
-5.  **Press Import Motion again after every Motion edit.**
+1.  **Animate in Figma's Motion panel.** Add keyframes to the layer by hand. Do not use animation styles; they are not imported (see [What is not imported](#what-is-not-imported)).
+2.  **Open the plugin and its Motion tab.** Run *DC Squoosh designer* from the Figma plugins menu and press **Motion**.
+3.  **Press Import Motion.** You do not need to select anything. The plugin imports every animated layer on every page of the document. On a large document the status line shows the page it is working on.
+4.  **Look at the list.** Every animated layer has a row with its status (see [The Motion list](#the-motion-list)).
+5.  **Optional: set Repeat on a layer.** A newly imported layer repeats forever (**Loop**). To make one layer play once, find its row and set **Repeat** to **Once**.
+6.  **Press Import Motion again after every Motion edit.** The Repeat that you set on a layer is kept.
+
+### The Motion tab
+
+From top to bottom:
+
+*   **Import Motion.** Imports the Motion of the whole document. It does not use the selection.
+*   **Check.** Reads the whole document without changing anything, and refreshes the list and the issues. The plugin also does this when it opens and after every Import Motion.
+*   **Issue indicator.** The button with the warning triangle shows the number of issues and opens the Motion issues panel (see [Check that it worked](#check-that-it-worked)).
+*   **Clear selected.** Removes the import from the layers selected on the canvas (see [Clear](#clear)). It is switched off while nothing is selected.
+*   **Status line.** The result of the last action.
+*   **Filters.** **All**, **Issues** (every layer that is not simply imported) and **Not imported**, each with its number of layers, and a field that filters by layer name.
+*   **The list.**
+
+### The Motion list
+
+The list shows every layer of the document that has Motion keyframes, an import, or both.
+
+**One row is one layer. A layer has exactly one imported animation.** That animation holds all animated properties of the layer, and Repeat applies to all of them together.
+
+Rows are grouped by page, and then by variant (component) or, for layers outside components, by top-level frame. These are the groups that the limit of 64 animated layers counts (see [Limits](#limits)). The head of a group shows how many layers it lists and `N of 64 imported layers`. When DesignCompose would drop layers of the group, the head says `over the limit` and turns red.
+
+| Column | Shows |
+|---|---|
+| Status | An icon and a word. Hover it to read what was found and what to do. |
+| Layer | The layer name. Click the row to select the layer in Figma; the plugin switches to the page of the layer if needed. A `hidden` tag marks hidden layers. |
+| Animated properties | For an imported layer, the properties in its import. For a layer that is not imported, the properties that Import Motion would import. `+N not imported` counts Motion tracks of the layer that are not imported, or only partly. |
+| Length | The length of one cycle, from the import; for a layer that is not imported, the length that Import Motion would write. |
+| Repeat | How the import of this layer repeats (see below). |
+| Clear | Removes the import of this layer (see [Clear](#clear)). |
+
+In a narrow window a row takes two lines and the column head is left out.
+
+A row has one status. When several apply, the first of this table wins:
+
+| Status | Meaning | What to do |
+|---|---|---|
+| Over limit | DesignCompose drops the import of this layer, because its variant or frame has more than 64 imported layers. | Remove Motion from some layers, or split the variant. |
+| Not imported | The layer has Motion keyframes but no import. | Press Import Motion. |
+| Out of date | The keyframes changed after the last import. | Press Import Motion again. |
+| No keyframes | The layer has an import but no Motion keyframes that can be imported any more. | Clear the row, or keep the import. |
+| Animation styles | The layer uses animation styles, which are not imported. | Recreate the animation with hand-made keyframes. |
+| Tracks skipped | The layer has keyframes on tracks that are not imported. | Animate a supported property, or remove the tracks. |
+| Imported | The import matches the keyframes. | Nothing. |
+
+**Repeat**
+
+*   The select shows the value stored in the import of that layer: **Loop** (repeat forever) or **Once**.
+*   Changing it writes that layer only, at once. The status line then says, for example, `Repeat set to Once on 'Needle'`. No other layer changes.
+*   The direction of the import is kept. The plugin has no control for the direction.
+*   Setting the repeat imports the keyframes of that layer again, so an out-of-date layer becomes up to date.
+*   A layer that is not imported shows a dash. Press Import Motion first.
+*   An instance shows its repeat as text. Change the repeat on its main component.
+*   An import made elsewhere can hold a repeat count, shown as `3 times`, or a value that DesignCompose cannot read, shown as `Unreadable`. The plugin keeps it until you choose Loop or Once.
+*   Import Motion keeps the repeat of every layer.
+
+**Selection**
+
+The rows of the layers that are selected on the canvas are highlighted, and the list scrolls to the first of them. Selecting several layers only highlights their rows; nothing is edited for several layers at once.
+
+**Long lists**
+
+With more than 200 listed layers the groups start collapsed; the group of the selected layer stays open. A group shows at most 300 rows until you press **Show all**. While a filter is on, every group with a match is open.
+
+The check and the list stop after 50,000 layers of the document and say so. Import Motion still imports the layers beyond that.
+
+**When the list may be out of date**
+
+The list is built by Import Motion, by Check and when the plugin opens. It is not rebuilt while you work. When layers are added, removed, renamed, shown, hidden or moved, a note says that the list may be out of date and offers **Refresh**. The plugin may not notice edits in the Motion panel, so press Check or Import Motion after you edit Motion.
 
 ### What Import Motion does
 
-Each animated layer gets one export, saved on the layer. The export holds all animated properties of the layer. The animation starts when the layer becomes visible.
+Each animated layer gets one import, saved on the layer. The import holds all animated properties of the layer. The animation starts when the layer becomes visible.
 
-*   **First export of a layer.** The animation repeats forever and plays forward.
-*   **Later exports.** The layer keeps the repeat and the direction that are stored in its export. Import Motion never changes how a layer plays. A stored repeat name that DesignCompose does not know (anything except "LoopForever" and "NoRepeat") plays once, so the plugin keeps it as play once, writes "NoRepeat" and lists the layer as a note in the Motion issues panel. Only a stored value that DesignCompose cannot read at all is replaced by the default (repeat forever, forward), also with a note.
+*   **First import of a layer.** The animation repeats forever and plays forward.
+*   **Later imports.** The layer keeps the repeat and the direction that are stored in its import. Import Motion never changes how a layer plays. A stored repeat name that DesignCompose does not know (anything except "LoopForever" and "NoRepeat") plays once, so the plugin keeps it as play once, writes "NoRepeat" and lists the layer as a note in the Motion issues panel. Only a stored value that DesignCompose cannot read at all is replaced by the default (repeat forever, forward), also with a note.
 *   **Unchanged layers.** A layer whose keyframes did not change is not written again. The status line counts new, updated and unchanged layers.
-*   **Instances.** Instances and the layers inside them are not exported. They use the export of their main component.
-*   **Exports without keyframes.** If you remove the Motion keyframes of a layer, its export stays. The plugin lists the layer as a warning. Use [Clear Motion](#clear-motion) to remove the export.
-*   **The preview frame.** The plugin skips its own preview frame and the copies inside it.
+*   **Instances.** Instances and the layers inside them are not imported. They use the import of their main component.
+*   **Imports without keyframes.** If you remove the Motion keyframes of a layer, its import stays. The list shows the layer as **No keyframes**. Use [Clear](#clear) to remove the import.
+*   **The preview frame.** The plugin skips its own preview frame and the copies inside it. They are not imported, checked or listed.
 *   **Loop length.** One loop is as long as the Motion timeline of the frame, not as long as the last keyframe of the layer. A layer whose last keyframe is at 1.5 s on a 2.2 s timeline holds its last value for 0.7 s before the loop starts again.
 
-The plugin has no control for the repeat or the direction of a layer.
+### What is imported
 
-### What is exported
-
-Keyframes on these Motion tracks are exported:
+Keyframes on these Motion tracks are imported:
 
 *   Position (X, Y, or both)
 *   Rotation
@@ -143,7 +211,7 @@ Keyframes on these Motion tracks are exported:
 
 The easing of each keyframe is kept: linear, ease in, ease out, ease in and out, the "back" variants, custom cubic bezier, hold, and springs.
 
-### What is not exported
+### What is not imported
 
 *   **Animation styles**: presets such as Fade, saved custom styles, and text animation. Recreate the animation with keyframes that you add by hand.
 *   **Effects.**
@@ -153,32 +221,27 @@ The easing of each keyframe is kept: linear, ease in, ease out, ease in and out,
 *   **3D transforms.**
 *   **Fill and stroke keyframes that are not a solid colour.**
 
-Any other Motion track is skipped. Every skipped track and every layer that uses animation styles is listed in the Motion issues panel after Import Motion and after Check Motion.
+Any other Motion track is skipped. Every skipped track and every layer that uses animation styles is shown in the list and in the Motion issues panel after Import Motion and after Check.
 
 ### Check that it worked
 
-1.  **Status line.** After Import Motion the status line says, for example, `Imported 12 Motion timelines (2 new, 3 updated, 7 unchanged)`. If it says `No Figma Motion keyframes to import in this document`, nothing was exported.
-2.  **Toast.** Import Motion shows one message at the bottom of the Figma window. With warnings it starts with a warning sign, with errors it is red, and its **Show** button opens the Motion issues panel.
-3.  **Issue indicator.** The button with the warning triangle shows the number of issues. It is neutral with no issues, amber with warnings and red with errors. Press it to open the **Motion issues** panel.
-4.  **Motion issues panel.** Each issue names the layer, says what is wrong and says what to do. Press the layer name to select the layer in Figma; the plugin switches to the page of the layer if needed. **Re-check** checks the document again. **Clear** empties the list. Press Esc or click outside to close the panel.
-5.  **Check Motion.** Checks every layer in the document without changing anything. The plugin also runs this check when it opens and after every Import Motion.
+1.  **The list.** Every animated layer should say **Imported**.
+2.  **Status line.** After Import Motion the status line says, for example, `Imported 12 Motion timelines (2 new, 3 updated, 7 unchanged)`. The number counts layers. If it says `No Figma Motion keyframes to import in this document`, nothing was imported.
+3.  **Toast.** Import Motion shows one message at the bottom of the Figma window. With warnings it starts with a warning sign, with errors it is red, and its **Show** button opens the Motion tab with the Motion issues panel.
+4.  **Issue indicator.** The button with the warning triangle shows the number of issues. It is neutral with no issues, amber with warnings and red with errors. The **Motion** tab shows the same number, so issues are visible from the Transitions tab too. Press the indicator to open the **Motion issues** panel.
+5.  **Motion issues panel.** Each issue names the layer, says what is wrong and says what to do. Press the layer name to select the layer in Figma; its row in the list is then highlighted. **Re-check** checks the document again. **Dismiss** empties the panel; it changes nothing in the document. Press Esc or click outside to close the panel.
 
-After Import Motion and after Check Motion the Motion issues panel can list:
+The Motion issues panel lists what the statuses of the list say, and these notes:
 
 | Issue | Meaning | What to do |
 |---|---|---|
-| Not exported | The layer has Motion keyframes but no export. | Press Import Motion. |
-| Out of date | The keyframes changed after the last export. | Press Import Motion again. For an instance, export the main component, or clear the export of the instance. |
-| Export without keyframes | The layer has an export but no Motion keyframes that can be exported any more. | Select it and press Clear Motion. |
-| Animation styles | The layer uses animation styles. | Recreate the animation with hand-made keyframes. |
-| Tracks not exported | The layer has keyframes on tracks that are not exported. | Animate a supported property, or remove the tracks. |
-| Over the import limit (error) | The variant or frame has more animated layers than DesignCompose imports. | Remove Motion from some layers, or split the variant. |
-| Stored option rewritten (note) | The export had an unknown repeat name, which DesignCompose plays once: the layer keeps playing once and the export now says "NoRepeat". Or the export had a repeat or a direction that DesignCompose cannot read: Import Motion used the default, so the layer repeats forever and plays forward. | Nothing. The plugin has no control for the repeat or the direction of a layer. |
-| Other pages not loaded | Figma could not load the other pages, so only the current page was handled. | Open the other pages one by one and press Import Motion or Check Motion again on each. |
+| Stored option rewritten (note) | The import had an unknown repeat name, which DesignCompose plays once: the layer keeps playing once and the import now says "NoRepeat". Or the import had a repeat or a direction that DesignCompose cannot read: Import Motion used the default, so the layer repeats forever and plays forward. | Nothing, or set Repeat on the row of the layer. |
+| Other pages not loaded | Figma could not load the other pages, so only the current page was handled. | Open the other pages one by one and press Import Motion or Check again on each. |
+| Check stopped (note) | The document has more than 50,000 layers. The rest was not checked or listed. | Nothing. Import Motion still imports every layer. |
 
-When you select a layer whose export is out of date, the status line shows `Out of date — re-export Motion`.
+When you select a layer whose import is out of date, the status line shows `Out of date — press Import Motion again`.
 
-An instance that reports Motion keyframes and has no export of its own is listed as not exported. Import Motion does not export instances. If the keyframes come from the main component, the export of the main component is enough.
+An instance that reports Motion keyframes and has no import of its own is listed as not imported. Import Motion does not import instances. If the keyframes come from the main component, the import of the main component is enough.
 
 To check that an animation reached a fetched `.dcf` file, run this from the repository root. It lists the animations stored in the file:
 
@@ -188,7 +251,7 @@ cargo run --features="dcf_info" --bin dcf_info -- <file.dcf> --animations
 
 ### Limits
 
-DesignCompose imports Motion exports up to these limits. It logs a warning when it drops something.
+DesignCompose reads the imports of a file up to these limits. It logs a warning when it drops something.
 
 | Limit | Value | What is dropped |
 |---|---|---|
@@ -196,18 +259,29 @@ DesignCompose imports Motion exports up to these limits. It logs a warning when 
 | Animated properties per layer | 32 | Properties after the first 32, in sorted order of property name. |
 | Keyframes per property | 128 | Keyframes after the first 128, in order of time. |
 
-The first limit counts the animated layers inside one variant (one component). Layers outside components are counted per top-level frame. Hidden layers count only when DesignCompose is set to import hidden layers. Check Motion reports the layers that would be dropped as errors.
+The first limit counts the animated layers inside one variant (one component). Layers outside components are counted per top-level frame. Hidden layers count only when DesignCompose is set to import hidden layers. The head of each group in the list shows this count, and the layers that would be dropped have the status **Over limit** and are errors in the Motion issues panel. Layers inside instances count too; the list says how many of them a group has, but does not list them.
 
-### Clear Motion
+### Clear
 
-**Clear Motion** removes the export from the selected layers and from every layer inside them. It does not change the Motion keyframes in Figma. It is the only Motion button that uses the selection.
+*   **Clear** on a row removes the import of that layer. Press it, then press **Remove?** to confirm. The question goes away after a few seconds. The layers inside that layer keep their imports.
+*   **Clear selected** removes the import from the layers selected on the canvas and from every layer inside them. It is the only Motion button that uses the selection, and it is switched off while nothing is selected.
 
-If a cleared layer still has Motion keyframes, the next Import Motion exports it again, as a first export. To stop a layer from animating, remove its Motion keyframes in Figma and then clear its export.
+Clearing does not change the Motion keyframes in Figma. If a cleared layer still has Motion keyframes, the list shows it as **Not imported**, and the next Import Motion imports it again, with Repeat set to Loop. To stop a layer from animating, remove its Motion keyframes in Figma and then clear its import.
+
+### Not yet verified inside Figma
+
+The Motion tab was built and tested outside Figma. These points still need a check in Figma:
+
+*   That the note about an out-of-date list appears when layers change, and that it does not appear during normal use of the Transitions tab.
+*   That the timeline and the keyframe panels of the Transitions tab are dimmed and cannot be clicked while nothing, or more than one layer, is selected.
+*   How long Import Motion and Check take on a very large document.
 
 ## Troubleshooting
-*   **"My Motion change does not show up":** Press **Import Motion** again. The export is a copy and is not updated when you edit Motion.
-*   **"Import Motion says nothing was exported":** Open the Motion issues panel. The layers probably use animation styles or tracks that are not exported.
-*   **"The animation is missing in the app":** Press **Check Motion** and look for errors about the import limit. Then check the fetched file with `dcf_info --animations`.
+*   **"My Motion change does not show up":** Press **Import Motion** again. The import is a copy and is not updated when you edit Motion.
+*   **"Import Motion says nothing was imported":** Look at the statuses in the list. The layers probably use animation styles or tracks that are not imported.
+*   **"The animation is missing in the app":** Look for a group that is over the limit in the Motion list. Then check the fetched file with `dcf_info --animations`.
+*   **"The animation should play once, not loop":** Set **Repeat** to **Once** on the row of that layer in the Motion list.
+*   **"The buttons of the Transitions tab are greyed out":** Select one layer that belongs to a component or a component set. The line under the toolbar says what is selected now.
 *   **"Nothing happens when I play":** Ensure you have selected a valid Component Set instance and that your variants have different property values to animate between.
 *   **"UI is lagging":** Enable the **"Throttle"** checkbox in the Control Panel.
 *   **"Cannot move keyframe":** Check if it is a **Variant Keyframe** (indicated by a lock icon in the panel). These are fixed points defined by your design variants.

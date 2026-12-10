@@ -249,6 +249,13 @@ export function computeMotionTracksHash(
   return `fnv1a64:v1:${fnv1a64Hex(JSON.stringify(canonicalPayload))}`;
 }
 
+/** True when the node holds a non-empty Ambient export (`squoosh_ambient`). */
+export function hasAmbientExport(node: MotionCapableNode): boolean {
+  if (typeof node.getSharedPluginData !== "function") return false;
+  const raw = node.getSharedPluginData("designcompose", "squoosh_ambient");
+  return typeof raw === "string" && raw.trim().length > 0;
+}
+
 /**
  * Checks whether a node's exported `squoosh_ambient` payload matches its live Motion tracks.
  * Returns `"Out of date — re-export Motion"` whenever the stored `source_hash` disagrees with the

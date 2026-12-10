@@ -65,6 +65,7 @@ export function makeMotionNode(
   }
   if (overrides.timelines) node.timelines = overrides.timelines;
   if (overrides.children) node.children = overrides.children;
+  if (overrides.visible !== undefined) node.visible = overrides.visible;
   return node;
 }
 

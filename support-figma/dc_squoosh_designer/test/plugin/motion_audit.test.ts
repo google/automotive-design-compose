@@ -349,7 +349,7 @@ describe("Figma Motion audit: tree walk", () => {
     );
   });
 
-  it("does not visit the sublayers of an INSTANCE", () => {
+  it("does not audit the sublayers of an INSTANCE", () => {
     const { variant, layer } = makeVariantWithLayer();
     exportEntry(variant);
     const layerInInstance = makeMotionNode({
@@ -373,8 +373,8 @@ describe("Figma Motion audit: tree walk", () => {
 
     const result = auditMotionTree(page);
 
-    // page, variant, layer, instance; not the layer inside the instance.
-    expect(result.nodesVisited).toBe(4);
+    // The layer inside the instance is visited (for the import limit) but not audited.
+    expect(result.nodesVisited).toBe(5);
     expect(result.issues).toEqual([]);
   });
 
@@ -736,7 +736,7 @@ describe("Figma Motion audit: summary and details", () => {
     exportAmbient(node);
 
     expect(formatMotionAuditDetails(auditMotionTree(node))).toEqual([
-      `Note: 1 Ambient export on this page; the importer keeps ${MOTION_IMPORT_MAX_AMBIENT_NODES} per document`,
+      `Note: 1 Ambient export on this page; the importer keeps ${MOTION_IMPORT_MAX_AMBIENT_NODES} per variant or top-level frame`,
     ]);
   });
 
@@ -893,68 +893,197 @@ describe("Figma Motion audit: tracks the exporter drops silently", () => {
 });
 
 describe("Figma Motion audit: import limit on Ambient exports", () => {
-  /** A page with `count` Ambient-exported layers named `L<n>` with ids `1:<n>`. */
-  function makePageWithExports(count: number): MockMotionNode {
-    const children = Array.from({ length: count }, (_, i) => {
+  const LIMIT = MOTION_IMPORT_MAX_AMBIENT_NODES;
+
+  /** `count` Ambient-exported layers named `L<n>` with ids `<prefix>:<n>`. */
+  function makeExportedLayers(count: number, prefix = "1"): MockMotionNode[] {
+    return Array.from({ length: count }, (_, i) => {
       const layer = makeMotionNode({
-        id: `1:${i + 1}`,
+        id: `${prefix}:${i + 1}`,
         name: `L${i + 1}`,
         manualKeyframeTracks: opacityTracks(),
       });
       exportAmbient(layer);
       return layer;
     });
+  }
+
+  function makeVariant(
+    id: string,
+    name: string,
+    children: MockMotionNode[],
+  ): MockMotionNode {
     return makeMotionNode({
-      id: "0:1",
-      name: "Page",
-      type: "PAGE",
+      id,
+      name,
+      type: "COMPONENT",
+      manualKeyframeTracks: {},
       children,
     });
   }
 
-  it("reports nothing at the limit", () => {
-    const result = auditMotionTree(
-      makePageWithExports(MOTION_IMPORT_MAX_AMBIENT_NODES),
-    );
+  function makePage(children: MockMotionNode[]): MockMotionNode {
+    return makeMotionNode({ id: "0:1", name: "Page", type: "PAGE", children });
+  }
 
-    expect(result.ambientExportCount).toBe(MOTION_IMPORT_MAX_AMBIENT_NODES);
+  it("reports nothing for a variant at the limit", () => {
+    const variant = makeVariant("5:1", "State=On", makeExportedLayers(LIMIT));
+
+    const result = auditMotionTree(makePage([variant]));
+
+    expect(result.ambientExportCount).toBe(LIMIT);
     expect(result.issues).toEqual([]);
   });
 
-  it("reports the nodes the importer drops, in string order of node id", () => {
-    const total = MOTION_IMPORT_MAX_AMBIENT_NODES + 2;
-    const result = auditMotionTree(makePageWithExports(total));
+  it("reports the layers of a variant that the importer drops, in string order of node id", () => {
+    const total = LIMIT + 2;
+    const variant = makeVariant("5:1", "State=On", makeExportedLayers(total));
 
-    // The importer sorts node ids as strings, so "1:10" comes before "1:2": the last two ids in
-    // string order are dropped, not the two that were added last.
+    const result = auditMotionTree(makePage([variant]));
+
+    // The importer sorts node ids as plain strings, so "1:10" comes before "1:2": the last two
+    // ids in string order are dropped, not the two layers that were added last.
     const sortedIds = Array.from(
       { length: total },
       (_, i) => `1:${i + 1}`,
     ).sort();
     expect(sortedIds.slice(-2)).toEqual(["1:8", "1:9"]);
     expect(result.ambientExportCount).toBe(total);
-    expect(kindsAndIds(result)).toEqual([
-      ["over_node_limit", "1:8"],
-      ["over_node_limit", "1:9"],
+    expect(result.issues).toEqual([
+      {
+        kind: "over_node_limit",
+        nodeId: "1:8",
+        nodeName: "L8",
+        message: `Dropped at import: variant 'State=On' has ${total} layers with an Ambient export and the importer keeps the first ${LIMIT} per variant or top-level frame, in order of node id. Remove Motion from some layers in this variant or split it`,
+      },
+      {
+        kind: "over_node_limit",
+        nodeId: "1:9",
+        nodeName: "L9",
+        message: expect.stringContaining("variant 'State=On'"),
+      },
     ]);
-    expect(result.issues[0].nodeName).toBe("L8");
-    expect(result.issues[0].message).toContain(
-      `this page has ${total} nodes with an Ambient export and the importer keeps the first ${MOTION_IMPORT_MAX_AMBIENT_NODES} per document`,
-    );
     expect(formatMotionAuditSummary(result)).toBe(
-      `Motion check: 2 over the import limit of ${MOTION_IMPORT_MAX_AMBIENT_NODES} animated nodes (L8, L9)`,
+      `Motion check: 2 over the import limit of ${LIMIT} animated layers per variant or frame (L8, L9)`,
     );
   });
 
-  it("counts stale exports towards the limit too", () => {
-    const page = makePageWithExports(MOTION_IMPORT_MAX_AMBIENT_NODES + 1);
-    const first = page.children![0];
-    first.manualKeyframeTracks!.OPACITY!.keyframes[1].value = {
+  it("gives every variant of a component set its own limit", () => {
+    const componentSet = makeMotionNode({
+      id: "5:0",
+      name: "Dock",
+      type: "COMPONENT_SET",
+      manualKeyframeTracks: {},
+      children: [
+        makeVariant("5:1", "State=A", makeExportedLayers(LIMIT, "1")),
+        makeVariant("5:2", "State=B", makeExportedLayers(LIMIT, "2")),
+      ],
+    });
+
+    const result = auditMotionTree(makePage([componentSet]));
+
+    expect(result.ambientExportCount).toBe(2 * LIMIT);
+    expect(result.issues).toEqual([]);
+  });
+
+  it("scopes layers outside components to their top-level frame, through sections and nested frames", () => {
+    const inner = makeMotionNode({
+      id: "6:3",
+      name: "Inner",
+      manualKeyframeTracks: {},
+      children: makeExportedLayers(LIMIT + 1),
+    });
+    const screen = makeMotionNode({
+      id: "6:2",
+      name: "Screen",
+      manualKeyframeTracks: {},
+      children: [inner],
+    });
+    const section = makeMotionNode({
+      id: "6:1",
+      name: "Section",
+      type: "SECTION",
+      children: [screen],
+    });
+
+    const result = auditMotionTree(makePage([section]));
+
+    expect(kindsAndIds(result)).toEqual([["over_node_limit", "1:9"]]);
+    expect(result.issues[0].message).toContain(
+      `frame 'Screen' has ${LIMIT + 1} layers with an Ambient export`,
+    );
+    expect(result.issues[0].message).toContain(
+      "Remove Motion from some layers in this frame or split it",
+    );
+  });
+
+  it("treats every top-level layer as its own scope", () => {
+    const result = auditMotionTree(makePage(makeExportedLayers(LIMIT + 5)));
+
+    expect(result.ambientExportCount).toBe(LIMIT + 5);
+    expect(result.issues).toEqual([]);
+  });
+
+  it("does not count hidden layers or layers below a hidden layer", () => {
+    const layers = makeExportedLayers(LIMIT, "1");
+    const hiddenLayer = makeExportedLayers(1, "2")[0];
+    hiddenLayer.visible = false;
+    const hiddenGroup = makeMotionNode({
+      id: "7:1",
+      name: "HiddenGroup",
+      type: "GROUP",
+      visible: false,
+      manualKeyframeTracks: {},
+      children: makeExportedLayers(3, "3"),
+    });
+    const variant = makeVariant("5:1", "State=On", [
+      ...layers,
+      hiddenLayer,
+      hiddenGroup,
+    ]);
+
+    const result = auditMotionTree(makePage([variant]));
+
+    expect(result.ambientExportCount).toBe(LIMIT);
+    expect(result.issues).toEqual([]);
+  });
+
+  it("counts exported sublayers of an instance towards the scope around it, without auditing them", () => {
+    const sublayers = makeExportedLayers(LIMIT + 1);
+    // A sublayer that would be reported as out of date if instance sublayers were audited.
+    sublayers[0].manualKeyframeTracks!.OPACITY!.keyframes[1].value = {
       type: "FLOAT",
       value: 0.5,
     };
+    const instance = makeMotionNode({
+      id: "8:2",
+      name: "Card",
+      type: "INSTANCE",
+      manualKeyframeTracks: {},
+      children: sublayers,
+    });
+    const screen = makeMotionNode({
+      id: "8:1",
+      name: "Screen",
+      manualKeyframeTracks: {},
+      children: [instance],
+    });
 
-    expect(kindsAndIds(auditMotionTree(page))).toEqual([
+    const result = auditMotionTree(makePage([screen]));
+
+    expect(kindsAndIds(result)).toEqual([["over_node_limit", "1:9"]]);
+    expect(result.issues[0].message).toContain("frame 'Screen'");
+  });
+
+  it("counts stale exports towards the limit too", () => {
+    const layers = makeExportedLayers(LIMIT + 1);
+    layers[0].manualKeyframeTracks!.OPACITY!.keyframes[1].value = {
+      type: "FLOAT",
+      value: 0.5,
+    };
+    const variant = makeVariant("5:1", "State=On", layers);
+
+    expect(kindsAndIds(auditMotionTree(makePage([variant])))).toEqual([
       ["stale", "1:1"],
       ["over_node_limit", "1:9"],
     ]);

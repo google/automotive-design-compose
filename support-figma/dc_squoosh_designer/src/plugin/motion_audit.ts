@@ -18,6 +18,7 @@ import {
   checkMotionStaleness,
   extractNodeMotion,
   findMotionEntryRowOnVariant,
+  hasAmbientExport,
   hasAnimationStyles,
   hasMotionApi,
   MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
@@ -41,9 +42,9 @@ export const MOTION_UNAVAILABLE_STATUS_MESSAGE =
   "Figma Motion is not available in this file; nothing was checked";
 
 /**
- * Number of nodes with an Ambient export that the importer keeps per document. Must match
- * `MAX_AMBIENT_NODES_PER_DOC` in `crates/dc_figma_import/src/animation_override.rs`, which keeps
- * the first nodes in string order of their node id and drops the rest.
+ * Number of nodes with an Ambient export that the importer keeps per variant, or per top-level
+ * frame for layers outside components. Must match `MAX_AMBIENT_NODES_PER_VARIANT` in
+ * `crates/dc_figma_import/src/animation_override.rs`.
  */
 export const MOTION_IMPORT_MAX_AMBIENT_NODES = 64;
 
@@ -55,15 +56,13 @@ const ISSUE_KIND_LABELS: Record<MotionAuditIssueKind, string> = {
   stale: "out of date",
   animation_styles_unsupported: "with animation styles (not exported)",
   unsupported_tracks: "with tracks that are not exported",
-  over_node_limit: `over the import limit of ${MOTION_IMPORT_MAX_AMBIENT_NODES} animated nodes`,
+  over_node_limit: `over the import limit of ${MOTION_IMPORT_MAX_AMBIENT_NODES} animated layers per variant or frame`,
 };
 
 type NodeFinding = Pick<MotionAuditIssue, "kind" | "message">;
 
 interface NodeAudit {
   findings: NodeFinding[];
-  /** True when the node holds an Ambient export. */
-  hasAmbientExport: boolean;
   /** True when part of the node's Motion data could not be read. */
   unreadable: boolean;
 }
@@ -96,7 +95,6 @@ function auditNode(
 ): NodeAudit {
   const audit: NodeAudit = {
     findings: [],
-    hasAmbientExport: false,
     unreadable: false,
   };
   try {
@@ -123,7 +121,6 @@ function auditNode(
     // Ambient export: the stored payload carries a source hash, so staleness is exact.
     const staleness = checkMotionStaleness(node);
     if (staleness.hasStoredPayload) {
-      audit.hasAmbientExport = true;
       if (staleness.isStale) {
         audit.findings.push({
           kind: "stale",
@@ -175,15 +172,30 @@ function compareNodeIds(a: string, b: string): number {
 }
 
 /**
- * Scope in which the importer counts Ambient exports against `MOTION_IMPORT_MAX_AMBIENT_NODES`.
- * Nodes with the same key share one limit. The importer currently applies one limit to the whole
- * document, so every node gets the same key. This is the only place that encodes that rule.
+ * The scope in which the importer counts Ambient exports against
+ * `MOTION_IMPORT_MAX_AMBIENT_NODES`, given the scope inherited from the node's parent. Mirrors
+ * `collect_ambient_cap_scopes` in `crates/dc_figma_import/src/animation_override.rs`, and is the
+ * only place that encodes that rule:
+ *
+ * - a COMPONENT (a variant of a component set, or a standalone component) starts a new scope;
+ * - the document, pages and sections have no scope;
+ * - any other node keeps the inherited scope, or starts one when there is none. This makes the
+ *   top-level frame the scope of layers outside components.
  */
-function ambientLimitScopeKey(
-  _node: MotionCapableNode,
-  _enclosingComponent: MotionCapableNode | null,
-): string {
-  return "document";
+function ambientLimitScope(
+  node: MotionCapableNode,
+  inherited: MotionCapableNode | null,
+): MotionCapableNode | null {
+  switch (node.type) {
+    case "COMPONENT":
+      return node;
+    case "DOCUMENT":
+    case "PAGE":
+    case "SECTION":
+      return null;
+    default:
+      return inherited ?? node;
+  }
 }
 
 interface AmbientExport {
@@ -191,9 +203,16 @@ interface AmbientExport {
   nodeName: string;
 }
 
+interface AmbientLimitScope {
+  /** `"variant"` for a component, `"frame"` for a top-level frame. */
+  kind: "variant" | "frame";
+  name: string;
+  exports: Map<string, AmbientExport>;
+}
+
 /**
  * Applies the importer's rule to the Ambient exports of one scope: it keeps the first
- * `MOTION_IMPORT_MAX_AMBIENT_NODES` in string order of node id and drops the rest.
+ * `MOTION_IMPORT_MAX_AMBIENT_NODES` in plain string order of node id and drops the rest.
  */
 function findDroppedAmbientExports(
   ambientExports: readonly AmbientExport[],
@@ -211,12 +230,11 @@ function findDroppedAmbientExports(
  *   counted in `unreadableNodes`; findings made before the failed read are kept.
  * - When no visited node exposes the Motion API the result has `apiAvailable: false` and no
  *   issues.
- * - Children of an INSTANCE are not visited: they mirror the main component, which is where the
- *   export data lives.
+ * - The sublayers of an INSTANCE are not audited: they mirror the main component, which is where
+ *   the export data lives. Their Ambient exports still count towards the import limit.
  * - `options.skipSubtree` excludes whole subtrees, such as the plugin's own preview frame.
- * - The importer keeps `MOTION_IMPORT_MAX_AMBIENT_NODES` Ambient exports per document. The audit
- *   applies the importer's ordering to the Ambient exports it visited. Given one page of a larger
- *   document it can therefore miss nodes that the importer drops, but never reports one wrongly.
+ * - The importer keeps `MOTION_IMPORT_MAX_AMBIENT_NODES` Ambient exports per variant or top-level
+ *   frame and ignores hidden nodes. The audit applies the same rule (see `ambientLimitScope`).
  */
 export function auditMotionTree(
   roots: MotionCapableNode | readonly MotionCapableNode[],
@@ -235,11 +253,16 @@ export function auditMotionTree(
     ambientExportCount: 0,
     issues: [],
   };
-  const ambientExportsByScope = new Map<string, Map<string, AmbientExport>>();
+  const limitScopes = new Map<string, AmbientLimitScope>();
 
   const visit = (
     node: MotionCapableNode,
-    enclosingComponent: MotionCapableNode | null,
+    inherited: {
+      component: MotionCapableNode | null;
+      limitScope: MotionCapableNode | null;
+      hidden: boolean;
+      insideInstance: boolean;
+    },
   ): void => {
     if (result.truncated || typeof node !== "object" || node === null) return;
     try {
@@ -253,39 +276,47 @@ export function auditMotionTree(
     }
     result.nodesVisited += 1;
 
-    let component = enclosingComponent;
+    const context = { ...inherited };
     let children: readonly MotionCapableNode[] | undefined;
     let unreadable = false;
     try {
       const nodeId = node.id;
       const nodeName = node.name;
       const nodeType = node.type;
-      if (nodeType === "COMPONENT") component = node;
-      if (hasMotionApi(node)) {
+      if (nodeType === "COMPONENT") context.component = node;
+      context.limitScope = ambientLimitScope(node, inherited.limitScope);
+      context.hidden = inherited.hidden || node.visible === false;
+      if (!inherited.insideInstance && hasMotionApi(node)) {
         result.apiAvailable = true;
-        const audit = auditNode(node, component);
+        const audit = auditNode(node, context.component);
         unreadable = audit.unreadable;
         for (const finding of audit.findings) {
           result.issues.push({ ...finding, nodeId, nodeName });
         }
-        if (audit.hasAmbientExport) {
-          const scopeKey = ambientLimitScopeKey(node, component);
-          let scope = ambientExportsByScope.get(scopeKey);
-          if (!scope) {
-            scope = new Map<string, AmbientExport>();
-            ambientExportsByScope.set(scopeKey, scope);
-          }
-          scope.set(nodeId, { nodeId, nodeName });
-        }
       }
-      if (nodeType !== "INSTANCE") children = node.children;
+      if (!context.hidden && hasAmbientExport(node)) {
+        const scopeNode = context.limitScope;
+        const scopeId = scopeNode ? scopeNode.id : "";
+        let scope = limitScopes.get(scopeId);
+        if (!scope) {
+          scope = {
+            kind: scopeNode?.type === "COMPONENT" ? "variant" : "frame",
+            name: scopeNode ? scopeNode.name : "document",
+            exports: new Map<string, AmbientExport>(),
+          };
+          limitScopes.set(scopeId, scope);
+        }
+        scope.exports.set(nodeId, { nodeId, nodeName });
+      }
+      if (nodeType === "INSTANCE") context.insideInstance = true;
+      children = node.children;
     } catch {
       unreadable = true;
     }
     if (unreadable) result.unreadableNodes += 1;
     if (Array.isArray(children)) {
       for (const child of children) {
-        visit(child, component);
+        visit(child, context);
       }
     }
   };
@@ -294,17 +325,25 @@ export function auditMotionTree(
     ? roots
     : [roots as MotionCapableNode];
   for (const root of rootList) {
-    visit(root, null);
+    visit(root, {
+      component: null,
+      limitScope: null,
+      hidden: false,
+      insideInstance: false,
+    });
   }
 
-  for (const scope of ambientExportsByScope.values()) {
-    result.ambientExportCount += scope.size;
-    for (const dropped of findDroppedAmbientExports([...scope.values()])) {
+  for (const scope of limitScopes.values()) {
+    result.ambientExportCount += scope.exports.size;
+    if (!result.apiAvailable) continue;
+    for (const dropped of findDroppedAmbientExports([
+      ...scope.exports.values(),
+    ])) {
       result.issues.push({
         kind: "over_node_limit",
         nodeId: dropped.nodeId,
         nodeName: dropped.nodeName,
-        message: `Exported, but dropped at import: this page has ${scope.size} nodes with an Ambient export and the importer keeps the first ${MOTION_IMPORT_MAX_AMBIENT_NODES} per document, in order of node id (this node: ${dropped.nodeId}). Every variant's copy of a layer counts, and so do other pages`,
+        message: `Dropped at import: ${scope.kind} '${scope.name}' has ${scope.exports.size} layers with an Ambient export and the importer keeps the first ${MOTION_IMPORT_MAX_AMBIENT_NODES} per variant or top-level frame, in order of node id. Remove Motion from some layers in this ${scope.kind} or split it`,
       });
     }
   }
@@ -366,9 +405,9 @@ export function formatMotionAuditDetails(
     })),
     maxLines,
   );
-  if (result.ambientExportCount > 0) {
+  if (result.apiAvailable && result.ambientExportCount > 0) {
     lines.push(
-      `Note: ${result.ambientExportCount} Ambient export${result.ambientExportCount === 1 ? "" : "s"} on this page; the importer keeps ${MOTION_IMPORT_MAX_AMBIENT_NODES} per document`,
+      `Note: ${result.ambientExportCount} Ambient export${result.ambientExportCount === 1 ? "" : "s"} on this page; the importer keeps ${MOTION_IMPORT_MAX_AMBIENT_NODES} per variant or top-level frame`,
     );
   }
   for (const caveat of auditCaveats(result)) {

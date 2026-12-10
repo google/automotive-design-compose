@@ -96,6 +96,8 @@ export interface MotionCapableNode {
   id: string;
   name: string;
   type: string;
+  /** `false` for a hidden layer. The importer ignores hidden layers and their children. */
+  visible?: boolean;
   manualKeyframeTracks?: MotionManualKeyframeTracks;
   animations?: unknown[];
   /**
@@ -262,8 +264,9 @@ export interface MotionExportResult {
  * - `stale`: the Ambient payload on the node no longer matches its live keyframes.
  * - `animation_styles_unsupported`: the node uses Figma animation styles, which are not exported.
  * - `unsupported_tracks`: the node has keyframes on tracks that are not exported, or only partly.
- * - `over_node_limit`: the node has an Ambient export that the importer drops, because the
- *   document has more exported nodes than the importer keeps.
+ * - `over_node_limit`: the node has an Ambient export that the importer drops, because its
+ *   variant (or its top-level frame, for layers outside components) has more exported nodes than
+ *   the importer keeps.
  *
  * Not covered: an Entry row whose source keyframes were removed. The row names no node, so the
  * audit cannot tell that it is left over.
@@ -299,7 +302,7 @@ export interface MotionAuditResult {
   /** Nodes whose Motion data could not be read completely; their findings may be incomplete. */
   unreadableNodes: number;
   truncated: boolean;
-  /** Number of visited nodes that hold an Ambient export. */
+  /** Number of visible visited nodes that hold an Ambient export. */
   ambientExportCount: number;
   issues: MotionAuditIssue[];
 }

@@ -98,6 +98,11 @@ export interface MotionCapableNode {
   type: string;
   manualKeyframeTracks?: MotionManualKeyframeTracks;
   animations?: unknown[];
+  /**
+   * Figma animation styles applied to the node (first-party presets, saved styles and text
+   * animation). Figma does not expand these into `manualKeyframeTracks`, so they are not exported.
+   */
+  animationStyles?: readonly unknown[];
   timelines?: MotionTimelineMeta[];
   children?: readonly MotionCapableNode[];
   getSharedPluginData?: (ns: string, key: string) => string;
@@ -178,6 +183,51 @@ export interface MotionExtractionWarning {
   nodeName: string;
   property: string;
   reason: string;
+  /** `"animation_styles"`: the node uses Figma animation styles, which are not exported. */
+  kind?: "animation_styles";
+}
+
+export interface MotionExtractOptions {
+  repeatType?: DcRepeatTypeJson;
+  direction?: DcPlaybackDirectionJson;
+  pivot?: DcPivotJson;
+  sourceFileVersion?: string;
+}
+
+/** Result of exporting the Motion keyframes of one node, without its children. */
+export interface NodeMotionExtraction {
+  /** `null` when the node has no keyframes that can be exported. */
+  item: ExtractedNodeMotion | null;
+  warnings: MotionExtractionWarning[];
+  /**
+   * Tracks that hold keyframes of which nothing reaches the export, for example `effects` or
+   * `fills[2]`: unsupported tracks, tracks in a shape the exporter does not recognise, supported
+   * tracks whose keyframes all have an unexpected value type, and tracks replaced by another track
+   * that drives the same property (`TRANSLATION_X` next to `TRANSLATION_XY`).
+   */
+  skippedTracks: string[];
+  /** Tracks that are exported without some of their keyframes or one of their two axes. */
+  partialTracks: string[];
+}
+
+/** A `* -> V` row written into `squoosh` plugin data by an Entry-mode Motion export. */
+export interface MotionEntryTransitionRow {
+  from: string;
+  to: string;
+  name: string;
+  spec: {
+    initial_delay: DcDurationJson;
+    animation: {
+      Smooth: {
+        duration: DcDurationJson;
+        repeat_type: DcRepeatTypeJson;
+        direction: DcPlaybackDirectionJson;
+        easing: DcEasingJson;
+      };
+    };
+    interrupt_type: string;
+  };
+  timelines: Record<string, DcCustomTimelineJson>;
 }
 
 export interface ExtractedNodeMotion {
@@ -193,6 +243,65 @@ export interface MotionStalenessStatus {
   statusMessage: string | null;
   liveHash: string;
   storedHash: string | null;
+  /** True when the node holds an Ambient export (`squoosh_ambient`), readable or not. */
+  hasStoredPayload: boolean;
+}
+
+/** Outcome of writing extracted Motion to plugin data in Ambient or Entry mode. */
+export interface MotionExportResult {
+  importedCount: number;
+  warnings: MotionExtractionWarning[];
+}
+
+/**
+ * Classes of Motion audit findings, in the order the summary lists them:
+ *
+ * - `not_exported`: the node has exportable keyframes but no Ambient payload on the node and no
+ *   matching Entry row on its enclosing variant. An Entry row stores neither a node id nor a
+ *   source hash, so an Entry row that does not match the node's keyframes is reported here too.
+ * - `stale`: the Ambient payload on the node no longer matches its live keyframes.
+ * - `animation_styles_unsupported`: the node uses Figma animation styles, which are not exported.
+ * - `unsupported_tracks`: the node has keyframes on tracks that are not exported, or only partly.
+ * - `over_node_limit`: the node has an Ambient export that the importer drops, because the
+ *   document has more exported nodes than the importer keeps.
+ *
+ * Not covered: an Entry row whose source keyframes were removed. The row names no node, so the
+ * audit cannot tell that it is left over.
+ */
+export const MOTION_AUDIT_ISSUE_KINDS = [
+  "not_exported",
+  "stale",
+  "animation_styles_unsupported",
+  "unsupported_tracks",
+  "over_node_limit",
+] as const;
+
+export type MotionAuditIssueKind = (typeof MOTION_AUDIT_ISSUE_KINDS)[number];
+
+export interface MotionAuditIssue {
+  kind: MotionAuditIssueKind;
+  nodeId: string;
+  nodeName: string;
+  message: string;
+}
+
+export interface MotionAuditOptions {
+  /** Stops the walk after this many nodes and marks the result as truncated. */
+  maxNodes?: number;
+  /** Returns true for nodes that must be skipped together with their children. */
+  skipSubtree?: (node: MotionCapableNode) => boolean;
+}
+
+export interface MotionAuditResult {
+  /** False when no visited node exposes the Figma Motion API; `issues` is then empty. */
+  apiAvailable: boolean;
+  nodesVisited: number;
+  /** Nodes whose Motion data could not be read completely; their findings may be incomplete. */
+  unreadableNodes: number;
+  truncated: boolean;
+  /** Number of visited nodes that hold an Ambient export. */
+  ambientExportCount: number;
+  issues: MotionAuditIssue[];
 }
 
 export interface MergeMotionEntryOptions {

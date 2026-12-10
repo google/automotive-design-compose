@@ -130,6 +130,9 @@ class AnimationUI {
         "*",
       ),
     );
+    this.controlPanel.on("check-motion", () =>
+      parent.postMessage({ pluginMessage: { type: "check-motion" } }, "*"),
+    );
     this.controlPanel.on("ping", () => {
       parent.postMessage({ pluginMessage: { type: "ping" } }, "*");
     });
@@ -727,8 +730,13 @@ class AnimationUI {
         this.playbackController.acknowledgePreviewUpdate();
         break;
       }
-      case "motion-import-result": {
-        this.controlPanel.setMotionStatus(pluginMessage.summary || "");
+      // Both messages carry the status text and its tooltip lines, formatted on the main thread.
+      case "motion-import-result":
+      case "motion-audit-result": {
+        this.controlPanel.setMotionStatus(
+          pluginMessage.summary || "",
+          Array.isArray(pluginMessage.details) ? pluginMessage.details : [],
+        );
         break;
       }
     }

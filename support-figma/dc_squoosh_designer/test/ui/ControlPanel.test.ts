@@ -393,4 +393,38 @@ describe("ControlPanel", () => {
     mockElements["import-button"].click();
     expect(clickSpy).toHaveBeenCalled();
   });
+
+  it("should emit check-motion when the Check Motion button is clicked", () => {
+    mockElements["check-motion-button"] = document.createElement("button");
+    const panel = new ControlPanel(playbackController);
+    const checkSpy = jest.fn();
+    panel.on("check-motion", checkSpy);
+
+    mockElements["check-motion-button"].click();
+
+    expect(checkSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("should show the Motion status with its details as a tooltip", () => {
+    mockElements["motion-status"] = document.createElement("span");
+    const panel = new ControlPanel(playbackController);
+
+    panel.setMotionStatus("Motion check: 1 not exported (Pulse)", [
+      "Pulse: Has Motion keyframes but no DesignCompose export was found",
+      "Title: uses animation styles",
+    ]);
+    expect(mockElements["motion-status"].textContent).toBe(
+      "Motion check: 1 not exported (Pulse)",
+    );
+    expect(mockElements["motion-status"].title).toBe(
+      "Pulse: Has Motion keyframes but no DesignCompose export was found\nTitle: uses animation styles",
+    );
+
+    // A later message without details clears the old tooltip.
+    panel.setMotionStatus("Out of date — re-export Motion");
+    expect(mockElements["motion-status"].textContent).toBe(
+      "Out of date — re-export Motion",
+    );
+    expect(mockElements["motion-status"].title).toBe("");
+  });
 });

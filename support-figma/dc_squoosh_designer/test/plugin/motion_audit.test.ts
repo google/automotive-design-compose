@@ -1,0 +1,962 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {
+  auditMotionTree,
+  formatMotionAuditDetails,
+  formatMotionAuditSummary,
+  MOTION_IMPORT_MAX_AMBIENT_NODES,
+  MOTION_UNAVAILABLE_STATUS_MESSAGE,
+} from "../../src/plugin/motion_audit";
+import {
+  MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
+  MOTION_STALE_STATUS_MESSAGE,
+} from "../../src/plugin/motion_extractor";
+import {
+  MotionAuditResult,
+  MotionCapableNode,
+  MotionKeyframeValue,
+  MotionManualKeyframeTracks,
+} from "../../src/plugin/motion_types";
+import {
+  exportAmbient,
+  exportEntry,
+  floatTrack,
+  makeMotionNode,
+  MockMotionNode,
+  opacityTracks,
+} from "./motion_test_nodes";
+
+/** The `[kind, nodeId]` pairs of the audit issues, in order. */
+function kindsAndIds(result: MotionAuditResult): Array<[string, string]> {
+  return result.issues.map((i) => [i.kind, i.nodeId]);
+}
+
+/** A variant (`State=On`) with one animated layer below it. */
+function makeVariantWithLayer(): {
+  variant: MockMotionNode;
+  layer: MockMotionNode;
+} {
+  const layer = makeMotionNode({
+    id: "6:3",
+    name: "Layer",
+    manualKeyframeTracks: opacityTracks(),
+  });
+  const variant = makeMotionNode({
+    id: "6:2",
+    name: "State=On",
+    type: "COMPONENT",
+    manualKeyframeTracks: {},
+    children: [layer],
+  });
+  return { variant, layer };
+}
+
+describe("Figma Motion audit: Ambient exports", () => {
+  it("flags a node with keyframes that was never exported", () => {
+    const node = makeMotionNode({
+      id: "1:2",
+      name: "Pulse",
+      manualKeyframeTracks: opacityTracks(),
+    });
+
+    const result = auditMotionTree(node);
+
+    expect(result.apiAvailable).toBe(true);
+    expect(result.issues).toEqual([
+      {
+        kind: "not_exported",
+        nodeId: "1:2",
+        nodeName: "Pulse",
+        message: expect.stringContaining("no DesignCompose export was found"),
+      },
+    ]);
+  });
+
+  it("reports nothing for a freshly exported node", () => {
+    const node = makeMotionNode({ manualKeyframeTracks: opacityTracks() });
+    expect(exportAmbient(node)).toBe(1);
+
+    const result = auditMotionTree(node);
+
+    expect(result.apiAvailable).toBe(true);
+    expect(result.ambientExportCount).toBe(1);
+    expect(result.issues).toEqual([]);
+  });
+
+  it("flags an exported node whose keyframes changed afterwards as stale", () => {
+    const node = makeMotionNode({
+      name: "Needle",
+      manualKeyframeTracks: { ROTATION: floatTrack(0, 90) },
+    });
+    exportAmbient(node);
+    node.manualKeyframeTracks!.ROTATION!.keyframes[1].value = {
+      type: "FLOAT",
+      value: 180,
+    };
+
+    const result = auditMotionTree(node);
+
+    expect(result.issues).toEqual([
+      {
+        kind: "stale",
+        nodeId: "1:1",
+        nodeName: "Needle",
+        message: MOTION_STALE_STATUS_MESSAGE,
+      },
+    ]);
+  });
+
+  it("points at Clear Motion when an exported node lost all of its keyframes", () => {
+    const node = makeMotionNode({ manualKeyframeTracks: opacityTracks() });
+    exportAmbient(node);
+    node.manualKeyframeTracks = {};
+
+    const result = auditMotionTree(node);
+
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0].kind).toBe("stale");
+    expect(result.issues[0].message).toContain("Clear Motion");
+  });
+});
+
+describe("Figma Motion audit: animation styles and unsupported tracks", () => {
+  it("flags a node that only uses animation styles, without calling it un-exported", () => {
+    const node = makeMotionNode({
+      name: "Title",
+      manualKeyframeTracks: {},
+      animationStyles: [{ id: "S:fade", type: "PRESET" }],
+    });
+
+    const result = auditMotionTree(node);
+
+    expect(kindsAndIds(result)).toEqual([
+      ["animation_styles_unsupported", "1:1"],
+    ]);
+    expect(result.issues[0].message).toBe(
+      MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
+    );
+    expect(result.issues[0].message).toContain("not exported");
+    expect(result.issues[0].message).toContain("hand-made keyframes");
+  });
+
+  it("ignores an empty or malformed animationStyles value", () => {
+    const empty = makeMotionNode({
+      manualKeyframeTracks: {},
+      animationStyles: [],
+    });
+    const malformed = makeMotionNode({
+      manualKeyframeTracks: {},
+      animationStyles: "mixed" as unknown as readonly unknown[],
+    });
+
+    expect(auditMotionTree([empty, malformed]).issues).toEqual([]);
+  });
+
+  it("flags unsupported tracks on a node that is otherwise exported", () => {
+    const node = makeMotionNode({
+      id: "2:1",
+      name: "Glow",
+      manualKeyframeTracks: {
+        OPACITY: floatTrack(0, 1),
+        effects: { "0": floatTrack(0, 8) },
+        PATH_TRIM_END: floatTrack(0, 1),
+      },
+    });
+    exportAmbient(node);
+
+    expect(auditMotionTree(node).issues).toEqual([
+      {
+        kind: "unsupported_tracks",
+        nodeId: "2:1",
+        nodeName: "Glow",
+        message: "Motion tracks that are not exported: PATH_TRIM_END, effects",
+      },
+    ]);
+  });
+
+  it("reports a node with only unsupported tracks once, not also as un-exported", () => {
+    const node = makeMotionNode({
+      id: "2:2",
+      name: "Trim",
+      manualKeyframeTracks: { PATH_TRIM_END: floatTrack(0, 1) },
+    });
+
+    expect(auditMotionTree(node).issues).toEqual([
+      {
+        kind: "unsupported_tracks",
+        nodeId: "2:2",
+        nodeName: "Trim",
+        message: "Motion tracks that are not exported: PATH_TRIM_END",
+      },
+    ]);
+  });
+
+  it("treats supported tracks whose keyframes cannot be exported as unsupported", () => {
+    // Import Motion writes nothing for these nodes, so "use Import Motion" would never clear them.
+    const gradient = {
+      type: "GRADIENT",
+      value: {},
+    } as unknown as MotionKeyframeValue;
+    const gradientFill = makeMotionNode({
+      id: "2:3",
+      name: "GradientFill",
+      manualKeyframeTracks: {
+        fills: {
+          "0": { keyframes: [{ timelinePosition: 0, value: gradient }] },
+        },
+      },
+    });
+    const vectorOpacity = makeMotionNode({
+      id: "2:4",
+      name: "VectorOpacity",
+      manualKeyframeTracks: {
+        OPACITY: {
+          keyframes: [
+            {
+              timelinePosition: 0,
+              value: { type: "VECTOR", value: { x: 0, y: 0 } },
+            },
+          ],
+        },
+      },
+    });
+    expect(exportAmbient(gradientFill)).toBe(0);
+    expect(exportAmbient(vectorOpacity)).toBe(0);
+
+    const result = auditMotionTree([gradientFill, vectorOpacity]);
+
+    expect(result.issues.map((i) => [i.kind, i.nodeId, i.message])).toEqual([
+      [
+        "unsupported_tracks",
+        "2:3",
+        "Motion tracks that are not exported: fills[0]",
+      ],
+      [
+        "unsupported_tracks",
+        "2:4",
+        "Motion tracks that are not exported: OPACITY",
+      ],
+    ]);
+  });
+});
+
+describe("Figma Motion audit: tree walk", () => {
+  it("walks nested children and reports each affected node once per class", () => {
+    const fresh = makeMotionNode({
+      id: "3:4",
+      name: "Fresh",
+      manualKeyframeTracks: opacityTracks(),
+    });
+    exportAmbient(fresh);
+    const stale = makeMotionNode({
+      id: "3:5",
+      name: "Stale",
+      manualKeyframeTracks: opacityTracks(),
+    });
+    exportAmbient(stale);
+    stale.manualKeyframeTracks!.OPACITY!.keyframes[0].value = {
+      type: "FLOAT",
+      value: 0.5,
+    };
+    const deep = makeMotionNode({
+      id: "3:6",
+      name: "Deep",
+      manualKeyframeTracks: opacityTracks(),
+      animationStyles: [{ id: "S:bounce" }],
+    });
+    const group = makeMotionNode({
+      id: "3:3",
+      name: "Group",
+      type: "GROUP",
+      manualKeyframeTracks: {},
+      children: [stale, deep],
+    });
+    const frame = makeMotionNode({
+      id: "3:2",
+      name: "Frame",
+      manualKeyframeTracks: {},
+      children: [fresh, group],
+    });
+    // A page node has children and plugin data but no Motion properties of its own.
+    const page = makeMotionNode({
+      id: "0:1",
+      name: "Page 1",
+      type: "PAGE",
+      children: [frame],
+    });
+
+    const result = auditMotionTree(page);
+
+    expect(result.nodesVisited).toBe(6);
+    expect(result.unreadableNodes).toBe(0);
+    expect(result.truncated).toBe(false);
+    expect(result.issues.map((i) => [i.kind, i.nodeId])).toEqual([
+      ["stale", "3:5"],
+      ["animation_styles_unsupported", "3:6"],
+      ["not_exported", "3:6"],
+    ]);
+  });
+
+  it("reports that Motion is unavailable and nothing else when the API is absent", () => {
+    // No node defines manualKeyframeTracks, animations or animationStyles. One of them still
+    // carries an old squoosh_ambient payload, which must not be reported.
+    const leftover = makeMotionNode({
+      id: "4:2",
+      name: "Leftover",
+      sharedData: {
+        squoosh_ambient: JSON.stringify({ source_hash: "fnv1a64:v1:0" }),
+      },
+    });
+    const bare: MotionCapableNode = { id: "4:3", name: "Bare", type: "TEXT" };
+    const page = makeMotionNode({
+      id: "0:1",
+      name: "Page 1",
+      type: "PAGE",
+      children: [leftover, bare],
+    });
+
+    const result = auditMotionTree(page);
+
+    expect(result.apiAvailable).toBe(false);
+    expect(result.nodesVisited).toBe(3);
+    expect(result.issues).toEqual([]);
+    expect(formatMotionAuditSummary(result)).toBe(
+      MOTION_UNAVAILABLE_STATUS_MESSAGE,
+    );
+    expect(formatMotionAuditDetails(result)).toEqual([]);
+  });
+
+  it("reports that Motion is unavailable for an empty tree", () => {
+    const result = auditMotionTree([]);
+
+    expect(result.apiAvailable).toBe(false);
+    expect(formatMotionAuditSummary(result)).toBe(
+      MOTION_UNAVAILABLE_STATUS_MESSAGE,
+    );
+  });
+
+  it("does not visit the sublayers of an INSTANCE", () => {
+    const { variant, layer } = makeVariantWithLayer();
+    exportEntry(variant);
+    const layerInInstance = makeMotionNode({
+      id: "I6:9;6:3",
+      name: "Layer",
+      manualKeyframeTracks: layer.manualKeyframeTracks,
+    });
+    const instance = makeMotionNode({
+      id: "6:9",
+      name: "Toggle",
+      type: "INSTANCE",
+      manualKeyframeTracks: {},
+      children: [layerInInstance],
+    });
+    const page = makeMotionNode({
+      id: "0:1",
+      name: "Page 1",
+      type: "PAGE",
+      children: [variant, instance],
+    });
+
+    const result = auditMotionTree(page);
+
+    // page, variant, layer, instance; not the layer inside the instance.
+    expect(result.nodesVisited).toBe(4);
+    expect(result.issues).toEqual([]);
+  });
+
+  it("still checks keyframes set on the INSTANCE node itself", () => {
+    const instance = makeMotionNode({
+      id: "6:9",
+      name: "Toggle",
+      type: "INSTANCE",
+      manualKeyframeTracks: opacityTracks(),
+    });
+
+    const result = auditMotionTree(instance);
+
+    // Whether a real instance reports the keyframes of its main component is not known outside
+    // Figma, so the message points at the main component instead of calling the instance broken.
+    expect(result.issues).toEqual([
+      {
+        kind: "not_exported",
+        nodeId: "6:9",
+        nodeName: "Toggle",
+        message: expect.stringContaining("export the main component"),
+      },
+    ]);
+  });
+
+  it("reports nothing for an INSTANCE node with its own Ambient export", () => {
+    const instance = makeMotionNode({
+      id: "6:9",
+      name: "Toggle",
+      type: "INSTANCE",
+      manualKeyframeTracks: opacityTracks(),
+    });
+    exportAmbient(instance);
+
+    expect(auditMotionTree(instance).issues).toEqual([]);
+  });
+
+  it("skips subtrees excluded by skipSubtree, such as the preview frame", () => {
+    const { variant, layer } = makeVariantWithLayer();
+    exportEntry(variant);
+    const clone = makeMotionNode({
+      id: "9:2",
+      name: "Layer",
+      manualKeyframeTracks: layer.manualKeyframeTracks,
+    });
+    const previewFrame = makeMotionNode({
+      id: "9:1",
+      name: "PreviewFrame",
+      manualKeyframeTracks: {},
+      children: [clone],
+    });
+    const page = makeMotionNode({
+      id: "0:1",
+      name: "Page 1",
+      type: "PAGE",
+      children: [variant, previewFrame],
+    });
+
+    // Without the exclusion the clone looks like Motion that was never exported.
+    expect(auditMotionTree(page).issues.map((i) => i.nodeId)).toEqual(["9:2"]);
+
+    const result = auditMotionTree(page, {
+      skipSubtree: (node) => node.id === "9:1",
+    });
+    expect(result.issues).toEqual([]);
+    expect(result.nodesVisited).toBe(3);
+  });
+
+  it("does not exclude a node when skipSubtree throws", () => {
+    const node = makeMotionNode({
+      id: "9:3",
+      name: "Pulse",
+      manualKeyframeTracks: opacityTracks(),
+    });
+
+    const result = auditMotionTree(node, {
+      skipSubtree: () => {
+        throw new Error("node was removed");
+      },
+    });
+
+    expect(result.issues.map((i) => i.nodeId)).toEqual(["9:3"]);
+  });
+
+  it("stops after maxNodes and says so in the summary", () => {
+    const children = [1, 2, 3, 4].map((i) =>
+      makeMotionNode({
+        id: `8:${i}`,
+        name: `N${i}`,
+        manualKeyframeTracks: opacityTracks(),
+      }),
+    );
+    const page = makeMotionNode({
+      id: "0:1",
+      name: "Page",
+      type: "PAGE",
+      children,
+    });
+
+    const result = auditMotionTree(page, { maxNodes: 3 });
+
+    expect(result.truncated).toBe(true);
+    expect(result.nodesVisited).toBe(3);
+    expect(kindsAndIds(result)).toEqual([
+      ["not_exported", "8:1"],
+      ["not_exported", "8:2"],
+    ]);
+  });
+});
+
+describe("Figma Motion audit: unreadable nodes", () => {
+  function makeBrokenTracksNode(
+    overrides: Parameters<typeof makeMotionNode>[0],
+  ): MockMotionNode {
+    const node = makeMotionNode(overrides);
+    Object.defineProperty(node, "manualKeyframeTracks", {
+      enumerable: true,
+      get: () => {
+        throw new Error("node was removed");
+      },
+    });
+    return node;
+  }
+
+  it("keeps walking and never reports a clean result for nodes it could not read", () => {
+    const broken = makeBrokenTracksNode({ id: "5:2", name: "Broken" });
+    const healthy = makeMotionNode({
+      id: "5:4",
+      name: "Healthy",
+      manualKeyframeTracks: opacityTracks(),
+    });
+    exportAmbient(healthy);
+
+    const result = auditMotionTree([broken, healthy]);
+
+    expect(result.nodesVisited).toBe(2);
+    expect(result.unreadableNodes).toBe(1);
+    expect(result.issues).toEqual([]);
+    expect(formatMotionAuditSummary(result)).toBe(
+      "Motion check: no issues (1 node could not be read)",
+    );
+    expect(formatMotionAuditDetails(result)).toContain(
+      "Note: 1 node could not be read",
+    );
+  });
+
+  it("keeps the findings made before a node became unreadable", () => {
+    const broken = makeBrokenTracksNode({
+      id: "5:5",
+      name: "StyledBroken",
+      animationStyles: [{ id: "S:fade" }],
+    });
+
+    const result = auditMotionTree(broken);
+
+    expect(result.unreadableNodes).toBe(1);
+    expect(kindsAndIds(result)).toEqual([
+      ["animation_styles_unsupported", "5:5"],
+    ]);
+  });
+
+  it("counts a node whose children cannot be read as unreadable, after auditing the node", () => {
+    const noChildren = makeMotionNode({
+      id: "5:3",
+      name: "NoChildren",
+      manualKeyframeTracks: opacityTracks(),
+    });
+    Object.defineProperty(noChildren, "children", {
+      enumerable: true,
+      get: () => {
+        throw new Error("children unavailable");
+      },
+    });
+
+    const result = auditMotionTree(noChildren);
+
+    expect(result.unreadableNodes).toBe(1);
+    expect(result.issues.map((i) => [i.kind, i.nodeId])).toEqual([
+      ["not_exported", "5:3"],
+    ]);
+  });
+});
+
+describe("Figma Motion audit: Entry exports", () => {
+  it("flags an animated layer of a variant before any Entry export", () => {
+    const { variant } = makeVariantWithLayer();
+
+    expect(
+      auditMotionTree(variant).issues.map((i) => [i.kind, i.nodeId]),
+    ).toEqual([["not_exported", "6:3"]]);
+  });
+
+  it("treats a node as exported when the variant's Entry row matches its keyframes", () => {
+    const { variant } = makeVariantWithLayer();
+    const componentSet = makeMotionNode({
+      id: "6:1",
+      name: "Toggle",
+      type: "COMPONENT_SET",
+      manualKeyframeTracks: {},
+      children: [variant],
+    });
+    expect(exportEntry(variant)).toBe(1);
+
+    expect(auditMotionTree(componentSet).issues).toEqual([]);
+  });
+
+  it("recognises an Entry export made with any repeat and direction", () => {
+    const { variant } = makeVariantWithLayer();
+    exportEntry(variant, { repeatType: "NoRepeat", direction: "Reverse" });
+
+    expect(auditMotionTree(variant).issues).toEqual([]);
+  });
+
+  it("reports keyframes edited after the Entry export", () => {
+    const { variant, layer } = makeVariantWithLayer();
+    exportEntry(variant);
+    layer.manualKeyframeTracks!.OPACITY!.keyframes[1].value = {
+      type: "FLOAT",
+      value: 0.25,
+    };
+
+    expect(auditMotionTree(variant).issues).toEqual([
+      {
+        kind: "not_exported",
+        nodeId: "6:3",
+        nodeName: "Layer",
+        message: expect.stringContaining(
+          "The Entry export on 'State=On' does not match this node's Motion keyframes",
+        ),
+      },
+    ]);
+  });
+
+  it("reports the layers that lost the single Entry row of a variant with several animated layers", () => {
+    const first = makeMotionNode({
+      id: "7:3",
+      name: "First",
+      manualKeyframeTracks: opacityTracks(),
+    });
+    const second = makeMotionNode({
+      id: "7:4",
+      name: "Second",
+      manualKeyframeTracks: { ROTATION: floatTrack(0, 45) },
+    });
+    const variant = makeMotionNode({
+      id: "7:2",
+      name: "State=On",
+      type: "COMPONENT",
+      manualKeyframeTracks: {},
+      children: [first, second],
+    });
+    // Both layers are merged into the same `* -> State=On` row; the last one wins.
+    expect(exportEntry(variant)).toBe(2);
+
+    const result = auditMotionTree(variant);
+
+    expect(result.issues.map((i) => i.nodeId)).toEqual(["7:3"]);
+    expect(result.issues[0].message).toContain(
+      "Entry mode keeps one animated node per variant",
+    );
+  });
+
+  it("does not credit a `* -> V` row with another name", () => {
+    const { variant } = makeVariantWithLayer();
+    exportEntry(variant);
+    // A row with another name is a hand-made transition, not a Motion export.
+    const renamed = JSON.parse(variant.sharedData.squoosh);
+    renamed.transitions[0].name = "Default";
+    variant.sharedData.squoosh = JSON.stringify(renamed);
+
+    expect(
+      auditMotionTree(variant).issues.map((i) => [i.kind, i.nodeId]),
+    ).toEqual([["not_exported", "6:3"]]);
+  });
+
+  it("treats unparseable squoosh plugin data as no export, not as an error", () => {
+    const { variant } = makeVariantWithLayer();
+    variant.sharedData.squoosh = "{not json";
+
+    const result = auditMotionTree(variant);
+
+    expect(result.unreadableNodes).toBe(0);
+    expect(result.issues.map((i) => [i.kind, i.nodeId])).toEqual([
+      ["not_exported", "6:3"],
+    ]);
+  });
+});
+
+describe("Figma Motion audit: summary and details", () => {
+  function makeAuditWithFiveUnexportedAndOneStyled() {
+    const nodes = [1, 2, 3, 4, 5].map((i) =>
+      makeMotionNode({
+        id: `9:${i}`,
+        name: `N${i}`,
+        manualKeyframeTracks: opacityTracks(),
+      }),
+    );
+    nodes.push(
+      makeMotionNode({
+        id: "9:6",
+        name: "Styled",
+        manualKeyframeTracks: {},
+        animationStyles: [{ id: "S:fade" }],
+      }),
+    );
+    return auditMotionTree(nodes);
+  }
+
+  it("summarises counts per class with the first few node names", () => {
+    const result = makeAuditWithFiveUnexportedAndOneStyled();
+
+    expect(formatMotionAuditSummary(result)).toBe(
+      "Motion check: 5 not exported (N1, N2, N3, +2 more); 1 with animation styles (not exported) (Styled)",
+    );
+  });
+
+  it("says so when the check found nothing", () => {
+    const node = makeMotionNode({ manualKeyframeTracks: opacityTracks() });
+    exportAmbient(node);
+
+    expect(formatMotionAuditSummary(auditMotionTree(node))).toBe(
+      "Motion check: no issues",
+    );
+  });
+
+  it("says so when the walk stopped early", () => {
+    const children = [1, 2, 3, 4].map((i) =>
+      makeMotionNode({
+        id: `8:${i}`,
+        name: `N${i}`,
+        manualKeyframeTracks: opacityTracks(),
+      }),
+    );
+    const page = makeMotionNode({
+      id: "0:1",
+      name: "Page",
+      type: "PAGE",
+      children,
+    });
+
+    expect(
+      formatMotionAuditSummary(auditMotionTree(page, { maxNodes: 3 })),
+    ).toBe("Motion check: 2 not exported (N1, N2) (stopped after 3 nodes)");
+  });
+
+  it("does not claim Motion is unavailable when the walk stopped before reading any node", () => {
+    const node = makeMotionNode({ manualKeyframeTracks: opacityTracks() });
+
+    expect(
+      formatMotionAuditSummary(auditMotionTree(node, { maxNodes: 0 })),
+    ).toBe("Motion check: no Figma Motion data found (stopped after 0 nodes)");
+  });
+
+  it("notes the number of Ambient exports and the import limit in the details", () => {
+    const node = makeMotionNode({
+      name: "Pulse",
+      manualKeyframeTracks: opacityTracks(),
+    });
+    exportAmbient(node);
+
+    expect(formatMotionAuditDetails(auditMotionTree(node))).toEqual([
+      `Note: 1 Ambient export on this page; the importer keeps ${MOTION_IMPORT_MAX_AMBIENT_NODES} per document`,
+    ]);
+  });
+
+  it("lists classes in a fixed order", () => {
+    const stale = makeMotionNode({
+      id: "3:5",
+      name: "Stale",
+      manualKeyframeTracks: opacityTracks(),
+    });
+    exportAmbient(stale);
+    stale.manualKeyframeTracks!.OPACITY!.keyframes[0].value = {
+      type: "FLOAT",
+      value: 0.5,
+    };
+    const deep = makeMotionNode({
+      id: "3:6",
+      name: "Deep",
+      manualKeyframeTracks: {
+        OPACITY: floatTrack(0, 1),
+        PATH_TRIM_END: floatTrack(0, 1),
+      },
+      animationStyles: [{ id: "S:bounce" }],
+    });
+
+    expect(formatMotionAuditSummary(auditMotionTree([stale, deep]))).toBe(
+      "Motion check: 1 not exported (Deep); 1 out of date (Stale); 1 with animation styles (not exported) (Deep); 1 with tracks that are not exported (Deep)",
+    );
+  });
+
+  it("lists one detail line per issue and caps the list", () => {
+    const result = makeAuditWithFiveUnexportedAndOneStyled();
+
+    const details = formatMotionAuditDetails(result, 2);
+
+    expect(details).toEqual([
+      expect.stringMatching(/^N1: Has Motion keyframes but no DesignCompose/),
+      expect.stringMatching(/^N2: Has Motion keyframes but no DesignCompose/),
+      "+4 more",
+    ]);
+    expect(formatMotionAuditDetails(result)).toHaveLength(6);
+  });
+});
+
+describe("Figma Motion audit: tracks the exporter drops silently", () => {
+  const colorTrack = {
+    keyframes: [
+      {
+        timelinePosition: 0,
+        value: { type: "COLOR", value: { r: 1, g: 0, b: 0 } },
+      },
+      {
+        timelinePosition: 1,
+        value: { type: "COLOR", value: { r: 0, g: 0, b: 1 } },
+      },
+    ],
+  };
+
+  it.each([
+    ["fills given as an array", { fills: [colorTrack] }, "fills"],
+    [
+      "a fill nested one level too deep",
+      { fills: { "0": { color: colorTrack } } },
+      "fills[0]",
+    ],
+    ["fills given as a single track", { fills: colorTrack }, "fills"],
+    [
+      "a supported track given as an array",
+      { OPACITY: [floatTrack(0, 1)] },
+      "OPACITY",
+    ],
+    [
+      "an unsupported track given as an array",
+      { effects: [floatTrack(0, 8)] },
+      "effects",
+    ],
+  ])("reports %s", (_name, tracks, expectedTrack) => {
+    const node = makeMotionNode({
+      id: "12:1",
+      name: "Odd",
+      manualKeyframeTracks: tracks as unknown as MotionManualKeyframeTracks,
+    });
+    // Import Motion writes nothing for this node and raises no warning.
+    expect(exportAmbient(node)).toBe(0);
+
+    expect(auditMotionTree(node).issues).toEqual([
+      {
+        kind: "unsupported_tracks",
+        nodeId: "12:1",
+        nodeName: "Odd",
+        message: `Motion tracks that are not exported: ${expectedTrack}`,
+      },
+    ]);
+  });
+
+  it("reports a track that is exported without some of its keyframes", () => {
+    const node = makeMotionNode({
+      id: "12:2",
+      name: "Mixed",
+      manualKeyframeTracks: {
+        OPACITY: {
+          keyframes: [
+            { timelinePosition: 0, value: { type: "FLOAT", value: 0 } },
+            {
+              timelinePosition: 1,
+              value: { type: "VECTOR", value: { x: 1, y: 1 } },
+            },
+          ],
+        },
+      },
+    });
+    expect(exportAmbient(node)).toBe(1);
+
+    expect(auditMotionTree(node).issues).toEqual([
+      {
+        kind: "unsupported_tracks",
+        nodeId: "12:2",
+        nodeName: "Mixed",
+        message: "Motion tracks that are only partly exported: OPACITY",
+      },
+    ]);
+  });
+
+  it("reports a track that another track on the same property replaces", () => {
+    const node = makeMotionNode({
+      id: "12:3",
+      name: "Doubled",
+      manualKeyframeTracks: {
+        TRANSLATION_X: floatTrack(0, 111),
+        TRANSLATION_XY: {
+          keyframes: [
+            {
+              timelinePosition: 0,
+              value: { type: "VECTOR", value: { x: 0, y: 0 } },
+            },
+            {
+              timelinePosition: 1,
+              value: { type: "VECTOR", value: { x: 5, y: 6 } },
+            },
+          ],
+        },
+      },
+    });
+    expect(exportAmbient(node)).toBe(1);
+
+    expect(auditMotionTree(node).issues).toEqual([
+      {
+        kind: "unsupported_tracks",
+        nodeId: "12:3",
+        nodeName: "Doubled",
+        message: "Motion tracks that are not exported: TRANSLATION_X",
+      },
+    ]);
+  });
+});
+
+describe("Figma Motion audit: import limit on Ambient exports", () => {
+  /** A page with `count` Ambient-exported layers named `L<n>` with ids `1:<n>`. */
+  function makePageWithExports(count: number): MockMotionNode {
+    const children = Array.from({ length: count }, (_, i) => {
+      const layer = makeMotionNode({
+        id: `1:${i + 1}`,
+        name: `L${i + 1}`,
+        manualKeyframeTracks: opacityTracks(),
+      });
+      exportAmbient(layer);
+      return layer;
+    });
+    return makeMotionNode({
+      id: "0:1",
+      name: "Page",
+      type: "PAGE",
+      children,
+    });
+  }
+
+  it("reports nothing at the limit", () => {
+    const result = auditMotionTree(
+      makePageWithExports(MOTION_IMPORT_MAX_AMBIENT_NODES),
+    );
+
+    expect(result.ambientExportCount).toBe(MOTION_IMPORT_MAX_AMBIENT_NODES);
+    expect(result.issues).toEqual([]);
+  });
+
+  it("reports the nodes the importer drops, in string order of node id", () => {
+    const total = MOTION_IMPORT_MAX_AMBIENT_NODES + 2;
+    const result = auditMotionTree(makePageWithExports(total));
+
+    // The importer sorts node ids as strings, so "1:10" comes before "1:2": the last two ids in
+    // string order are dropped, not the two that were added last.
+    const sortedIds = Array.from(
+      { length: total },
+      (_, i) => `1:${i + 1}`,
+    ).sort();
+    expect(sortedIds.slice(-2)).toEqual(["1:8", "1:9"]);
+    expect(result.ambientExportCount).toBe(total);
+    expect(kindsAndIds(result)).toEqual([
+      ["over_node_limit", "1:8"],
+      ["over_node_limit", "1:9"],
+    ]);
+    expect(result.issues[0].nodeName).toBe("L8");
+    expect(result.issues[0].message).toContain(
+      `this page has ${total} nodes with an Ambient export and the importer keeps the first ${MOTION_IMPORT_MAX_AMBIENT_NODES} per document`,
+    );
+    expect(formatMotionAuditSummary(result)).toBe(
+      `Motion check: 2 over the import limit of ${MOTION_IMPORT_MAX_AMBIENT_NODES} animated nodes (L8, L9)`,
+    );
+  });
+
+  it("counts stale exports towards the limit too", () => {
+    const page = makePageWithExports(MOTION_IMPORT_MAX_AMBIENT_NODES + 1);
+    const first = page.children![0];
+    first.manualKeyframeTracks!.OPACITY!.keyframes[1].value = {
+      type: "FLOAT",
+      value: 0.5,
+    };
+
+    expect(kindsAndIds(auditMotionTree(page))).toEqual([
+      ["stale", "1:1"],
+      ["over_node_limit", "1:9"],
+    ]);
+  });
+});

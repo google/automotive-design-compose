@@ -46,18 +46,32 @@ import {
   tagOriginalNodeId,
 } from "./plugin/preview";
 import {
-  applyNodeAnimationToNode,
   checkMotionStaleness,
   extractMotionFromNodeTree,
-  mergeMotionEntryIntoSquooshJson,
   MOTION_STALE_STATUS_MESSAGE,
+  writeExtractedMotion,
 } from "./plugin/motion_extractor";
+import {
+  auditMotionTree,
+  formatMotionAuditDetails,
+  formatMotionAuditSummary,
+} from "./plugin/motion_audit";
+import {
+  formatMotionDetailLines,
+  formatMotionImportSummary,
+} from "./plugin/motion_status";
 import {
   DcPlaybackDirectionJson,
   DcRepeatTypeJson,
   MotionCapableNode,
+  MotionExtractionWarning,
   MotionImportMode,
 } from "./plugin/motion_types";
+
+// Upper bound on nodes visited by one page-wide Motion check, to keep the plugin responsive on
+// very large pages. The summary says so when the walk stops early.
+const MOTION_AUDIT_MAX_NODES = 50000;
+
 let hasSavedSize = false;
 let windowSize = { width: PREFERRED_WIDTH, height: PREFERRED_HEIGHT };
 
@@ -65,6 +79,45 @@ let animationNodeId: string | null = null;
 let activeComponentSetId: string | null = null;
 let isSelectingPreviewFrame = false;
 const isUpdatingPreview = false;
+
+/**
+ * True for the plugin's own preview content: the preview frame and the clones of variant layers
+ * that the plugin puts into it. Clones would otherwise be reported as Motion that was never
+ * exported.
+ */
+function isPreviewContent(node: MotionCapableNode): boolean {
+  if (animationNodeId !== null && node.id === animationNodeId) return true;
+  const sceneNode = node as unknown as BaseNode;
+  return (
+    "getPluginData" in sceneNode &&
+    sceneNode.getPluginData("originalNodeId") !== ""
+  );
+}
+
+/**
+ * Checks every node on the current page for Figma Motion that the DesignCompose export does not
+ * carry (never exported, out of date, animation styles, unsupported tracks) and shows a summary in
+ * the Motion status area. Read-only; never throws.
+ */
+function runMotionAudit(options: { notify: boolean }): void {
+  let summary: string;
+  let details: string[] = [];
+  try {
+    const result = auditMotionTree(
+      figma.currentPage as unknown as MotionCapableNode,
+      { maxNodes: MOTION_AUDIT_MAX_NODES, skipSubtree: isPreviewContent },
+    );
+    summary = formatMotionAuditSummary(result);
+    details = formatMotionAuditDetails(result);
+  } catch (e) {
+    console.error("Motion check failed:", e);
+    summary = "Motion check failed; see the console for details";
+  }
+  if (options.notify) {
+    figma.notify(summary);
+  }
+  figma.ui.postMessage({ type: "motion-audit-result", summary, details });
+}
 
 async function prepareAndPopulatePreviewFrame(): Promise<void> {
   let componentSet: ComponentSetNode | null = null;
@@ -226,22 +279,26 @@ async function updateSelection() {
   const selection = figma.currentPage.selection;
 
   // Report staleness status if any selected node's live Motion tracks diverged from squoosh_ambient.
-  let staleDetected = false;
+  // This replaces the page-wide Motion check summary; Check Motion shows that summary again.
+  let staleNodeName: string | null = null;
   for (const selected of selection) {
     const staleness = checkMotionStaleness(
       selected as unknown as MotionCapableNode,
     );
     if (staleness.isStale) {
-      staleDetected = true;
+      staleNodeName = selected.name;
       break;
     }
   }
-  if (staleDetected) {
+  if (staleNodeName !== null) {
     figma.ui.postMessage({
       type: "motion-import-result",
       count: 0,
       warnings: [],
       summary: MOTION_STALE_STATUS_MESSAGE,
+      details: formatMotionDetailLines([
+        { nodeName: staleNodeName, text: MOTION_STALE_STATUS_MESSAGE },
+      ]),
     });
   }
 
@@ -445,6 +502,12 @@ async function updateSelection() {
           height: windowSize.height,
           persistenceEnabled: PERSIST_WINDOW_SIZE,
         });
+        // The UI is listening now: report Motion on this page that is missing from the export.
+        runMotionAudit({ notify: false });
+      }
+
+      if (msg.type === "check-motion") {
+        runMotionAudit({ notify: true });
       }
 
       if (msg.type === "ping") {
@@ -661,12 +724,7 @@ async function updateSelection() {
 
           let importedCount = 0;
           let apiSeen = false;
-          const allWarnings: Array<{
-            nodeId: string;
-            nodeName: string;
-            property: string;
-            reason: string;
-          }> = [];
+          const allWarnings: MotionExtractionWarning[] = [];
 
           for (const node of selection) {
             const { items, warnings, apiAvailable } = extractMotionFromNodeTree(
@@ -676,87 +734,28 @@ async function updateSelection() {
             apiSeen = apiSeen || apiAvailable;
             allWarnings.push(...warnings);
 
-            if (mode === "ambient") {
-              for (const item of items) {
-                applyNodeAnimationToNode(item.node, item.nodeAnimation);
-                importedCount += 1;
-              }
-            } else {
-              const { componentSet, singleComponent } =
-                await resolveComponentContext(node);
-              const fallbackVariant =
-                node.type === "COMPONENT"
-                  ? node
-                  : singleComponent
-                    ? singleComponent
-                    : componentSet && node.type === "COMPONENT_SET"
-                      ? null
-                      : null;
-
-              for (const item of items) {
-                const targetVariant =
-                  item.node.type === "COMPONENT" &&
-                  item.node.setSharedPluginData
-                    ? item.node
-                    : fallbackVariant
-                      ? (fallbackVariant as unknown as MotionCapableNode)
-                      : null;
-                if (!targetVariant || !targetVariant.setSharedPluginData) {
-                  allWarnings.push({
-                    nodeId: item.nodeId,
-                    nodeName: item.nodeName,
-                    property: "entry",
-                    reason:
-                      "Entry (*->V) mode requires a Component or Variant selection",
-                  });
-                  continue;
-                }
-                const existing = targetVariant.getSharedPluginData
-                  ? targetVariant.getSharedPluginData(
-                      "designcompose",
-                      "squoosh",
-                    )
-                  : "";
-                const merged = mergeMotionEntryIntoSquooshJson(
-                  existing,
-                  targetVariant.name,
-                  item.nodeAnimation,
-                  {
-                    replaceExistingWildcard:
-                      msg.replaceExistingWildcard === true,
-                  },
-                );
-                for (const w of merged.warnings) {
-                  allWarnings.push({
-                    nodeId: item.nodeId,
-                    nodeName: item.nodeName,
-                    property: "entry",
-                    reason: w,
-                  });
-                }
-                if (merged.collisionDetected && !merged.replacedExisting) {
-                  continue;
-                }
-                targetVariant.setSharedPluginData(
-                  "designcompose",
-                  "squoosh",
-                  merged.json,
-                );
-                importedCount += 1;
-              }
+            let fallbackVariant: MotionCapableNode | null = null;
+            if (mode === "entry") {
+              const { singleComponent } = await resolveComponentContext(node);
+              const selectedComponent =
+                node.type === "COMPONENT" ? node : singleComponent;
+              fallbackVariant = selectedComponent
+                ? (selectedComponent as unknown as MotionCapableNode)
+                : null;
             }
+            const written = writeExtractedMotion(mode, items, fallbackVariant, {
+              replaceExistingWildcard: msg.replaceExistingWildcard === true,
+            });
+            allWarnings.push(...written.warnings);
+            importedCount += written.importedCount;
           }
 
-          const warnSuffix =
-            allWarnings.length > 0
-              ? ` (${allWarnings.length} warning${allWarnings.length === 1 ? "" : "s"})`
-              : "";
-          const summary =
-            importedCount > 0
-              ? `Imported ${importedCount} Motion timeline${importedCount === 1 ? "" : "s"} [${mode}]${warnSuffix}`
-              : apiSeen
-                ? `No supported Figma Motion keyframes found on selection${warnSuffix}`
-                : "Figma Motion API not present on selection (requires Figma Motion beta)";
+          const summary = formatMotionImportSummary({
+            importedCount,
+            mode,
+            apiSeen,
+            warnings: allWarnings,
+          });
 
           figma.notify(summary);
           figma.ui.postMessage({
@@ -764,6 +763,12 @@ async function updateSelection() {
             count: importedCount,
             warnings: allWarnings,
             summary,
+            details: formatMotionDetailLines(
+              allWarnings.map((w) => ({
+                nodeName: w.nodeName,
+                text: w.reason,
+              })),
+            ),
           });
           if (importedCount > 0) {
             updateSelection();
@@ -990,6 +995,11 @@ async function updateSelection() {
 
     figma.on("selectionchange", () => {
       updateSelection();
+    });
+
+    // The Motion check summary describes one page; refresh it when the page changes.
+    figma.on("currentpagechange", () => {
+      runMotionAudit({ notify: false });
     });
 
     await figma.loadAllPagesAsync();

@@ -29,14 +29,28 @@ import {
   MergeMotionEntryResult,
   MotionCapableNode,
   MotionEasing,
+  MotionEntryTransitionRow,
+  MotionExportResult,
+  MotionExtractOptions,
   MotionExtractionWarning,
+  MotionImportMode,
   MotionKeyframe,
   MotionManualKeyframeTracks,
   MotionStalenessStatus,
   MotionTrack,
+  NodeMotionExtraction,
 } from "./motion_types";
 
 export const MOTION_STALE_STATUS_MESSAGE = "Out of date — re-export Motion";
+
+/** Name of the `* -> V` transition row written by an Entry-mode Motion export. */
+export const MOTION_ENTRY_ANIMATION_NAME = "MotionEntry";
+
+/** `property` of the export warning raised for nodes that use Figma animation styles. */
+export const MOTION_ANIMATION_STYLES_PROPERTY = "animationStyles";
+
+export const MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON =
+  "Figma animation styles (presets, saved styles and text animation) are not exported; recreate the animation with hand-made keyframes";
 
 const FNV1A64_OFFSET_BASIS = BigInt("0xcbf29ce484222325");
 const FNV1A64_PRIME = BigInt("0x100000001b3");
@@ -92,8 +106,27 @@ export function hasMotionApi(node: unknown): boolean {
   return (
     typeof node === "object" &&
     node !== null &&
-    ("manualKeyframeTracks" in node || "animations" in node)
+    ("manualKeyframeTracks" in node ||
+      "animations" in node ||
+      "animationStyles" in node)
   );
+}
+
+/** True when the node has at least one Figma animation style applied. Never throws. */
+export function hasAnimationStyles(node: unknown): boolean {
+  if (
+    typeof node !== "object" ||
+    node === null ||
+    !("animationStyles" in node)
+  ) {
+    return false;
+  }
+  try {
+    const styles = (node as MotionCapableNode).animationStyles;
+    return Array.isArray(styles) && styles.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 export function secondsToDcDuration(secs: number): DcDurationJson {
@@ -136,6 +169,11 @@ function encodeUtf8Bytes(input: string): number[] {
     }
   }
   return bytes;
+}
+
+/** JSON text with lexicographically sorted keys and `-0` normalized to `0`. */
+export function canonicalMotionJson(value: unknown): string {
+  return JSON.stringify(canonicalizeValue(value));
 }
 
 function canonicalizeValue(value: unknown): unknown {
@@ -266,6 +304,7 @@ export function checkMotionStaleness(
     statusMessage: isStale ? MOTION_STALE_STATUS_MESSAGE : null,
     liveHash,
     storedHash,
+    hasStoredPayload,
   };
 }
 
@@ -380,6 +419,60 @@ function isMotionTrack(val: unknown): val is MotionTrack {
 
 function isTrackRecord(val: unknown): val is Record<string, MotionTrack> {
   return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+type MotionTrackKind =
+  | "scalar"
+  | "vector"
+  | "color"
+  | "unsupported"
+  | "unrecognised"
+  | "none";
+
+function hasOwn(obj: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+/** True for a track entry that holds something, whatever its shape. */
+function hasTrackContent(val: unknown): boolean {
+  if (!val) return false;
+  if (Array.isArray(val)) return val.length > 0;
+  if (isMotionTrack(val)) return val.keyframes.length > 0;
+  if (typeof val === "object") return Object.keys(val).length > 0;
+  return true;
+}
+
+/**
+ * Decides how the exporter treats one top-level `manualKeyframeTracks` entry.
+ *
+ * - `"scalar"`, `"vector"`, `"color"`: exported.
+ * - `"unsupported"`: holds keyframes on a track that is not exported; skipped with a warning.
+ * - `"unrecognised"`: holds data in a shape the exporter cannot read; skipped without a warning.
+ * - `"none"`: nothing to export or report.
+ */
+function classifyMotionTrackEntry(
+  key: string,
+  rawEntry: unknown,
+): MotionTrackKind {
+  if (!rawEntry) return "none";
+  if (hasOwn(SCALAR_TRACK_ALLOWLIST, key) && isMotionTrack(rawEntry)) {
+    return "scalar";
+  }
+  if (hasOwn(VECTOR_TRACK_ALLOWLIST, key) && isMotionTrack(rawEntry)) {
+    return "vector";
+  }
+  if (key === "fills" || key === "strokes") {
+    // A record of colour tracks by paint index. Anything else cannot be read.
+    if (isTrackRecord(rawEntry) && !isMotionTrack(rawEntry)) return "color";
+    return hasTrackContent(rawEntry) ? "unrecognised" : "none";
+  }
+  if (isMotionTrack(rawEntry)) {
+    return rawEntry.keyframes.length > 0 ? "unsupported" : "none";
+  }
+  if (isTrackRecord(rawEntry)) {
+    return Object.keys(rawEntry).length > 0 ? "unsupported" : "none";
+  }
+  return hasTrackContent(rawEntry) ? "unrecognised" : "none";
 }
 
 function isNonCenterPivot(pivot: DcPivotJson | undefined): boolean {
@@ -590,88 +683,157 @@ function buildColorTimeline(
   return { target_easing: "Linear", keyframes: outKeyframes };
 }
 
-function extractSingleNodeAnimation(
+/**
+ * Extracts the Motion keyframes of a single node, ignoring its children.
+ *
+ * Besides the export item this reports the tracks that hold keyframes which do not reach the
+ * export, completely (`skippedTracks`) or in part (`partialTracks`), so that the Motion audit sees
+ * what the exporter does instead of classifying tracks a second time.
+ */
+export function extractNodeMotion(
   node: MotionCapableNode,
-  repeatType: DcRepeatTypeJson,
-  direction: DcPlaybackDirectionJson,
-  pivot: DcPivotJson,
-  sourceFileVersion: string | undefined,
-  warnings: MotionExtractionWarning[],
-): ExtractedNodeMotion | null {
+  options?: MotionExtractOptions,
+): NodeMotionExtraction {
+  const repeatType: DcRepeatTypeJson = options?.repeatType ?? "LoopForever";
+  const direction: DcPlaybackDirectionJson = options?.direction ?? "Normal";
+  const pivot: DcPivotJson = options?.pivot ?? DEFAULT_PIVOT;
+  const sourceFileVersion = options?.sourceFileVersion;
+  const warnings: MotionExtractionWarning[] = [];
+  const skippedTracks: string[] = [];
+  const partialTracks: string[] = [];
+  const result: NodeMotionExtraction = {
+    item: null,
+    warnings,
+    skippedTracks,
+    partialTracks,
+  };
+
   const tracks = node.manualKeyframeTracks;
-  if (!tracks) return null;
+  if (!tracks) return result;
 
   const durationSecs = computeDurationSecs(node, tracks);
   const timelines: Record<string, DcCustomTimelineJson> = {};
+  // Which track currently provides each exported property, and how many properties each track
+  // wrote. A later track that drives the same property replaces the earlier one.
+  const propertyOwner = new Map<string, string>();
+  const writtenCount = new Map<string, number>();
+  const droppedKeyframes = new Set<string>();
+  const write = (dcProp: string, tl: DcCustomTimelineJson, label: string) => {
+    timelines[dcProp] = tl;
+    propertyOwner.set(dcProp, label);
+    writtenCount.set(label, (writtenCount.get(label) ?? 0) + 1);
+  };
+  // `warningsBefore` is the number of warnings before the track was built; a growing list means
+  // that some of its keyframes were dropped.
+  const recordOutcome = (
+    label: string,
+    track: MotionTrack,
+    written: boolean,
+    warningsBefore: number,
+  ) => {
+    if (!written) {
+      if (track.keyframes.length > 0) skippedTracks.push(label);
+    } else if (warnings.length > warningsBefore) {
+      droppedKeyframes.add(label);
+    }
+  };
 
   for (const key of Object.keys(tracks).sort()) {
     const rawEntry = tracks[key];
-    if (!rawEntry) continue;
+    const warningsBefore = warnings.length;
 
-    if (key in SCALAR_TRACK_ALLOWLIST && isMotionTrack(rawEntry)) {
-      const mapping = SCALAR_TRACK_ALLOWLIST[key];
-      const tl = buildScalarTimeline(
-        rawEntry,
-        mapping.defaultBase,
-        durationSecs,
-        warnings,
-        node,
-        key,
-      );
-      if (tl) timelines[mapping.dcProp] = tl;
-      continue;
-    }
-
-    if (key in VECTOR_TRACK_ALLOWLIST && isMotionTrack(rawEntry)) {
-      const mapping = VECTOR_TRACK_ALLOWLIST[key];
-      const vec = buildVectorTimelines(
-        rawEntry,
-        mapping.defaultBase,
-        durationSecs,
-        warnings,
-        node,
-        key,
-      );
-      if (vec) {
-        timelines[mapping.dcPropX] = vec.x;
-        timelines[mapping.dcPropY] = vec.y;
-      }
-      continue;
-    }
-
-    if ((key === "fills" || key === "strokes") && isTrackRecord(rawEntry)) {
-      for (const idx of Object.keys(rawEntry).sort()) {
-        const subTrack = rawEntry[idx];
-        if (!isMotionTrack(subTrack)) continue;
-        const dcProp = `${key}.${idx}.solid`;
-        const tl = buildColorTimeline(
-          subTrack,
+    switch (classifyMotionTrackEntry(key, rawEntry)) {
+      case "scalar": {
+        const mapping = SCALAR_TRACK_ALLOWLIST[key];
+        const track = rawEntry as MotionTrack;
+        const tl = buildScalarTimeline(
+          track,
+          mapping.defaultBase,
           durationSecs,
           warnings,
           node,
-          `${key}[${idx}]`,
+          key,
         );
-        if (tl) timelines[dcProp] = tl;
+        if (tl) write(mapping.dcProp, tl, key);
+        recordOutcome(key, track, tl !== null, warningsBefore);
+        break;
       }
-      continue;
-    }
-
-    if (isMotionTrack(rawEntry) || isTrackRecord(rawEntry)) {
-      const hasContent = isMotionTrack(rawEntry)
-        ? rawEntry.keyframes.length > 0
-        : Object.keys(rawEntry).length > 0;
-      if (hasContent) {
+      case "vector": {
+        const mapping = VECTOR_TRACK_ALLOWLIST[key];
+        const track = rawEntry as MotionTrack;
+        const vec = buildVectorTimelines(
+          track,
+          mapping.defaultBase,
+          durationSecs,
+          warnings,
+          node,
+          key,
+        );
+        if (vec) {
+          write(mapping.dcPropX, vec.x, key);
+          write(mapping.dcPropY, vec.y, key);
+        }
+        recordOutcome(key, track, vec !== null, warningsBefore);
+        break;
+      }
+      case "color": {
+        const record = rawEntry as Record<string, MotionTrack>;
+        for (const idx of Object.keys(record).sort()) {
+          const subTrack = record[idx];
+          const label = `${key}[${idx}]`;
+          if (!isMotionTrack(subTrack)) {
+            if (hasTrackContent(subTrack)) skippedTracks.push(label);
+            continue;
+          }
+          const subWarningsBefore = warnings.length;
+          const dcProp = `${key}.${idx}.solid`;
+          const tl = buildColorTimeline(
+            subTrack,
+            durationSecs,
+            warnings,
+            node,
+            label,
+          );
+          if (tl) write(dcProp, tl, label);
+          recordOutcome(label, subTrack, tl !== null, subWarningsBefore);
+        }
+        break;
+      }
+      case "unsupported":
         warnings.push({
           nodeId: node.id,
           nodeName: node.name,
           property: key,
           reason: `Unsupported Figma Motion track '${key}' skipped`,
         });
-      }
+        skippedTracks.push(key);
+        break;
+      case "unrecognised":
+        // Reported to the audit only; the import warnings stay as they were.
+        skippedTracks.push(key);
+        break;
+      case "none":
+        break;
     }
   }
 
-  if (Object.keys(timelines).length === 0) return null;
+  // A track that lost every property to a later track is skipped; one that lost some is partial.
+  const ownedCount = new Map<string, number>();
+  for (const owner of propertyOwner.values()) {
+    ownedCount.set(owner, (ownedCount.get(owner) ?? 0) + 1);
+  }
+  for (const [label, written] of writtenCount) {
+    const owned = ownedCount.get(label) ?? 0;
+    if (owned === 0) {
+      skippedTracks.push(label);
+    } else if (owned < written || droppedKeyframes.has(label)) {
+      partialTracks.push(label);
+    }
+  }
+  skippedTracks.sort();
+  partialTracks.sort();
+
+  if (Object.keys(timelines).length === 0) return result;
 
   const sourceHash = computeMotionTracksHash(node, {
     repeatType,
@@ -693,31 +855,24 @@ function extractSingleNodeAnimation(
       : {}),
   };
 
-  return {
+  result.item = {
     node,
     nodeId: node.id,
     nodeName: node.name,
     nodeAnimation,
     sourceHash,
   };
+  return result;
 }
 
 export function extractMotionFromNodeTree(
   root: MotionCapableNode,
-  options?: {
-    repeatType?: DcRepeatTypeJson;
-    direction?: DcPlaybackDirectionJson;
-    pivot?: DcPivotJson;
-    sourceFileVersion?: string;
-  },
+  options?: MotionExtractOptions,
 ): {
   items: ExtractedNodeMotion[];
   warnings: MotionExtractionWarning[];
   apiAvailable: boolean;
 } {
-  const repeatType: DcRepeatTypeJson = options?.repeatType ?? "LoopForever";
-  const direction: DcPlaybackDirectionJson = options?.direction ?? "Normal";
-  const pivot: DcPivotJson = options?.pivot ?? DEFAULT_PIVOT;
   const items: ExtractedNodeMotion[] = [];
   const warnings: MotionExtractionWarning[] = [];
   let apiAvailable = false;
@@ -726,16 +881,19 @@ export function extractMotionFromNodeTree(
     if (hasMotionApi(node)) {
       apiAvailable = true;
     }
-    const extracted = extractSingleNodeAnimation(
-      node,
-      repeatType,
-      direction,
-      pivot,
-      options?.sourceFileVersion,
-      warnings,
-    );
-    if (extracted) {
-      items.push(extracted);
+    if (hasAnimationStyles(node)) {
+      warnings.push({
+        nodeId: node.id,
+        nodeName: node.name,
+        property: MOTION_ANIMATION_STYLES_PROPERTY,
+        reason: MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
+        kind: "animation_styles",
+      });
+    }
+    const extracted = extractNodeMotion(node, options);
+    warnings.push(...extracted.warnings);
+    if (extracted.item) {
+      items.push(extracted.item);
     }
     if (node.children) {
       for (const child of node.children) {
@@ -780,6 +938,93 @@ interface LegacyOrMatrixSquooshData {
   interrupt_type?: unknown;
 }
 
+function isWildcardTransitionTo(
+  t: { from?: unknown; to?: unknown },
+  variantName: string,
+): boolean {
+  return (t.from === "*" || t.from === "") && t.to === variantName;
+}
+
+function transitionName(t: { name?: unknown }): string {
+  return typeof t.name === "string" && t.name.length > 0 ? t.name : "Default";
+}
+
+/**
+ * Finds the `* -> variantName` row that an Entry-mode Motion export wrote into
+ * `sharedPluginData["designcompose"]["squoosh"]`, using the same row identity as
+ * `mergeMotionEntryIntoSquooshJson`. Returns `null` when there is no such row or the stored JSON
+ * cannot be parsed.
+ */
+export function findMotionEntryTransition(
+  squooshJson: string,
+  variantName: string,
+  animationName: string = MOTION_ENTRY_ANIMATION_NAME,
+): Partial<MotionEntryTransitionRow> | null {
+  const trimmed = typeof squooshJson === "string" ? squooshJson.trim() : "";
+  if (trimmed.length === 0) return null;
+  let parsed: LegacyOrMatrixSquooshData | null;
+  try {
+    parsed = JSON.parse(trimmed) as LegacyOrMatrixSquooshData | null;
+  } catch {
+    return null;
+  }
+  if (!parsed || !Array.isArray(parsed.transitions)) return null;
+  const row = parsed.transitions.find(
+    (t) =>
+      typeof t === "object" &&
+      t !== null &&
+      isWildcardTransitionTo(t, variantName) &&
+      transitionName(t) === animationName,
+  );
+  return (row as Partial<MotionEntryTransitionRow> | undefined) ?? null;
+}
+
+/** Builds the `* -> variantName` row that an Entry-mode Motion export stores. */
+export function buildMotionEntryTransition(
+  variantName: string,
+  nodeAnimation: DcNodeAnimationJson,
+  animationName: string = MOTION_ENTRY_ANIMATION_NAME,
+): MotionEntryTransitionRow {
+  return {
+    from: "*",
+    to: variantName,
+    name: animationName,
+    spec: {
+      initial_delay: nodeAnimation.initial_delay ?? { secs: 0, nanos: 0 },
+      animation: {
+        Smooth: {
+          duration: nodeAnimation.duration,
+          repeat_type: nodeAnimation.repeat_type,
+          direction: nodeAnimation.direction ?? "Normal",
+          easing: "Linear",
+        },
+      },
+      interrupt_type: "Stop",
+    },
+    timelines: nodeAnimation.timelines,
+  };
+}
+
+/**
+ * True when a stored Entry row holds the timelines and duration that exporting `nodeAnimation`
+ * would write. Repeat and direction are export options that the row does not let us recover, so
+ * they are not compared. An Entry row stores no node id and no source hash; this comparison is the
+ * only way to tell that a row came from a given node and is still current.
+ */
+export function motionEntryRowMatches(
+  row: Partial<MotionEntryTransitionRow>,
+  nodeAnimation: DcNodeAnimationJson,
+): boolean {
+  const expected = buildMotionEntryTransition("", nodeAnimation);
+  const storedDuration = row.spec?.animation?.Smooth?.duration;
+  return (
+    canonicalMotionJson(row.timelines ?? null) ===
+      canonicalMotionJson(expected.timelines) &&
+    canonicalMotionJson(storedDuration ?? null) ===
+      canonicalMotionJson(expected.spec.animation.Smooth.duration)
+  );
+}
+
 /**
  * Merges a Motion entry transition (`* -> variantName`) into `sharedPluginData["designcompose"]["squoosh"]`.
  *
@@ -802,7 +1047,7 @@ export function mergeMotionEntryIntoSquooshJson(
   const animationName =
     opts.animationName && opts.animationName.length > 0
       ? opts.animationName
-      : "MotionEntry";
+      : MOTION_ENTRY_ANIMATION_NAME;
   const replaceExistingWildcard = opts.replaceExistingWildcard === true;
   const warnings: string[] = [];
 
@@ -844,32 +1089,17 @@ export function mergeMotionEntryIntoSquooshJson(
     }
   }
 
-  const entryTransition = {
-    from: "*",
-    to: variantName,
-    name: animationName,
-    spec: {
-      initial_delay: nodeAnimation.initial_delay ?? { secs: 0, nanos: 0 },
-      animation: {
-        Smooth: {
-          duration: nodeAnimation.duration,
-          repeat_type: nodeAnimation.repeat_type,
-          direction: nodeAnimation.direction ?? "Normal",
-          easing: "Linear",
-        },
-      },
-      interrupt_type: "Stop",
-    },
-    timelines: nodeAnimation.timelines,
-  };
+  const entryTransition = buildMotionEntryTransition(
+    variantName,
+    nodeAnimation,
+    animationName,
+  );
 
   const isWildcardMatch = (t: { from: string; to: string }) =>
-    (t.from === "*" || t.from === "") && t.to === variantName;
+    isWildcardTransitionTo(t, variantName);
 
   const sameNameIdx = matrix.transitions.findIndex(
-    (t) =>
-      isWildcardMatch(t) &&
-      (t.name && t.name.length > 0 ? t.name : "Default") === animationName,
+    (t) => isWildcardMatch(t) && transitionName(t) === animationName,
   );
   if (sameNameIdx >= 0) {
     matrix.transitions[sameNameIdx] = entryTransition;
@@ -917,4 +1147,82 @@ export function mergeMotionEntryIntoSquooshJson(
     collisionDetected: false,
     replacedExisting: false,
   };
+}
+
+/**
+ * Finds the Entry-mode Motion row stored on a variant, or `null` when the variant has none.
+ */
+export function findMotionEntryRowOnVariant(
+  variant: MotionCapableNode,
+): Partial<MotionEntryTransitionRow> | null {
+  if (typeof variant.getSharedPluginData !== "function") return null;
+  return findMotionEntryTransition(
+    variant.getSharedPluginData("designcompose", "squoosh"),
+    variant.name,
+  );
+}
+
+/**
+ * Writes extracted Motion to plugin data.
+ *
+ * - `ambient`: stores each item on its own node (`squoosh_ambient`).
+ * - `entry`: merges each item into the `* -> V` row of a variant (`squoosh`). The variant is the
+ *   item's node when that node is a component, otherwise `fallbackVariant` (the selected component,
+ *   if any). Items without a variant are reported as warnings.
+ */
+export function writeExtractedMotion(
+  mode: MotionImportMode,
+  items: readonly ExtractedNodeMotion[],
+  fallbackVariant: MotionCapableNode | null,
+  options?: { replaceExistingWildcard?: boolean },
+): MotionExportResult {
+  const warnings: MotionExtractionWarning[] = [];
+  let importedCount = 0;
+
+  if (mode === "ambient") {
+    for (const item of items) {
+      applyNodeAnimationToNode(item.node, item.nodeAnimation);
+      importedCount += 1;
+    }
+    return { importedCount, warnings };
+  }
+
+  for (const item of items) {
+    const targetVariant =
+      item.node.type === "COMPONENT" && item.node.setSharedPluginData
+        ? item.node
+        : fallbackVariant;
+    if (!targetVariant || !targetVariant.setSharedPluginData) {
+      warnings.push({
+        nodeId: item.nodeId,
+        nodeName: item.nodeName,
+        property: "entry",
+        reason: "Entry (*->V) mode requires a Component or Variant selection",
+      });
+      continue;
+    }
+    const existing = targetVariant.getSharedPluginData
+      ? targetVariant.getSharedPluginData("designcompose", "squoosh")
+      : "";
+    const merged = mergeMotionEntryIntoSquooshJson(
+      existing,
+      targetVariant.name,
+      item.nodeAnimation,
+      { replaceExistingWildcard: options?.replaceExistingWildcard === true },
+    );
+    for (const w of merged.warnings) {
+      warnings.push({
+        nodeId: item.nodeId,
+        nodeName: item.nodeName,
+        property: "entry",
+        reason: w,
+      });
+    }
+    if (merged.collisionDetected && !merged.replacedExisting) {
+      continue;
+    }
+    targetVariant.setSharedPluginData("designcompose", "squoosh", merged.json);
+    importedCount += 1;
+  }
+  return { importedCount, warnings };
 }

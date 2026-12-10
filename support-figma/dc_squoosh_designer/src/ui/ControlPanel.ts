@@ -53,6 +53,7 @@ export class ControlPanel extends EventEmitter {
   private motionRepeatSelect: HTMLSelectElement | null;
   private motionDirectionSelect: HTMLSelectElement | null;
   private clearAmbientButton: HTMLButtonElement | null;
+  private checkMotionButton: HTMLButtonElement | null;
   private motionStatusDisplay: HTMLElement | null;
   private keyframeSelect: HTMLSelectElement;
   private fromVariantSelect: HTMLSelectElement;
@@ -127,6 +128,9 @@ export class ControlPanel extends EventEmitter {
     ) as HTMLSelectElement | null;
     this.clearAmbientButton = document.getElementById(
       "clear-ambient-button",
+    ) as HTMLButtonElement | null;
+    this.checkMotionButton = document.getElementById(
+      "check-motion-button",
     ) as HTMLButtonElement | null;
     this.motionStatusDisplay = document.getElementById("motion-status");
     this.keyframeSelect = document.getElementById(
@@ -247,6 +251,9 @@ export class ControlPanel extends EventEmitter {
     }
     if (this.clearAmbientButton) {
       this.clearAmbientButton.onclick = () => this.emit("clear-ambient-motion");
+    }
+    if (this.checkMotionButton) {
+      this.checkMotionButton.onclick = () => this.emit("check-motion");
     }
 
     if (this.transitionSelect) {
@@ -585,11 +592,13 @@ export class ControlPanel extends EventEmitter {
   }
 
   /**
-   * Displays status/warnings from the most recent Figma Motion import.
+   * Displays status/warnings from the most recent Figma Motion import or Motion check. `details`
+   * (one line per warning) is shown as the tooltip of the status text.
    */
-  public setMotionStatus(message: string) {
+  public setMotionStatus(message: string, details: readonly string[] = []) {
     if (this.motionStatusDisplay) {
       this.motionStatusDisplay.textContent = message;
+      this.motionStatusDisplay.title = details.join("\n");
     }
   }
 }

@@ -695,7 +695,8 @@ async function updateSelection() {
 
               for (const item of items) {
                 const targetVariant =
-                  item.node.type === "COMPONENT" && item.node.setSharedPluginData
+                  item.node.type === "COMPONENT" &&
+                  item.node.setSharedPluginData
                     ? item.node
                     : fallbackVariant
                       ? (fallbackVariant as unknown as MotionCapableNode)

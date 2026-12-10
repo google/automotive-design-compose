@@ -197,11 +197,7 @@ export function computeMotionTracksHash(
           duration: Object.is(tl.duration, -0) ? 0 : tl.duration,
         }))
         .sort((a, b) =>
-          a.id < b.id
-            ? -1
-            : a.id > b.id
-              ? 1
-              : a.duration - b.duration,
+          a.id < b.id ? -1 : a.id > b.id ? 1 : a.duration - b.duration,
         )
     : [];
 
@@ -438,9 +434,7 @@ function computeDurationSecs(
 }
 
 function sortKeyframes(keyframes: readonly MotionKeyframe[]): MotionKeyframe[] {
-  return [...keyframes].sort(
-    (a, b) => a.timelinePosition - b.timelinePosition,
-  );
+  return [...keyframes].sort((a, b) => a.timelinePosition - b.timelinePosition);
 }
 
 function segmentDurationAt(
@@ -804,9 +798,7 @@ export function mergeMotionEntryIntoSquooshJson(
   options?: string | MergeMotionEntryOptions,
 ): MergeMotionEntryResult {
   const opts: MergeMotionEntryOptions =
-    typeof options === "string"
-      ? { animationName: options }
-      : (options ?? {});
+    typeof options === "string" ? { animationName: options } : (options ?? {});
   const animationName =
     opts.animationName && opts.animationName.length > 0
       ? opts.animationName
@@ -889,10 +881,11 @@ export function mergeMotionEntryIntoSquooshJson(
     };
   }
 
-  const conflictingIdx = matrix.transitions.findIndex((t) => isWildcardMatch(t));
+  const conflictingIdx = matrix.transitions.findIndex((t) =>
+    isWildcardMatch(t),
+  );
   if (conflictingIdx >= 0) {
-    const existingName =
-      matrix.transitions[conflictingIdx].name || "Default";
+    const existingName = matrix.transitions[conflictingIdx].name || "Default";
     warnings.push(
       `Collision on '* -> ${variantName}': existing transition '${existingName}' already targets this variant; ${
         replaceExistingWildcard

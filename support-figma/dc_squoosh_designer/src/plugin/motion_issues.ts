@@ -207,6 +207,25 @@ const AUDIT_PRESENTATION: Record<
   over_node_limit: { severity: "error", code: "over_node_limit" },
 };
 
+/** Turns findings of the Motion check about one layer into issues. */
+export function motionIssuesFromFindings(
+  nodeId: string,
+  nodeName: string,
+  findings: readonly {
+    kind: MotionAuditIssueKind;
+    message: string;
+    hint: string;
+  }[],
+): MotionIssue[] {
+  return findings.map((finding) => ({
+    ...AUDIT_PRESENTATION[finding.kind],
+    nodeId,
+    nodeName,
+    message: finding.message,
+    hint: finding.hint,
+  }));
+}
+
 /**
  * The result of a Motion audit as issues: one per finding, followed by notes about the scope of
  * the check.
@@ -214,13 +233,9 @@ const AUDIT_PRESENTATION: Record<
 export function motionIssuesFromAudit(
   result: MotionAuditResult,
 ): MotionIssue[] {
-  const issues: MotionIssue[] = result.issues.map((issue) => ({
-    ...AUDIT_PRESENTATION[issue.kind],
-    nodeId: issue.nodeId,
-    nodeName: issue.nodeName,
-    message: issue.message,
-    hint: issue.hint,
-  }));
+  const issues: MotionIssue[] = result.issues.flatMap((issue) =>
+    motionIssuesFromFindings(issue.nodeId, issue.nodeName, [issue]),
+  );
   if (!result.apiAvailable && !result.truncated) {
     issues.push(motionUnavailableIssue());
   }
@@ -240,6 +255,23 @@ export function motionIssuesFromAudit(
     });
   }
   return issues;
+}
+
+/**
+ * The issues of one layer after an edit of its row in the Motion list replace the ones listed for
+ * it before. Issues about the import limit stay: they depend on the other layers of the variant.
+ */
+export function replaceMotionNodeIssues(
+  issues: readonly MotionIssue[],
+  nodeId: string,
+  nodeIssues: readonly MotionIssue[],
+): MotionIssue[] {
+  return [
+    ...issues.filter(
+      (issue) => issue.nodeId !== nodeId || issue.code === "over_node_limit",
+    ),
+    ...nodeIssues,
+  ];
 }
 
 export interface MotionIssueCounts {

@@ -36,15 +36,16 @@ import {
   MotionImportMode,
   MotionKeyframe,
   MotionManualKeyframeTracks,
-  MotionReexportOptions,
   MotionReexportResult,
   MotionStalenessStatus,
   MotionTrack,
   NodeMotionExtraction,
+  StoredMotionExport,
   StoredMotionOptions,
 } from "./motion_types";
 
-export const MOTION_STALE_STATUS_MESSAGE = "Out of date — re-export Motion";
+export const MOTION_STALE_STATUS_MESSAGE =
+  "Out of date — press Import Motion again";
 
 /** Name of the `* -> V` transition row written by an Entry-mode Motion export. */
 export const MOTION_ENTRY_ANIMATION_NAME = "MotionEntry";
@@ -261,7 +262,7 @@ export function hasAmbientExport(node: MotionCapableNode): boolean {
 
 /**
  * Checks whether a node's exported `squoosh_ambient` payload matches its live Motion tracks.
- * Returns `"Out of date — re-export Motion"` whenever the stored `source_hash` disagrees with the
+ * Returns `MOTION_STALE_STATUS_MESSAGE` whenever the stored `source_hash` disagrees with the
  * freshly computed tracks hash.
  */
 export function checkMotionStaleness(
@@ -1316,30 +1317,10 @@ function parseStoredDirection(value: unknown): DcPlaybackDirectionJson | null {
   }
 }
 
-/**
- * Reads the repeat and the direction that the Ambient export of a node stores, so that exporting
- * the node again keeps them.
- *
- * - A node without an export gets the defaults (`MOTION_DEFAULT_REPEAT`,
- *   `MOTION_DEFAULT_DIRECTION`).
- * - A missing value means what the importer makes of it: play once, in the normal direction.
- * - A repeat name that the importer does not know plays once there, so it is read as `NoRepeat`
- *   and the original name is returned in `repeatPlayedOnceName`.
- * - A value that the importer cannot read at all is replaced by the default and listed in
- *   `invalid`.
- */
-export function readStoredMotionOptions(
+/** The stored Ambient export of a node as an object, or `null` when it cannot be read. */
+function parseStoredAmbientEntry(
   node: MotionCapableNode,
-): StoredMotionOptions {
-  const options: StoredMotionOptions = {
-    hasExport: false,
-    repeatType: MOTION_DEFAULT_REPEAT,
-    direction: MOTION_DEFAULT_DIRECTION,
-    invalid: [],
-  };
-  if (!hasAmbientExport(node)) return options;
-  options.hasExport = true;
-
+): Record<string, unknown> | null {
   let stored: unknown;
   try {
     const parsed: unknown = JSON.parse(
@@ -1349,15 +1330,26 @@ export function readStoredMotionOptions(
   } catch {
     stored = null;
   }
-  if (typeof stored !== "object" || stored === null) {
+  return typeof stored === "object" && stored !== null
+    ? (stored as Record<string, unknown>)
+    : null;
+}
+
+function storedOptionsOf(
+  stored: Record<string, unknown> | null,
+): StoredMotionOptions {
+  const options: StoredMotionOptions = {
+    hasExport: true,
+    repeatType: MOTION_DEFAULT_REPEAT,
+    direction: MOTION_DEFAULT_DIRECTION,
+    invalid: [],
+  };
+  if (stored === null) {
     options.invalid.push("an export that cannot be read");
     return options;
   }
 
-  const { repeat_type: storedRepeat, direction: storedDirection } = stored as {
-    repeat_type?: unknown;
-    direction?: unknown;
-  };
+  const { repeat_type: storedRepeat, direction: storedDirection } = stored;
   if (storedRepeat === undefined) {
     options.repeatType = "NoRepeat";
   } else {
@@ -1383,127 +1375,256 @@ export function readStoredMotionOptions(
 }
 
 /**
- * Exports the Ambient Motion of every node in a tree again, without regard to the selection.
+ * Reads the repeat and the direction that the Ambient export of a node stores, so that exporting
+ * the node again keeps them.
  *
- * - Each node keeps the repeat and the direction of its stored export (see
- *   `readStoredMotionOptions`); a node exported for the first time gets the defaults.
- * - A node whose stored export already equals the new one is not written.
- * - A node that has an export but no exportable keyframes is left alone. The Motion audit reports
- *   it.
- * - Instances are skipped with everything inside them: the importer applies the export of the
- *   main component to its instances.
- * - A node whose Motion data cannot be read is reported as a warning and skipped.
+ * - A node without an export gets the defaults (`MOTION_DEFAULT_REPEAT`,
+ *   `MOTION_DEFAULT_DIRECTION`).
+ * - A missing value means what the importer makes of it: play once, in the normal direction.
+ * - A repeat name that the importer does not know plays once there, so it is read as `NoRepeat`
+ *   and the original name is returned in `repeatPlayedOnceName`.
+ * - A value that the importer cannot read at all is replaced by the default and listed in
+ *   `invalid`.
  */
-export function reexportMotionTree(
-  root: MotionCapableNode,
-  options?: MotionReexportOptions,
-): MotionReexportResult {
-  const result: MotionReexportResult = {
+export function readStoredMotionOptions(
+  node: MotionCapableNode,
+): StoredMotionOptions {
+  if (!hasAmbientExport(node)) {
+    return {
+      hasExport: false,
+      repeatType: MOTION_DEFAULT_REPEAT,
+      direction: MOTION_DEFAULT_DIRECTION,
+      invalid: [],
+    };
+  }
+  return storedOptionsOf(parseStoredAmbientEntry(node));
+}
+
+/**
+ * What the Ambient export of a node holds, for the Motion list: its options, the length of one
+ * cycle and the animated properties. `null` for a node without an export.
+ */
+export function readStoredMotionExport(
+  node: MotionCapableNode,
+): StoredMotionExport | null {
+  if (!hasAmbientExport(node)) return null;
+  const stored = parseStoredAmbientEntry(node);
+  const summary: StoredMotionExport = {
+    options: storedOptionsOf(stored),
+    repeatReadable: true,
+    durationMs: null,
+    properties: [],
+  };
+  if (stored === null) {
+    summary.repeatReadable = false;
+    return summary;
+  }
+  summary.repeatReadable =
+    stored.repeat_type === undefined ||
+    parseStoredRepeat(stored.repeat_type) !== null;
+  const duration = stored.duration as Partial<DcDurationJson> | undefined;
+  if (typeof duration === "object" && duration !== null) {
+    const secs = typeof duration.secs === "number" ? duration.secs : 0;
+    const nanos = typeof duration.nanos === "number" ? duration.nanos : 0;
+    const durationMs = secs * 1000 + nanos / 1e6;
+    if (Number.isFinite(durationMs) && durationMs >= 0) {
+      summary.durationMs = durationMs;
+    }
+  }
+  const timelines = stored.timelines;
+  if (
+    typeof timelines === "object" &&
+    timelines !== null &&
+    !Array.isArray(timelines)
+  ) {
+    summary.properties = Object.keys(timelines).sort();
+  }
+  return summary;
+}
+
+/** A result of `reexportMotionNode` calls that has counted nothing yet. */
+export function emptyMotionReexportResult(): MotionReexportResult {
+  return {
     apiAvailable: false,
     added: 0,
     updated: 0,
     unchanged: 0,
     warnings: [],
   };
+}
 
-  const exportNode = (node: MotionCapableNode): void => {
-    if (hasMotionApi(node)) result.apiAvailable = true;
-    if (hasAnimationStyles(node)) {
-      result.warnings.push({
-        nodeId: node.id,
-        nodeName: node.name,
-        property: MOTION_ANIMATION_STYLES_PROPERTY,
-        reason: MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
-        kind: "animation_styles",
-      });
-    }
-    const stored = readStoredMotionOptions(node);
-    const { item, warnings } = extractNodeMotion(node, {
-      repeatType: stored.repeatType,
-      direction: stored.direction,
+/** What `reexportMotionNode` did with a node; `none` when it has no keyframes to export. */
+export type MotionNodeReexportOutcome =
+  | "added"
+  | "updated"
+  | "unchanged"
+  | "none";
+
+/**
+ * Exports the Ambient Motion of one node again, without its children, and adds the outcome to
+ * `result`. Throws when the Motion data of the node cannot be read.
+ *
+ * - The node keeps the repeat and the direction of its stored export (see
+ *   `readStoredMotionOptions`); a node exported for the first time gets the defaults.
+ *   `options.repeatType` sets the repeat instead; the direction is still kept.
+ * - A node whose stored export already equals the new one is not written.
+ * - A node that has an export but no exportable keyframes is left alone. The Motion audit reports
+ *   it.
+ */
+export function reexportMotionNode(
+  node: MotionCapableNode,
+  result: MotionReexportResult,
+  options?: { repeatType?: DcRepeatTypeJson },
+): MotionNodeReexportOutcome {
+  if (hasMotionApi(node)) result.apiAvailable = true;
+  if (hasAnimationStyles(node)) {
+    result.warnings.push({
+      nodeId: node.id,
+      nodeName: node.name,
+      property: MOTION_ANIMATION_STYLES_PROPERTY,
+      reason: MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
+      kind: "animation_styles",
     });
-    result.warnings.push(...warnings);
-    if (!item) return;
+  }
+  const stored = readStoredMotionOptions(node);
+  const repeatOverride = options?.repeatType;
+  const { item, warnings } = extractNodeMotion(node, {
+    repeatType: repeatOverride ?? stored.repeatType,
+    direction: stored.direction,
+  });
+  result.warnings.push(...warnings);
+  if (!item) return "none";
 
-    if (stored.repeatPlayedOnceName !== undefined) {
-      result.warnings.push({
-        nodeId: node.id,
-        nodeName: node.name,
-        property: "squoosh_ambient",
-        reason: `The stored export had repeat ${JSON.stringify(stored.repeatPlayedOnceName)}. The importer plays every repeat name other than "LoopForever" once, so the layer keeps playing once and the export now says "NoRepeat"`,
-        kind: "legacy_options",
-      });
-    }
-    if (stored.invalid.length > 0) {
-      result.warnings.push({
-        nodeId: node.id,
-        nodeName: node.name,
-        property: "squoosh_ambient",
-        reason: `The stored export had ${stored.invalid.join(" and ")}, which is not valid. The default was used instead (Repeat: Loop, Direction: Normal)`,
-        kind: "legacy_options",
-      });
-    }
-    if (stored.hasExport) {
-      let same = false;
-      try {
-        same =
-          canonicalMotionJson(
-            JSON.parse(
-              node.getSharedPluginData!("designcompose", "squoosh_ambient"),
-            ),
-          ) === canonicalMotionJson(item.nodeAnimation);
-      } catch {
-        same = false;
-      }
-      if (same) {
-        result.unchanged += 1;
-        return;
-      }
-    }
-    applyNodeAnimationToNode(node, item.nodeAnimation);
-    if (stored.hasExport) {
-      result.updated += 1;
-    } else {
-      result.added += 1;
-    }
-  };
-
-  const visit = (node: MotionCapableNode): void => {
-    if (typeof node !== "object" || node === null) return;
-    let children: readonly MotionCapableNode[] | undefined;
+  if (
+    repeatOverride === undefined &&
+    stored.repeatPlayedOnceName !== undefined
+  ) {
+    result.warnings.push({
+      nodeId: node.id,
+      nodeName: node.name,
+      property: "squoosh_ambient",
+      reason: `The stored export had repeat ${JSON.stringify(stored.repeatPlayedOnceName)}. The importer plays every repeat name other than "LoopForever" once, so the layer keeps playing once and the export now says "NoRepeat"`,
+      kind: "legacy_options",
+    });
+  }
+  // With a repeat chosen by the designer only a direction can have been replaced.
+  const invalid =
+    repeatOverride === undefined
+      ? stored.invalid
+      : stored.invalid.filter((text) => !text.startsWith("repeat "));
+  if (invalid.length > 0) {
+    result.warnings.push({
+      nodeId: node.id,
+      nodeName: node.name,
+      property: "squoosh_ambient",
+      reason: `The stored export had ${invalid.join(" and ")}, which is not valid. The default was used instead (Repeat: Loop, Direction: Normal)`,
+      kind: "legacy_options",
+    });
+  }
+  if (stored.hasExport) {
+    let same = false;
     try {
-      if (options?.skipSubtree && options.skipSubtree(node)) return;
-      if (node.type === "INSTANCE") return;
-      children = node.children;
+      same =
+        canonicalMotionJson(
+          JSON.parse(
+            node.getSharedPluginData!("designcompose", "squoosh_ambient"),
+          ),
+        ) === canonicalMotionJson(item.nodeAnimation);
     } catch {
-      return;
+      same = false;
     }
-    try {
-      exportNode(node);
-    } catch {
-      let nodeId = "";
-      let nodeName = "";
-      try {
-        nodeId = node.id;
-        nodeName = node.name;
-      } catch {
-        // Report the layer without a name.
-      }
-      result.warnings.push({
-        nodeId,
-        nodeName,
-        property: "motion",
-        reason:
-          "The Motion data of this layer could not be read, so it was not exported",
-      });
+    if (same) {
+      result.unchanged += 1;
+      return "unchanged";
     }
-    if (Array.isArray(children)) {
-      for (const child of children) {
-        visit(child);
-      }
-    }
-  };
+  }
+  applyNodeAnimationToNode(node, item.nodeAnimation);
+  if (stored.hasExport) {
+    result.updated += 1;
+    return "updated";
+  }
+  result.added += 1;
+  return "added";
+}
 
-  visit(root);
-  return result;
+/** Outcome of `setStoredMotionRepeat`. */
+export interface SetMotionRepeatResult {
+  /** True when the repeat is now the wanted one. */
+  ok: boolean;
+  /** True when the export of the node was written. */
+  written: boolean;
+  /** Why nothing was done, when `ok` is false. */
+  reason?: "no_export" | "unreadable";
+  /** Warnings of the export, as for Import Motion. */
+  warnings: MotionExtractionWarning[];
+}
+
+/**
+ * Sets the repeat of the Ambient export of one node. Only a node that already holds an export
+ * can be changed; nothing else on the node and no other node is touched.
+ *
+ * A node with exportable keyframes is exported again with the new repeat, which also brings an
+ * out-of-date export up to date. The direction of the stored export is kept. A node whose
+ * keyframes are gone keeps its stored export, with only the repeat replaced in it.
+ */
+export function setStoredMotionRepeat(
+  node: MotionCapableNode,
+  repeatType: "LoopForever" | "NoRepeat",
+): SetMotionRepeatResult {
+  if (!hasAmbientExport(node)) {
+    return { ok: false, written: false, reason: "no_export", warnings: [] };
+  }
+  const result = emptyMotionReexportResult();
+  const outcome = reexportMotionNode(node, result, { repeatType });
+  if (outcome !== "none") {
+    return {
+      ok: true,
+      written: outcome !== "unchanged",
+      warnings: result.warnings,
+    };
+  }
+
+  // No keyframes left to export: replace the repeat inside the stored export.
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(
+      node.getSharedPluginData!("designcompose", "squoosh_ambient"),
+    );
+  } catch {
+    parsed = null;
+  }
+  const entry: unknown = Array.isArray(parsed) ? parsed[0] : parsed;
+  if (
+    typeof entry !== "object" ||
+    entry === null ||
+    !node.setSharedPluginData
+  ) {
+    return {
+      ok: false,
+      written: false,
+      reason: "unreadable",
+      warnings: result.warnings,
+    };
+  }
+  const stored = entry as Record<string, unknown>;
+  if (stored.repeat_type === repeatType) {
+    return { ok: true, written: false, warnings: result.warnings };
+  }
+  stored.repeat_type = repeatType;
+  node.setSharedPluginData(
+    "designcompose",
+    "squoosh_ambient",
+    JSON.stringify(parsed),
+  );
+  return { ok: true, written: true, warnings: result.warnings };
+}
+
+/**
+ * Removes the Ambient export of one node, without its children. Returns true when there was an
+ * export to remove.
+ */
+export function clearAmbientExport(node: MotionCapableNode): boolean {
+  if (!hasAmbientExport(node) || !node.setSharedPluginData) return false;
+  node.setSharedPluginData("designcompose", "squoosh_ambient", "");
+  return true;
 }

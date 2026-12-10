@@ -297,6 +297,20 @@ export interface StoredMotionOptions {
   invalid: string[];
 }
 
+/**
+ * What the Ambient export of a node holds, as far as the Motion list shows it. All values are
+ * those of the stored export, not of the live Motion keyframes.
+ */
+export interface StoredMotionExport {
+  options: StoredMotionOptions;
+  /** False when the importer cannot read the stored repeat, or the export as a whole. */
+  repeatReadable: boolean;
+  /** Length of one cycle in milliseconds; `null` when the export does not say. */
+  durationMs: number | null;
+  /** The timeline keys of the export, sorted. */
+  properties: string[];
+}
+
 export interface MotionReexportOptions {
   /** Returns true for nodes that must be skipped together with their children. */
   skipSubtree?: (node: MotionCapableNode) => boolean;

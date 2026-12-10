@@ -342,7 +342,7 @@ describe("Figma Motion Extractor", () => {
     expect(freshCheck.statusMessage).toBeNull();
     expect(freshCheck.storedHash).toBe(hashA);
 
-    // Mutating a live keyframe triggers "Out of date — re-export Motion".
+    // Mutating a live keyframe triggers "Out of date — press Import Motion again".
     nodeA.manualKeyframeTracks!.ROTATION!.keyframes[1].value = {
       type: "FLOAT",
       value: 180,
@@ -350,7 +350,9 @@ describe("Figma Motion Extractor", () => {
     const staleCheck = checkMotionStaleness(nodeA);
     expect(staleCheck.isStale).toBe(true);
     expect(staleCheck.statusMessage).toBe(MOTION_STALE_STATUS_MESSAGE);
-    expect(staleCheck.statusMessage).toBe("Out of date — re-export Motion");
+    expect(staleCheck.statusMessage).toBe(
+      "Out of date — press Import Motion again",
+    );
     expect(staleCheck.liveHash).not.toBe(staleCheck.storedHash);
   });
 

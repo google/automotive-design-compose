@@ -17,8 +17,18 @@
 // Import Motion and Check Motion for a whole document: every page, without regard to the
 // selection. The Figma API is passed in, so that this can be tested without Figma.
 
-import { auditMotionTree, mergeMotionAuditResults } from "./motion_audit";
-import { reexportMotionTree } from "./motion_extractor";
+import {
+  InspectedMotionGroup,
+  inspectMotionTree,
+  mergeMotionAuditResults,
+  MOTION_IMPORT_MAX_AMBIENT_NODES,
+} from "./motion_audit";
+import { emptyMotionReexportResult } from "./motion_extractor";
+import {
+  compareLayerPanelOrder,
+  MotionInventory,
+  MotionInventoryGroup,
+} from "./motion_inventory";
 import {
   MotionIssue,
   motionIssuesFromAudit,
@@ -65,14 +75,49 @@ export interface MotionDocumentResult {
   audit: MotionAuditResult;
   /** `null` when the walk did not export. */
   reexport: MotionReexportResult | null;
+  /** Every layer with Motion keyframes or an export, for the Motion list. */
+  inventory: MotionInventory;
   /** False when only the current page could be looked at. */
   allPagesLoaded: boolean;
   pageCount: number;
 }
 
 /**
- * Walks every page of the document and checks its Figma Motion; with `reexport` it first exports
- * every layer again (see `reexportMotionTree`).
+ * Puts the groups of a document walk into the order of the Motion list: by page, then as the
+ * Layers panel shows the variants and frames. Groups of the same page that have the same scope are
+ * joined; that only happens to layers without a variant or frame around them.
+ */
+function orderInventoryGroups(
+  inspected: readonly InspectedMotionGroup[],
+): MotionInventoryGroup[] {
+  const sorted = [...inspected].sort(
+    (a, b) =>
+      a.group.pageIndex - b.group.pageIndex ||
+      compareLayerPanelOrder(a.order, b.order),
+  );
+  const groups: MotionInventoryGroup[] = [];
+  const byKey = new Map<string, MotionInventoryGroup>();
+  for (const { group } of sorted) {
+    const key = `${group.pageIndex}\u0000${group.id}`;
+    const existing = byKey.get(key);
+    if (!existing) {
+      const copy = { ...group, rows: [...group.rows] };
+      byKey.set(key, copy);
+      groups.push(copy);
+      continue;
+    }
+    existing.rows.push(...group.rows);
+    existing.exportCount += group.exportCount;
+    existing.hiddenExportCount += group.hiddenExportCount;
+    existing.instanceExportCount += group.instanceExportCount;
+    existing.overLimit = existing.overLimit || group.overLimit;
+  }
+  return groups;
+}
+
+/**
+ * Walks every page of the document: checks its Figma Motion and lists it; with `reexport` every
+ * layer is exported again first. One traversal does all of it (see `inspectMotionTree`).
  *
  * The top-level nodes of the pages are handled one by one, and the walk yields to the host between
  * them, so a large document does not freeze Figma. This gives the same result as one walk over the
@@ -95,8 +140,9 @@ export async function walkMotionDocument(
   }
 
   const audits: MotionAuditResult[] = [];
+  const inspectedGroups: InspectedMotionGroup[] = [];
   const reexport: MotionReexportResult | null = options.reexport
-    ? { apiAvailable: false, added: 0, updated: 0, unchanged: 0, warnings: [] }
+    ? emptyMotionReexportResult()
     : null;
   let remainingNodes =
     options.maxNodes !== undefined && options.maxNodes >= 0
@@ -106,23 +152,33 @@ export async function walkMotionDocument(
 
   for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
     options.onProgress?.(pageIndex, pages.length);
-    for (const unit of pages[pageIndex].children) {
-      if (reexport) {
-        const exported = reexportMotionTree(unit, {
-          skipSubtree: options.skipSubtree,
-        });
+    const page = pages[pageIndex];
+    let pageName = "";
+    try {
+      pageName = page.name;
+    } catch {
+      // List the page without a name.
+    }
+    for (let unitIndex = 0; unitIndex < page.children.length; unitIndex++) {
+      const inspection = inspectMotionTree(page.children[unitIndex], {
+        maxNodes: remainingNodes,
+        skipSubtree: options.skipSubtree,
+        reexport: options.reexport,
+        page: { index: pageIndex, name: pageName },
+        rootIndex: unitIndex,
+      });
+      if (reexport && inspection.reexport) {
+        const exported = inspection.reexport;
         reexport.apiAvailable = reexport.apiAvailable || exported.apiAvailable;
         reexport.added += exported.added;
         reexport.updated += exported.updated;
         reexport.unchanged += exported.unchanged;
         reexport.warnings.push(...exported.warnings);
       }
-      const audit = auditMotionTree(unit, {
-        maxNodes: remainingNodes,
-        skipSubtree: options.skipSubtree,
-      });
+      const audit = inspection.audit;
       remainingNodes -= audit.nodesVisited;
       audits.push(audit);
+      inspectedGroups.push(...inspection.groups);
 
       if (options.yieldToHost && now() - lastYield >= yieldAfterMs) {
         await options.yieldToHost();
@@ -131,9 +187,17 @@ export async function walkMotionDocument(
     }
   }
 
+  const audit = mergeMotionAuditResults(audits);
   return {
-    audit: mergeMotionAuditResults(audits),
+    audit,
     reexport,
+    inventory: {
+      groups: orderInventoryGroups(inspectedGroups),
+      limit: MOTION_IMPORT_MAX_AMBIENT_NODES,
+      truncated: audit.truncated,
+      nodesVisited: audit.nodesVisited,
+      allPagesLoaded,
+    },
     allPagesLoaded,
     pageCount: pages.length,
   };

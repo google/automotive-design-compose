@@ -149,12 +149,12 @@ describe("Figma Motion audit: Ambient exports", () => {
         nodeName: "Needle instance",
         message:
           "The export on this instance is older than its Motion keyframes, and Import Motion does not export instances",
-        hint: "Export the main component. To remove the export of the instance, select it and press Clear Motion.",
+        hint: "Export the main component. To remove the export of the instance, press Clear on its row in the Motion list.",
       },
     ]);
   });
 
-  it("reports an export whose node lost all of its keyframes, and points at Clear Motion", () => {
+  it("reports an export whose node lost all of its keyframes, and points at Clear", () => {
     const node = makeMotionNode({
       id: "1:7",
       name: "Gone",
@@ -172,7 +172,7 @@ describe("Figma Motion audit: Ambient exports", () => {
         nodeName: "Gone",
         message:
           "Has an export but no Motion keyframes that can be exported any more",
-        hint: "Select it and press Clear Motion to remove the export.",
+        hint: "Press Clear on its row in the Motion list to remove the export.",
       },
     ]);
     expect(formatMotionAuditSummary(result)).toBe(

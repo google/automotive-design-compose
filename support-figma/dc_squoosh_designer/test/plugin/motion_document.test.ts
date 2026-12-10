@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
-// Tests for the document-wide Import Motion and Check Motion: reexportMotionTree and
-// readStoredMotionOptions in src/plugin/motion_extractor.ts, and src/plugin/motion_document.ts.
+// Tests for the document-wide Import Motion and Check Motion: reexportMotionTree in
+// src/plugin/motion_audit.ts, readStoredMotionOptions in src/plugin/motion_extractor.ts, and
+// src/plugin/motion_document.ts.
 
+import { reexportMotionTree } from "../../src/plugin/motion_audit";
 import {
   createMotionWalkQueue,
   mergeMotionWalkRequests,
@@ -26,10 +28,7 @@ import {
   MotionWalkRequest,
   walkMotionDocument,
 } from "../../src/plugin/motion_document";
-import {
-  readStoredMotionOptions,
-  reexportMotionTree,
-} from "../../src/plugin/motion_extractor";
+import { readStoredMotionOptions } from "../../src/plugin/motion_extractor";
 import { MotionCapableNode } from "../../src/plugin/motion_types";
 import {
   exportAmbient,

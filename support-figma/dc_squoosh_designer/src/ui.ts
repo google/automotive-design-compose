@@ -27,6 +27,7 @@ import { ControlPanel, AnimationSettings } from "./ui/ControlPanel";
 import { MotionIssuesPanel } from "./ui/MotionIssuesPanel";
 import { MotionList } from "./ui/MotionList";
 import { MotionTab } from "./ui/MotionTab";
+import { TransitionSelectionMessage } from "./plugin/transition_selection";
 import { TabBar } from "./ui/TabBar";
 import { TimelineManager } from "./ui/TimelineManager";
 import { ResizeManager } from "./ui/ResizeManager";
@@ -743,6 +744,17 @@ class AnimationUI {
       }
       case "preview-update-complete": {
         this.playbackController.acknowledgePreviewUpdate();
+        break;
+      }
+      case "transition-selection": {
+        // Whether there is one component or variant selected to edit.
+        const state = pluginMessage as TransitionSelectionMessage;
+        this.controlPanel.setTransitionSelection({
+          valid: state.valid === true,
+          count: typeof state.count === "number" ? state.count : 0,
+          reason: state.reason,
+          name: typeof state.name === "string" ? state.name : undefined,
+        });
         break;
       }
     }

@@ -100,6 +100,10 @@ import {
   PLUGIN_TAB_STORAGE_KEY,
   PluginTab,
 } from "./plugin/plugin_tabs";
+import {
+  TransitionSelectionMessage,
+  TransitionSelectionState,
+} from "./plugin/transition_selection";
 
 // Upper bound on nodes visited by one document-wide Motion check, to keep the plugin responsive
 // on very large documents. The summary says so when the walk stops early.
@@ -122,6 +126,15 @@ let previewLayersRemoved = false;
 
 // At most this many selected layers are named to the Motion list.
 const MOTION_SELECTION_MAX_IDS = 500;
+
+// Counts the calls of `updateSelection` that load the transition editor, so that a call that was
+// overtaken by a newer selection does not answer.
+let transitionSelectionRequest = 0;
+
+// The transition editor is loaded for the first time when the UI listens and the plugin has
+// finished starting, whichever comes later.
+let uiReady = false;
+let startupDone = false;
 
 let animationNodeId: string | null = null;
 let activeComponentSetId: string | null = null;
@@ -190,6 +203,18 @@ function postMotionSelection(): void {
       .slice(0, MOTION_SELECTION_MAX_IDS)
       .map((node) => node.id),
   });
+}
+
+/**
+ * Tells the Transitions tab whether the selection is one that the transition editor can work on.
+ * The tab switches its controls off and shows a hint when it is not.
+ */
+function postTransitionSelection(state: TransitionSelectionState): void {
+  const message: TransitionSelectionMessage = {
+    type: "transition-selection",
+    ...state,
+  };
+  figma.ui.postMessage(message);
 }
 
 /** Tells the UI, once, that the document changed after the Motion list was built. */
@@ -788,6 +813,7 @@ async function updateSelection() {
   // so the editor is loaded when its tab is shown again (see `set-active-tab`).
   postMotionSelection();
   if (activeTab !== "transitions") return;
+  const request = ++transitionSelectionRequest;
 
   // Check if selection is inside the preview frame
   if (animationNodeId && selection.length > 0) {
@@ -831,20 +857,27 @@ async function updateSelection() {
   }
 
   if (selection.length !== 1) {
-    const message = "Please select a single layer.";
-    figma.notify(message);
+    // The Transitions tab switches its controls off and says what to select.
+    postTransitionSelection({
+      valid: false,
+      count: selection.length,
+      reason: selection.length === 0 ? "none" : "multiple",
+    });
     figma.ui.postMessage({ type: "clear-timeline" });
     return;
   }
 
   const node = selection[0];
   const { componentSet, singleComponent } = await resolveComponentContext(node);
+  // The selection can change while the component is looked up; only the newest call may answer.
+  if (request !== transitionSelectionRequest) return;
   let selectedVariantName: string | null = null;
 
   if (componentSet) {
     activeComponentSetId = componentSet.id;
     if (node.type === "INSTANCE") {
       const main = await (node as InstanceNode).getMainComponentAsync();
+      if (request !== transitionSelectionRequest) return;
       selectedVariantName = main ? main.name : null;
     } else if (node.type === "COMPONENT") {
       selectedVariantName = node.name;
@@ -855,16 +888,16 @@ async function updateSelection() {
   }
 
   if (!componentSet && !singleComponent) {
-    let message = `Selected layer "${node.name}" of type "${node.type}" is not part of a component set with variants.`;
-    if (node.type === "INSTANCE") {
-      message = `Selected instance "${node.name}" is not a variant within a component set.`;
-    } else if (node.type === "COMPONENT") {
-      message = `Selected component "${node.name}" is not a variant within a component set.`;
-    }
-    figma.notify(message);
+    postTransitionSelection({
+      valid: false,
+      count: 1,
+      reason: "not_component",
+      name: node.name,
+    });
     figma.ui.postMessage({ type: "clear-timeline" });
     return;
   }
+  postTransitionSelection({ valid: true, count: 1 });
 
   const variants: Variant[] = [];
   const serializedVariants: SerializedNode[] = [];
@@ -1002,6 +1035,8 @@ async function updateSelection() {
         // The UI is listening now: report Motion in this document that is missing from the export.
         runMotionAudit({ notify: false });
         postMotionSelection();
+        uiReady = true;
+        if (startupDone) updateSelection();
       }
 
       if (msg.type === "set-active-tab" && isPluginTab(msg.tab)) {
@@ -1490,8 +1525,9 @@ async function updateSelection() {
       }
     });
 
-    // Initial update
-    updateSelection();
+    // Initial update, once the UI listens (see the `ready` message).
+    startupDone = true;
+    if (uiReady) updateSelection();
   } catch (e) {
     console.error("Error in main thread:", e);
   }

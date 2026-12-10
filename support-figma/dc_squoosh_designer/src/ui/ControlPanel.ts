@@ -19,6 +19,10 @@ import { PlaybackController } from "../timeline/PlaybackController";
 import { Variant, KeyframeTime } from "../timeline/types";
 import { DataMapper } from "../services/DataMapper";
 import { ENTRY_MODE_UI_ENABLED } from "../plugin/motion_config";
+import {
+  transitionSelectionHint,
+  TransitionSelectionState,
+} from "../plugin/transition_selection";
 
 /**
  * Settings for the animation configuration.
@@ -71,6 +75,9 @@ export class ControlPanel extends EventEmitter {
   private currentTransitions: any[] = [];
   private selectedTransitionIndex: number = 0;
   private variantNameDisplay: HTMLElement;
+  private transitionHint: HTMLElement | null;
+  /** True while one component or variant is selected, so that there is something to edit. */
+  private transitionsAvailable = true;
 
   private initialSettings: AnimationSettings = {
     fromVariant: "*",
@@ -170,6 +177,8 @@ export class ControlPanel extends EventEmitter {
         "delete-transition-button",
       ) as HTMLButtonElement) || undefined;
 
+    this.transitionHint = document.getElementById("transition-hint");
+
     this.setupEventListeners();
     this.setupPlaybackListeners();
 
@@ -211,6 +220,8 @@ export class ControlPanel extends EventEmitter {
         ) {
           return;
         }
+        // Like the Play button, the shortcut needs something to play.
+        if (!this.transitionsAvailable) return;
         e.preventDefault();
         if (this.playbackController.isPlaying) {
           this.playbackController.pause();
@@ -364,6 +375,7 @@ export class ControlPanel extends EventEmitter {
       this.updateInputs(this.initialSettings);
       this.saveButton.disabled = true;
       this.discardButton.disabled = true;
+      this.enforceTransitionAvailability();
       return;
     }
 
@@ -472,6 +484,7 @@ export class ControlPanel extends EventEmitter {
       this.deleteTransitionButton.disabled =
         this.currentTransitions.length <= 1;
     }
+    this.enforceTransitionAvailability();
   }
 
   private handleTransitionSelectChange() {
@@ -492,6 +505,7 @@ export class ControlPanel extends EventEmitter {
       if (this.deleteTransitionButton) {
         this.deleteTransitionButton.disabled = true;
       }
+      this.enforceTransitionAvailability();
     } else {
       const idx = parseInt(this.transitionSelect.value, 10);
       this.selectedTransitionIndex = idx;
@@ -549,6 +563,7 @@ export class ControlPanel extends EventEmitter {
 
     this.saveButton.disabled = !changed;
     this.discardButton.disabled = !changed;
+    this.enforceTransitionAvailability();
   }
 
   /**
@@ -632,6 +647,93 @@ export class ControlPanel extends EventEmitter {
       this.motionModeSelect.addEventListener("change", update);
     }
     update();
+  }
+
+  /**
+   * Tells the panel whether the selection on the canvas is one that the transition editor can
+   * work on: exactly one layer that belongs to a component or a component set.
+   *
+   * When it is not, every control that needs such a selection is switched off, and a hint says
+   * what to select. Switched off: Play (and its Space shortcut), Export, Import, Reset, the
+   * variant selector, the Animation Properties fields with Save, Discard and Delete, and, as
+   * blocks, the timeline and the keyframe and section panels. Controls that do not depend on the
+   * selection stay on: the preview frame buttons, Continue, Throttle and the developer tools.
+   */
+  public setTransitionSelection(state: TransitionSelectionState) {
+    this.transitionsAvailable = state.valid;
+    if (this.transitionHint) {
+      this.transitionHint.textContent = transitionSelectionHint(state);
+      this.transitionHint.hidden = state.valid;
+    }
+    for (const id of [
+      "timeline-container",
+      "keyframe-properties",
+      "animation-section-properties",
+    ]) {
+      const block = document.getElementById(id);
+      if (!block) continue;
+      if (state.valid) {
+        block.removeAttribute("inert");
+      } else {
+        block.setAttribute("inert", "");
+      }
+    }
+    if (state.valid) {
+      for (const control of this.transitionControls()) {
+        control.disabled = false;
+      }
+      // The buttons of the properties form follow the form again.
+      this.checkPropertiesChanged();
+      if (this.deleteTransitionButton) {
+        this.deleteTransitionButton.disabled =
+          this.selectedTransitionIndex < 0 ||
+          this.currentTransitions.length <= 1;
+      }
+    } else {
+      this.enforceTransitionAvailability();
+    }
+  }
+
+  /** The controls that work only with one component or variant selected. */
+  private transitionControls(): Array<
+    HTMLButtonElement | HTMLInputElement | HTMLSelectElement
+  > {
+    const controls: Array<
+      HTMLButtonElement | HTMLInputElement | HTMLSelectElement | undefined
+    > = [
+      this.playButton,
+      this.exportButton,
+      this.importButton,
+      this.resetButton,
+      this.keyframeSelect,
+      this.transitionSelect,
+      this.fromVariantSelect,
+      this.animationNameInput,
+      this.initialDelayInput,
+      this.durationInput,
+      this.easingSelect,
+      this.interruptTypeSelect,
+      this.saveButton,
+      this.discardButton,
+      this.deleteTransitionButton,
+    ];
+    return controls.filter(
+      (
+        control,
+      ): control is HTMLButtonElement | HTMLInputElement | HTMLSelectElement =>
+        !!control,
+    );
+  }
+
+  /**
+   * Keeps the transition controls switched off while there is nothing to edit. Called after
+   * every place that sets the state of Save, Discard or Delete.
+   */
+  private enforceTransitionAvailability() {
+    if (this.transitionsAvailable) return;
+    for (const control of this.transitionControls()) {
+      control.disabled = true;
+    }
   }
 
   /**

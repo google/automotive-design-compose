@@ -937,6 +937,30 @@
       .clickable:hover {
         color: var(--figma-color-text-brand-secondary);
       }
+      /* Transitions tab without one component or variant selected: a hint says what to select,
+         and everything that needs such a selection is switched off. */
+      .transition-hint {
+        padding: 6px 8px;
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--figma-color-text);
+        background-color: var(--figma-color-bg-secondary);
+        border: 1px solid var(--figma-color-border);
+        border-radius: 6px;
+      }
+      #keyframe-select:disabled,
+      #editor input:disabled,
+      #editor select:disabled,
+      #editor button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      /* Blocks that are switched off as a whole with the `inert` attribute. */
+      [inert] {
+        opacity: 0.45;
+        pointer-events: none;
+        user-select: none;
+      }
     </style>
   </head>
   <body>
@@ -1054,6 +1078,7 @@
           </button>
         </div>
       </div>
+      <div id="transition-hint" class="transition-hint" role="status" hidden></div>
       <select id="keyframe-select"></select>
     </div>
     <div id="main-scroll-container">

@@ -16,15 +16,14 @@
 
 import {
   auditMotionTree,
-  formatMotionAuditDetails,
   formatMotionAuditSummary,
+  MOTION_ANIMATION_STYLES_HINT,
+  MOTION_ANIMATION_STYLES_MESSAGE,
   MOTION_IMPORT_MAX_AMBIENT_NODES,
+  MOTION_STALE_MESSAGE,
   MOTION_UNAVAILABLE_STATUS_MESSAGE,
+  motionIssuesFromAudit,
 } from "../../src/plugin/motion_audit";
-import {
-  MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
-  MOTION_STALE_STATUS_MESSAGE,
-} from "../../src/plugin/motion_extractor";
 import {
   MotionAuditResult,
   MotionCapableNode,
@@ -39,6 +38,10 @@ import {
   MockMotionNode,
   opacityTracks,
 } from "./motion_test_nodes";
+
+/** The hint of every `unsupported_tracks` finding. */
+const TRACKS_HINT =
+  "Animate a supported property instead, or remove these tracks.";
 
 /** The `[kind, nodeId]` pairs of the audit issues, in order. */
 function kindsAndIds(result: MotionAuditResult): Array<[string, string]> {
@@ -81,7 +84,8 @@ describe("Figma Motion audit: Ambient exports", () => {
         kind: "not_exported",
         nodeId: "1:2",
         nodeName: "Pulse",
-        message: expect.stringContaining("no DesignCompose export was found"),
+        message: "Has Motion keyframes but no DesignCompose export",
+        hint: "Select it and press Import Motion if it should animate.",
       },
     ]);
   });
@@ -115,7 +119,8 @@ describe("Figma Motion audit: Ambient exports", () => {
         kind: "stale",
         nodeId: "1:1",
         nodeName: "Needle",
-        message: MOTION_STALE_STATUS_MESSAGE,
+        message: MOTION_STALE_MESSAGE,
+        hint: "Press Import Motion again.",
       },
     ]);
   });
@@ -129,7 +134,7 @@ describe("Figma Motion audit: Ambient exports", () => {
 
     expect(result.issues).toHaveLength(1);
     expect(result.issues[0].kind).toBe("stale");
-    expect(result.issues[0].message).toContain("Clear Motion");
+    expect(result.issues[0].hint).toContain("Clear Motion");
   });
 });
 
@@ -146,11 +151,10 @@ describe("Figma Motion audit: animation styles and unsupported tracks", () => {
     expect(kindsAndIds(result)).toEqual([
       ["animation_styles_unsupported", "1:1"],
     ]);
-    expect(result.issues[0].message).toBe(
-      MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
-    );
+    expect(result.issues[0].message).toBe(MOTION_ANIMATION_STYLES_MESSAGE);
+    expect(result.issues[0].hint).toBe(MOTION_ANIMATION_STYLES_HINT);
     expect(result.issues[0].message).toContain("not exported");
-    expect(result.issues[0].message).toContain("hand-made keyframes");
+    expect(result.issues[0].hint).toContain("hand-made keyframes");
   });
 
   it("ignores an empty or malformed animationStyles value", () => {
@@ -184,6 +188,7 @@ describe("Figma Motion audit: animation styles and unsupported tracks", () => {
         nodeId: "2:1",
         nodeName: "Glow",
         message: "Motion tracks that are not exported: PATH_TRIM_END, effects",
+        hint: TRACKS_HINT,
       },
     ]);
   });
@@ -201,6 +206,7 @@ describe("Figma Motion audit: animation styles and unsupported tracks", () => {
         nodeId: "2:2",
         nodeName: "Trim",
         message: "Motion tracks that are not exported: PATH_TRIM_END",
+        hint: TRACKS_HINT,
       },
     ]);
   });
@@ -337,7 +343,14 @@ describe("Figma Motion audit: tree walk", () => {
     expect(formatMotionAuditSummary(result)).toBe(
       MOTION_UNAVAILABLE_STATUS_MESSAGE,
     );
-    expect(formatMotionAuditDetails(result)).toEqual([]);
+    expect(motionIssuesFromAudit(result)).toEqual([
+      {
+        severity: "info",
+        code: "motion_unavailable",
+        message: MOTION_UNAVAILABLE_STATUS_MESSAGE,
+        hint: expect.any(String),
+      },
+    ]);
   });
 
   it("reports that Motion is unavailable for an empty tree", () => {
@@ -395,7 +408,8 @@ describe("Figma Motion audit: tree walk", () => {
         kind: "not_exported",
         nodeId: "6:9",
         nodeName: "Toggle",
-        message: expect.stringContaining("export the main component"),
+        message: expect.stringContaining("no DesignCompose export of its own"),
+        hint: "If the keyframes come from its main component, export the main component.",
       },
     ]);
   });
@@ -516,9 +530,14 @@ describe("Figma Motion audit: unreadable nodes", () => {
     expect(formatMotionAuditSummary(result)).toBe(
       "Motion check: no issues (1 node could not be read)",
     );
-    expect(formatMotionAuditDetails(result)).toContain(
-      "Note: 1 node could not be read",
-    );
+    expect(motionIssuesFromAudit(result)).toEqual([
+      {
+        severity: "warning",
+        code: "unreadable_nodes",
+        message: "1 layer could not be read, so this check may be incomplete",
+        hint: "Press Check Motion again.",
+      },
+    ]);
   });
 
   it("keeps the findings made before a node became unreadable", () => {
@@ -601,9 +620,9 @@ describe("Figma Motion audit: Entry exports", () => {
         kind: "not_exported",
         nodeId: "6:3",
         nodeName: "Layer",
-        message: expect.stringContaining(
-          "The Entry export on 'State=On' does not match this node's Motion keyframes",
-        ),
+        message:
+          "The Entry export on 'State=On' does not match this layer's Motion keyframes. Entry mode keeps one animated layer per variant",
+        hint: "Press Import Motion on the variant again if this is the layer that should animate.",
       },
     ]);
   });
@@ -633,7 +652,7 @@ describe("Figma Motion audit: Entry exports", () => {
 
     expect(result.issues.map((i) => i.nodeId)).toEqual(["7:3"]);
     expect(result.issues[0].message).toContain(
-      "Entry mode keeps one animated node per variant",
+      "Entry mode keeps one animated layer per variant",
     );
   });
 
@@ -728,15 +747,48 @@ describe("Figma Motion audit: summary and details", () => {
     ).toBe("Motion check: no Figma Motion data found (stopped after 0 nodes)");
   });
 
-  it("notes the number of Ambient exports and the import limit in the details", () => {
+  it("turns audit findings into warnings for the issues panel, with the layer and a hint", () => {
     const node = makeMotionNode({
+      id: "1:2",
       name: "Pulse",
       manualKeyframeTracks: opacityTracks(),
     });
+
+    expect(motionIssuesFromAudit(auditMotionTree(node))).toEqual([
+      {
+        severity: "warning",
+        code: "not_exported",
+        nodeId: "1:2",
+        nodeName: "Pulse",
+        message: "Has Motion keyframes but no DesignCompose export",
+        hint: "Select it and press Import Motion if it should animate.",
+      },
+    ]);
+  });
+
+  it("reports nothing to the issues panel for a clean page", () => {
+    const node = makeMotionNode({ manualKeyframeTracks: opacityTracks() });
     exportAmbient(node);
 
-    expect(formatMotionAuditDetails(auditMotionTree(node))).toEqual([
-      `Note: 1 Ambient export on this page; the importer keeps ${MOTION_IMPORT_MAX_AMBIENT_NODES} per variant or top-level frame`,
+    expect(motionIssuesFromAudit(auditMotionTree(node))).toEqual([]);
+  });
+
+  it("adds a note to the issues when the walk stopped early", () => {
+    const children = [1, 2, 3].map((i) =>
+      makeMotionNode({
+        id: `8:${i}`,
+        name: `N${i}`,
+        manualKeyframeTracks: opacityTracks(),
+      }),
+    );
+
+    const issues = motionIssuesFromAudit(
+      auditMotionTree(children, { maxNodes: 1 }),
+    );
+
+    expect(issues.map((i) => [i.severity, i.code])).toEqual([
+      ["warning", "not_exported"],
+      ["info", "check_truncated"],
     ]);
   });
 
@@ -764,19 +816,6 @@ describe("Figma Motion audit: summary and details", () => {
     expect(formatMotionAuditSummary(auditMotionTree([stale, deep]))).toBe(
       "Motion check: 1 not exported (Deep); 1 out of date (Stale); 1 with animation styles (not exported) (Deep); 1 with tracks that are not exported (Deep)",
     );
-  });
-
-  it("lists one detail line per issue and caps the list", () => {
-    const result = makeAuditWithFiveUnexportedAndOneStyled();
-
-    const details = formatMotionAuditDetails(result, 2);
-
-    expect(details).toEqual([
-      expect.stringMatching(/^N1: Has Motion keyframes but no DesignCompose/),
-      expect.stringMatching(/^N2: Has Motion keyframes but no DesignCompose/),
-      "+4 more",
-    ]);
-    expect(formatMotionAuditDetails(result)).toHaveLength(6);
   });
 });
 
@@ -827,6 +866,7 @@ describe("Figma Motion audit: tracks the exporter drops silently", () => {
         nodeId: "12:1",
         nodeName: "Odd",
         message: `Motion tracks that are not exported: ${expectedTrack}`,
+        hint: TRACKS_HINT,
       },
     ]);
   });
@@ -855,6 +895,7 @@ describe("Figma Motion audit: tracks the exporter drops silently", () => {
         nodeId: "12:2",
         nodeName: "Mixed",
         message: "Motion tracks that are only partly exported: OPACITY",
+        hint: TRACKS_HINT,
       },
     ]);
   });
@@ -887,6 +928,7 @@ describe("Figma Motion audit: tracks the exporter drops silently", () => {
         nodeId: "12:3",
         nodeName: "Doubled",
         message: "Motion tracks that are not exported: TRANSLATION_X",
+        hint: TRACKS_HINT,
       },
     ]);
   });
@@ -954,13 +996,15 @@ describe("Figma Motion audit: import limit on Ambient exports", () => {
         kind: "over_node_limit",
         nodeId: "1:8",
         nodeName: "L8",
-        message: `Dropped at import: variant 'State=On' has ${total} layers with an Ambient export and the importer keeps the first ${LIMIT} per variant or top-level frame, in order of node id. Remove Motion from some layers in this variant or split it`,
+        message: `Dropped at import: variant 'State=On' has ${total} layers with an Ambient export and the importer keeps the first ${LIMIT} per variant or top-level frame, in order of node id`,
+        hint: "Remove Motion from some layers in this variant or split it.",
       },
       {
         kind: "over_node_limit",
         nodeId: "1:9",
         nodeName: "L9",
         message: expect.stringContaining("variant 'State=On'"),
+        hint: expect.any(String),
       },
     ]);
     expect(formatMotionAuditSummary(result)).toBe(
@@ -1012,8 +1056,8 @@ describe("Figma Motion audit: import limit on Ambient exports", () => {
     expect(result.issues[0].message).toContain(
       `frame 'Screen' has ${LIMIT + 1} layers with an Ambient export`,
     );
-    expect(result.issues[0].message).toContain(
-      "Remove Motion from some layers in this frame or split it",
+    expect(result.issues[0].hint).toBe(
+      "Remove Motion from some layers in this frame or split it.",
     );
   });
 

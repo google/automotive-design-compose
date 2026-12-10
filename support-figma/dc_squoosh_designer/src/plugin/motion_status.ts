@@ -16,27 +16,6 @@
 
 import { MotionExtractionWarning, MotionImportMode } from "./motion_types";
 
-/** Maximum number of lines shown in the tooltip of the Motion status text. */
-export const MOTION_STATUS_MAX_DETAIL_LINES = 40;
-
-/**
- * Formats the tooltip lines of the Motion status text: one `<node name>: <text>` line per entry,
- * capped at `maxLines` with a trailing `+N more`.
- */
-export function formatMotionDetailLines(
-  entries: ReadonlyArray<{ nodeName: string; text: string }>,
-  maxLines: number = MOTION_STATUS_MAX_DETAIL_LINES,
-): string[] {
-  const lines = entries
-    .slice(0, Math.max(0, maxLines))
-    .map((entry) => `${entry.nodeName}: ${entry.text}`);
-  const more = entries.length - lines.length;
-  if (more > 0) {
-    lines.push(`+${more} more`);
-  }
-  return lines;
-}
-
 /** One-line result of an Import Motion run for the Motion status text. */
 export function formatMotionImportSummary(result: {
   importedCount: number;

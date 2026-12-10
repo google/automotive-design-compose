@@ -283,16 +283,16 @@ export class ControlPanel extends EventEmitter {
 
   private setupPlaybackListeners() {
     this.playbackController.on("play", () => {
-      this.playButton.textContent = "Pause";
+      this.setPlayButtonState(true);
     });
 
     this.playbackController.on("pause", () => {
-      this.playButton.textContent = "Play";
+      this.setPlayButtonState(false);
     });
 
     this.playbackController.on("stop", (...args: unknown[]) => {
       const stopIndex = args[0] as number | undefined;
-      this.playButton.textContent = "Play";
+      this.setPlayButtonState(false);
       if (stopIndex !== undefined) {
         this.keyframeSelect.value = String(stopIndex);
         // We might want to update UI but usually stop comes with frame update which handles it
@@ -591,14 +591,20 @@ export class ControlPanel extends EventEmitter {
     this.keyframeSelect.value = String(index);
   }
 
+  /** Sets the label of the play button; its icon follows the `is-playing` class. */
+  private setPlayButtonState(playing: boolean) {
+    this.playButton.textContent = playing ? "Pause" : "Play";
+    this.playButton.classList.toggle("is-playing", playing);
+  }
+
   /**
-   * Displays status/warnings from the most recent Figma Motion import or Motion check. `details`
-   * (one line per warning) is shown as the tooltip of the status text.
+   * Displays the one-line status of the most recent Figma Motion action. The status area shows a
+   * single line, so the full text is also set as its tooltip.
    */
-  public setMotionStatus(message: string, details: readonly string[] = []) {
+  public setMotionStatus(message: string) {
     if (this.motionStatusDisplay) {
       this.motionStatusDisplay.textContent = message;
-      this.motionStatusDisplay.title = details.join("\n");
+      this.motionStatusDisplay.title = message;
     }
   }
 }

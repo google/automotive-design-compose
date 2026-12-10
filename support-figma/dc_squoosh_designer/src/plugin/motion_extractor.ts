@@ -573,6 +573,7 @@ function buildScalarTimeline(
         nodeName: node.name,
         property: sourceKey,
         reason: `Expected FLOAT keyframe value, got ${kf.value.type}`,
+        kind: "bad_keyframe",
       });
       continue;
     }
@@ -615,6 +616,7 @@ function buildVectorTimelines(
         nodeName: node.name,
         property: sourceKey,
         reason: `Expected VECTOR keyframe value, got ${kf.value.type}`,
+        kind: "bad_keyframe",
       });
       continue;
     }
@@ -669,6 +671,7 @@ function buildColorTimeline(
         nodeName: node.name,
         property: sourceKey,
         reason: `Expected COLOR keyframe value, got ${kf.value.type}`,
+        kind: "bad_keyframe",
       });
       continue;
     }
@@ -812,6 +815,7 @@ export function extractNodeMotion(
           nodeName: node.name,
           property: key,
           reason: `Unsupported Figma Motion track '${key}' skipped`,
+          kind: "unsupported_track",
         });
         skippedTracks.push(key);
         break;
@@ -1205,6 +1209,7 @@ export function writeExtractedMotion(
         nodeName: item.nodeName,
         property: "entry",
         reason: "Entry (*->V) mode requires a Component or Variant selection",
+        kind: "entry_needs_component",
       });
       continue;
     }
@@ -1217,12 +1222,16 @@ export function writeExtractedMotion(
       item.nodeAnimation,
       { replaceExistingWildcard: options?.replaceExistingWildcard === true },
     );
+    const collisionWarning = merged.collisionDetected
+      ? merged.warnings[merged.warnings.length - 1]
+      : undefined;
     for (const w of merged.warnings) {
       warnings.push({
         nodeId: item.nodeId,
         nodeName: item.nodeName,
         property: "entry",
         reason: w,
+        kind: w === collisionWarning ? "entry_collision" : "entry_note",
       });
     }
     if (merged.collisionDetected && !merged.replacedExisting) {

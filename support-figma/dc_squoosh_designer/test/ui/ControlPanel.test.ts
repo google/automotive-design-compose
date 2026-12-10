@@ -405,26 +405,44 @@ describe("ControlPanel", () => {
     expect(checkSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("should show the Motion status with its details as a tooltip", () => {
+  it("should show the Motion status on one line with the full text as its tooltip", () => {
     mockElements["motion-status"] = document.createElement("span");
     const panel = new ControlPanel(playbackController);
 
-    panel.setMotionStatus("Motion check: 1 not exported (Pulse)", [
-      "Pulse: Has Motion keyframes but no DesignCompose export was found",
-      "Title: uses animation styles",
-    ]);
+    panel.setMotionStatus("Motion check: 1 not exported (Pulse)");
+
     expect(mockElements["motion-status"].textContent).toBe(
       "Motion check: 1 not exported (Pulse)",
     );
     expect(mockElements["motion-status"].title).toBe(
-      "Pulse: Has Motion keyframes but no DesignCompose export was found\nTitle: uses animation styles",
+      "Motion check: 1 not exported (Pulse)",
     );
 
-    // A later message without details clears the old tooltip.
-    panel.setMotionStatus("Out of date — re-export Motion");
-    expect(mockElements["motion-status"].textContent).toBe(
-      "Out of date — re-export Motion",
-    );
+    panel.setMotionStatus("");
+    expect(mockElements["motion-status"].textContent).toBe("");
     expect(mockElements["motion-status"].title).toBe("");
+  });
+
+  it("should mark the play button while playing, for its icon", () => {
+    const playBtn = mockElements["play-button"] as HTMLButtonElement;
+    const handlers: { [event: string]: (...args: unknown[]) => void } = {};
+    (playbackController.on as jest.Mock).mock.calls.forEach(
+      ([event, handler]) => {
+        handlers[event] = handler;
+      },
+    );
+
+    handlers["play"]();
+    expect(playBtn.textContent).toBe("Pause");
+    expect(playBtn.classList.contains("is-playing")).toBe(true);
+
+    handlers["pause"]();
+    expect(playBtn.textContent).toBe("Play");
+    expect(playBtn.classList.contains("is-playing")).toBe(false);
+
+    handlers["play"]();
+    handlers["stop"]();
+    expect(playBtn.textContent).toBe("Play");
+    expect(playBtn.classList.contains("is-playing")).toBe(false);
   });
 });

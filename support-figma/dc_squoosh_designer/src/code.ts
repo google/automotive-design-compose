@@ -53,13 +53,17 @@ import {
 } from "./plugin/motion_extractor";
 import {
   auditMotionTree,
-  formatMotionAuditDetails,
   formatMotionAuditSummary,
+  motionIssuesFromAudit,
 } from "./plugin/motion_audit";
 import {
-  formatMotionDetailLines,
-  formatMotionImportSummary,
-} from "./plugin/motion_status";
+  countMotionIssues,
+  MotionIssue,
+  MotionIssueSource,
+  motionIssuesFromImport,
+  MotionStatusMessage,
+} from "./plugin/motion_issues";
+import { formatMotionImportSummary } from "./plugin/motion_status";
 import {
   DcPlaybackDirectionJson,
   DcRepeatTypeJson,
@@ -95,28 +99,112 @@ function isPreviewContent(node: MotionCapableNode): boolean {
 }
 
 /**
- * Checks every node on the current page for Figma Motion that the DesignCompose export does not
- * carry (never exported, out of date, animation styles, unsupported tracks) and shows a summary in
- * the Motion status area. Read-only; never throws.
+ * Sends the Motion status line to the UI. When `issues` is given it replaces the list in the
+ * Motion issues panel; otherwise the panel is left as it is.
  */
-function runMotionAudit(options: { notify: boolean }): void {
-  let summary: string;
-  let details: string[] = [];
+function postMotionStatus(
+  summary: string,
+  issues?: MotionIssue[],
+  source?: MotionIssueSource,
+): void {
+  const message: MotionStatusMessage = {
+    type: "motion-status",
+    summary,
+    ...(issues !== undefined ? { issues } : {}),
+    ...(source !== undefined ? { source } : {}),
+  };
+  figma.ui.postMessage(message);
+}
+
+/**
+ * Shows one toast for a Motion action: an error toast when there are errors, a toast marked with
+ * a warning sign when there are warnings, a plain one otherwise. Toasts about issues get a "Show"
+ * button that opens the Motion issues panel.
+ */
+function notifyMotionResult(
+  summary: string,
+  issues: readonly MotionIssue[],
+): void {
+  const level = countMotionIssues(issues).level;
+  if (level !== "error" && level !== "warning") {
+    figma.notify(summary);
+    return;
+  }
+  const text = level === "error" ? summary : `\u26A0 ${summary}`;
+  try {
+    figma.notify(text, {
+      error: level === "error",
+      button: {
+        text: "Show",
+        action: () => {
+          figma.ui.postMessage({ type: "motion-show-issues" });
+        },
+      },
+    });
+  } catch {
+    // Older Figma versions without notification buttons.
+    figma.notify(text, { error: level === "error" });
+  }
+}
+
+/**
+ * Checks every node on the current page for Figma Motion that the DesignCompose export does not
+ * carry (never exported, out of date, animation styles, unsupported tracks, over the import
+ * limit). Read-only; never throws.
+ */
+function auditCurrentPage(): { summary: string; issues: MotionIssue[] } {
   try {
     const result = auditMotionTree(
       figma.currentPage as unknown as MotionCapableNode,
       { maxNodes: MOTION_AUDIT_MAX_NODES, skipSubtree: isPreviewContent },
     );
-    summary = formatMotionAuditSummary(result);
-    details = formatMotionAuditDetails(result);
+    return {
+      summary: formatMotionAuditSummary(result),
+      issues: motionIssuesFromAudit(result),
+    };
   } catch (e) {
     console.error("Motion check failed:", e);
-    summary = "Motion check failed; see the console for details";
+    const summary = "Motion check failed; see the console for details";
+    return {
+      summary,
+      issues: [{ severity: "error", code: "check_failed", message: summary }],
+    };
   }
+}
+
+/** Runs the page-wide Motion check and shows its result in the status line and the panel. */
+function runMotionAudit(options: { notify: boolean }): void {
+  const { summary, issues } = auditCurrentPage();
   if (options.notify) {
-    figma.notify(summary);
+    notifyMotionResult(summary, issues);
   }
-  figma.ui.postMessage({ type: "motion-audit-result", summary, details });
+  postMotionStatus(summary, issues, "check");
+}
+
+/** Selects a layer named in the Motion issues panel and brings it into view. */
+async function focusMotionNode(nodeId: unknown): Promise<void> {
+  if (typeof nodeId !== "string" || nodeId.length === 0) return;
+  let node: BaseNode | null = null;
+  try {
+    node = await figma.getNodeByIdAsync(nodeId);
+  } catch {
+    node = null;
+  }
+  if (
+    !node ||
+    node.removed ||
+    node.type === "DOCUMENT" ||
+    node.type === "PAGE"
+  ) {
+    figma.notify("This layer no longer exists");
+    return;
+  }
+  try {
+    figma.currentPage.selection = [node as SceneNode];
+    figma.viewport.scrollAndZoomIntoView([node as SceneNode]);
+  } catch {
+    figma.notify("This layer is not on the current page");
+  }
 }
 
 async function prepareAndPopulatePreviewFrame(): Promise<void> {
@@ -279,27 +367,13 @@ async function updateSelection() {
   const selection = figma.currentPage.selection;
 
   // Report staleness status if any selected node's live Motion tracks diverged from squoosh_ambient.
-  // This replaces the page-wide Motion check summary; Check Motion shows that summary again.
-  let staleNodeName: string | null = null;
-  for (const selected of selection) {
-    const staleness = checkMotionStaleness(
-      selected as unknown as MotionCapableNode,
-    );
-    if (staleness.isStale) {
-      staleNodeName = selected.name;
-      break;
-    }
-  }
-  if (staleNodeName !== null) {
-    figma.ui.postMessage({
-      type: "motion-import-result",
-      count: 0,
-      warnings: [],
-      summary: MOTION_STALE_STATUS_MESSAGE,
-      details: formatMotionDetailLines([
-        { nodeName: staleNodeName, text: MOTION_STALE_STATUS_MESSAGE },
-      ]),
-    });
+  // Only the status line changes; the Motion issues panel keeps the result of the last check.
+  const staleDetected = selection.some(
+    (selected) =>
+      checkMotionStaleness(selected as unknown as MotionCapableNode).isStale,
+  );
+  if (staleDetected) {
+    postMotionStatus(MOTION_STALE_STATUS_MESSAGE);
   }
 
   // Check if selection is inside the preview frame
@@ -510,6 +584,10 @@ async function updateSelection() {
         runMotionAudit({ notify: true });
       }
 
+      if (msg.type === "focus-motion-node") {
+        focusMotionNode(msg.nodeId);
+      }
+
       if (msg.type === "ping") {
         (async () => {
           const selection = figma.currentPage.selection;
@@ -704,12 +782,7 @@ async function updateSelection() {
           if (selection.length === 0) {
             const summary = "Select a node or variant to import Figma Motion";
             figma.notify(summary);
-            figma.ui.postMessage({
-              type: "motion-import-result",
-              count: 0,
-              warnings: [],
-              summary,
-            });
+            postMotionStatus(summary);
             return;
           }
 
@@ -757,19 +830,12 @@ async function updateSelection() {
             warnings: allWarnings,
           });
 
-          figma.notify(summary);
-          figma.ui.postMessage({
-            type: "motion-import-result",
-            count: importedCount,
+          const issues = motionIssuesFromImport({
+            apiSeen,
             warnings: allWarnings,
-            summary,
-            details: formatMotionDetailLines(
-              allWarnings.map((w) => ({
-                nodeName: w.nodeName,
-                text: w.reason,
-              })),
-            ),
           });
+          notifyMotionResult(summary, issues);
+          postMotionStatus(summary, issues, "import");
           if (importedCount > 0) {
             updateSelection();
           }
@@ -798,12 +864,8 @@ async function updateSelection() {
         }
         const summary = `Cleared squoosh_ambient on ${cleared} node${cleared === 1 ? "" : "s"}`;
         figma.notify(summary);
-        figma.ui.postMessage({
-          type: "motion-import-result",
-          count: cleared,
-          warnings: [],
-          summary,
-        });
+        // The page changed, so refresh the issues; the status line keeps the result of the clear.
+        postMotionStatus(summary, auditCurrentPage().issues, "check");
       }
       if (msg.type === "update-node-transform") {
         (async () => {

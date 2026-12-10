@@ -14,11 +14,7 @@
  * limitations under the License.
  */
 
-import {
-  formatMotionDetailLines,
-  formatMotionImportSummary,
-  MOTION_STATUS_MAX_DETAIL_LINES,
-} from "../../src/plugin/motion_status";
+import { formatMotionImportSummary } from "../../src/plugin/motion_status";
 import { MotionExtractionWarning } from "../../src/plugin/motion_types";
 
 function trackWarning(nodeName: string): MotionExtractionWarning {
@@ -89,31 +85,5 @@ describe("Motion status: import summary", () => {
     ).toBe(
       "Figma Motion API not present on selection (requires Figma Motion beta)",
     );
-  });
-});
-
-describe("Motion status: detail lines", () => {
-  it("formats one line per entry", () => {
-    expect(
-      formatMotionDetailLines([
-        { nodeName: "Glow", text: "skipped" },
-        { nodeName: "Title", text: "not exported" },
-      ]),
-    ).toEqual(["Glow: skipped", "Title: not exported"]);
-  });
-
-  it("caps the list and says how many lines were left out", () => {
-    const entries = Array.from(
-      { length: MOTION_STATUS_MAX_DETAIL_LINES + 5 },
-      (_, i) => ({ nodeName: `N${i}`, text: "skipped" }),
-    );
-
-    const lines = formatMotionDetailLines(entries);
-
-    expect(lines).toHaveLength(MOTION_STATUS_MAX_DETAIL_LINES + 1);
-    expect(lines[lines.length - 1]).toBe("+5 more");
-    expect(formatMotionDetailLines(entries, 0)).toEqual([
-      `+${MOTION_STATUS_MAX_DETAIL_LINES + 5} more`,
-    ]);
   });
 });

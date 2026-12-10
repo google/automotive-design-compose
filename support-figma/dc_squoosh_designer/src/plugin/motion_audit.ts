@@ -21,14 +21,9 @@ import {
   hasAmbientExport,
   hasAnimationStyles,
   hasMotionApi,
-  MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
-  MOTION_STALE_STATUS_MESSAGE,
   motionEntryRowMatches,
 } from "./motion_extractor";
-import {
-  formatMotionDetailLines,
-  MOTION_STATUS_MAX_DETAIL_LINES,
-} from "./motion_status";
+import { MotionIssue } from "./motion_issues";
 import {
   MOTION_AUDIT_ISSUE_KINDS,
   MotionAuditIssue,
@@ -40,6 +35,15 @@ import {
 
 export const MOTION_UNAVAILABLE_STATUS_MESSAGE =
   "Figma Motion is not available in this file; nothing was checked";
+
+export const MOTION_STALE_MESSAGE =
+  "Motion keyframes changed after the last export";
+
+export const MOTION_ANIMATION_STYLES_MESSAGE =
+  "Uses Figma animation styles (presets, saved styles or text animation), which are not exported";
+
+export const MOTION_ANIMATION_STYLES_HINT =
+  "Recreate the animation with hand-made keyframes.";
 
 /**
  * Number of nodes with an Ambient export that the importer keeps per variant, or per top-level
@@ -59,7 +63,7 @@ const ISSUE_KIND_LABELS: Record<MotionAuditIssueKind, string> = {
   over_node_limit: `over the import limit of ${MOTION_IMPORT_MAX_AMBIENT_NODES} animated layers per variant or frame`,
 };
 
-type NodeFinding = Pick<MotionAuditIssue, "kind" | "message">;
+type NodeFinding = Pick<MotionAuditIssue, "kind" | "message" | "hint">;
 
 interface NodeAudit {
   findings: NodeFinding[];
@@ -101,7 +105,8 @@ function auditNode(
     if (hasAnimationStyles(node)) {
       audit.findings.push({
         kind: "animation_styles_unsupported",
-        message: MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
+        message: MOTION_ANIMATION_STYLES_MESSAGE,
+        hint: MOTION_ANIMATION_STYLES_HINT,
       });
     }
 
@@ -115,6 +120,7 @@ function auditNode(
       audit.findings.push({
         kind: "unsupported_tracks",
         message: tracksMessage,
+        hint: "Animate a supported property instead, or remove these tracks.",
       });
     }
 
@@ -124,9 +130,10 @@ function auditNode(
       if (staleness.isStale) {
         audit.findings.push({
           kind: "stale",
-          message: item
-            ? MOTION_STALE_STATUS_MESSAGE
-            : `${MOTION_STALE_STATUS_MESSAGE} (or use Clear Motion if the keyframes were removed)`,
+          message: MOTION_STALE_MESSAGE,
+          hint: item
+            ? "Press Import Motion again."
+            : "Press Clear Motion if the keyframes were removed on purpose; otherwise press Import Motion again.",
         });
       }
       return audit;
@@ -143,7 +150,8 @@ function auditNode(
       if (!motionEntryRowMatches(entryRow, item.nodeAnimation)) {
         audit.findings.push({
           kind: "not_exported",
-          message: `The Entry export on '${enclosingComponent?.name}' does not match this node's Motion keyframes. Entry mode keeps one animated node per variant; re-export this node if it is the one that should animate`,
+          message: `The Entry export on '${enclosingComponent?.name}' does not match this layer's Motion keyframes. Entry mode keeps one animated layer per variant`,
+          hint: "Press Import Motion on the variant again if this is the layer that should animate.",
         });
       }
     } else if (node.type === "INSTANCE") {
@@ -152,13 +160,14 @@ function auditNode(
       audit.findings.push({
         kind: "not_exported",
         message:
-          "Instance has Motion keyframes but no DesignCompose export of its own; if the keyframes come from its main component, export the main component",
+          "Instance has Motion keyframes but no DesignCompose export of its own",
+        hint: "If the keyframes come from its main component, export the main component.",
       });
     } else {
       audit.findings.push({
         kind: "not_exported",
-        message:
-          "Has Motion keyframes but no DesignCompose export was found; use Import Motion if it should animate",
+        message: "Has Motion keyframes but no DesignCompose export",
+        hint: "Select it and press Import Motion if it should animate.",
       });
     }
   } catch {
@@ -343,7 +352,8 @@ export function auditMotionTree(
         kind: "over_node_limit",
         nodeId: dropped.nodeId,
         nodeName: dropped.nodeName,
-        message: `Dropped at import: ${scope.kind} '${scope.name}' has ${scope.exports.size} layers with an Ambient export and the importer keeps the first ${MOTION_IMPORT_MAX_AMBIENT_NODES} per variant or top-level frame, in order of node id. Remove Motion from some layers in this ${scope.kind} or split it`,
+        message: `Dropped at import: ${scope.kind} '${scope.name}' has ${scope.exports.size} layers with an Ambient export and the importer keeps the first ${MOTION_IMPORT_MAX_AMBIENT_NODES} per variant or top-level frame, in order of node id`,
+        hint: `Remove Motion from some layers in this ${scope.kind} or split it.`,
       });
     }
   }
@@ -391,27 +401,45 @@ export function formatMotionAuditSummary(result: MotionAuditResult): string {
 }
 
 /**
- * Lines for the status tooltip: one per issue (`<node name>: <message>`), capped at `maxLines`,
- * followed by notes about the scope of the check.
+ * The audit result as issues for the Motion issues panel: one per finding, followed by notes about
+ * the scope of the check. Without the Motion API the only issue is the note that says so.
  */
-export function formatMotionAuditDetails(
+export function motionIssuesFromAudit(
   result: MotionAuditResult,
-  maxLines: number = MOTION_STATUS_MAX_DETAIL_LINES,
-): string[] {
-  const lines = formatMotionDetailLines(
-    result.issues.map((issue) => ({
-      nodeName: issue.nodeName,
-      text: issue.message,
-    })),
-    maxLines,
-  );
-  if (result.apiAvailable && result.ambientExportCount > 0) {
-    lines.push(
-      `Note: ${result.ambientExportCount} Ambient export${result.ambientExportCount === 1 ? "" : "s"} on this page; the importer keeps ${MOTION_IMPORT_MAX_AMBIENT_NODES} per variant or top-level frame`,
-    );
+): MotionIssue[] {
+  if (!result.apiAvailable && !result.truncated) {
+    return [
+      {
+        severity: "info",
+        code: "motion_unavailable",
+        message: MOTION_UNAVAILABLE_STATUS_MESSAGE,
+        hint: "Figma Motion must be available in this file to check or export Motion.",
+      },
+    ];
   }
-  for (const caveat of auditCaveats(result)) {
-    lines.push(`Note: ${caveat}`);
+  const issues: MotionIssue[] = result.issues.map((issue) => ({
+    // An export that the importer drops is lost without any other signal, so it is an error.
+    severity: issue.kind === "over_node_limit" ? "error" : "warning",
+    code: issue.kind,
+    nodeId: issue.nodeId,
+    nodeName: issue.nodeName,
+    message: issue.message,
+    hint: issue.hint,
+  }));
+  if (result.unreadableNodes > 0) {
+    issues.push({
+      severity: "warning",
+      code: "unreadable_nodes",
+      message: `${result.unreadableNodes} layer${result.unreadableNodes === 1 ? "" : "s"} could not be read, so this check may be incomplete`,
+      hint: "Press Check Motion again.",
+    });
   }
-  return lines;
+  if (result.truncated) {
+    issues.push({
+      severity: "info",
+      code: "check_truncated",
+      message: `The check stopped after ${result.nodesVisited} layers; the rest of the page was not checked`,
+    });
+  }
+  return issues;
 }

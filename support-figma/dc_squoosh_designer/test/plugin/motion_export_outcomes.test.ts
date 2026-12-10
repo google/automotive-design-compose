@@ -496,6 +496,7 @@ describe("Figma Motion export: writing extracted Motion", () => {
           nodeName: "Loose",
           property: "entry",
           reason: "Entry (*->V) mode requires a Component or Variant selection",
+          kind: "entry_needs_component",
         },
       ],
     });
@@ -515,6 +516,7 @@ describe("Figma Motion export: writing extracted Motion", () => {
     expect(kept.importedCount).toBe(0);
     expect(kept.warnings).toHaveLength(1);
     expect(kept.warnings[0].reason).toContain("Collision on '* -> State=On'");
+    expect(kept.warnings[0].kind).toBe("entry_collision");
     expect(variant.sharedData.squoosh).toBe(existing);
 
     const replaced = writeExtractedMotion("entry", items, variant, {

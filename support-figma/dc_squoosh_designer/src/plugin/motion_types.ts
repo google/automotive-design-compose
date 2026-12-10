@@ -180,13 +180,27 @@ export interface DcNodeAnimationJson {
 
 export type MotionImportMode = "ambient" | "entry";
 
+/** What an extraction warning is about; see `motion_issues.ts` for how each kind is presented. */
+export type MotionExtractionWarningKind =
+  /** The node uses Figma animation styles, which are not exported. */
+  | "animation_styles"
+  /** A track that is not exported. */
+  | "unsupported_track"
+  /** A keyframe whose value type does not fit its track. */
+  | "bad_keyframe"
+  /** Entry mode: the node is not inside a selected component. */
+  | "entry_needs_component"
+  /** Entry mode: the variant already has a `* -> V` transition with another name. */
+  | "entry_collision"
+  /** Entry mode: other notes from merging the row, for example an unsupported pivot. */
+  | "entry_note";
+
 export interface MotionExtractionWarning {
   nodeId: string;
   nodeName: string;
   property: string;
   reason: string;
-  /** `"animation_styles"`: the node uses Figma animation styles, which are not exported. */
-  kind?: "animation_styles";
+  kind?: MotionExtractionWarningKind;
 }
 
 export interface MotionExtractOptions {
@@ -285,7 +299,10 @@ export interface MotionAuditIssue {
   kind: MotionAuditIssueKind;
   nodeId: string;
   nodeName: string;
+  /** What is wrong, in plain language. */
   message: string;
+  /** What the designer can do about it. */
+  hint: string;
 }
 
 export interface MotionAuditOptions {

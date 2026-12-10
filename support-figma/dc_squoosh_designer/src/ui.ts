@@ -24,6 +24,8 @@ import {
 import { DataMapper } from "./services/DataMapper";
 import { PropertiesPanel } from "./ui/PropertiesPanel";
 import { ControlPanel, AnimationSettings } from "./ui/ControlPanel";
+import { MotionIssuesPanel } from "./ui/MotionIssuesPanel";
+import { MotionStatusMessage } from "./plugin/motion_issues";
 import { TimelineManager } from "./ui/TimelineManager";
 import { ResizeManager } from "./ui/ResizeManager";
 import { SimpleTestRunner } from "./utils/SimpleTestRunner";
@@ -35,6 +37,7 @@ class AnimationUI {
   private playbackController: PlaybackController;
   private propertiesPanel: PropertiesPanel;
   private controlPanel: ControlPanel;
+  private motionIssuesPanel: MotionIssuesPanel;
   private resizeManager: ResizeManager;
 
   private timelineContainer: HTMLElement;
@@ -58,6 +61,7 @@ class AnimationUI {
 
     // Initialize Components
     this.controlPanel = new ControlPanel(this.playbackController);
+    this.motionIssuesPanel = new MotionIssuesPanel();
 
     this.timelineManager = new TimelineManager(
       this.timelineContainer,
@@ -132,6 +136,15 @@ class AnimationUI {
     );
     this.controlPanel.on("check-motion", () =>
       parent.postMessage({ pluginMessage: { type: "check-motion" } }, "*"),
+    );
+    this.motionIssuesPanel.on("recheck", () =>
+      parent.postMessage({ pluginMessage: { type: "check-motion" } }, "*"),
+    );
+    this.motionIssuesPanel.on("focus-node", (nodeId: unknown) =>
+      parent.postMessage(
+        { pluginMessage: { type: "focus-motion-node", nodeId } },
+        "*",
+      ),
     );
     this.controlPanel.on("ping", () => {
       parent.postMessage({ pluginMessage: { type: "ping" } }, "*");
@@ -730,13 +743,16 @@ class AnimationUI {
         this.playbackController.acknowledgePreviewUpdate();
         break;
       }
-      // Both messages carry the status text and its tooltip lines, formatted on the main thread.
-      case "motion-import-result":
-      case "motion-audit-result": {
-        this.controlPanel.setMotionStatus(
-          pluginMessage.summary || "",
-          Array.isArray(pluginMessage.details) ? pluginMessage.details : [],
-        );
+      case "motion-status": {
+        const status = pluginMessage as MotionStatusMessage;
+        this.controlPanel.setMotionStatus(status.summary || "");
+        if (Array.isArray(status.issues)) {
+          this.motionIssuesPanel.setIssues(status.issues, status.source);
+        }
+        break;
+      }
+      case "motion-show-issues": {
+        this.motionIssuesPanel.open();
         break;
       }
     }

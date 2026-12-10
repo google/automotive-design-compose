@@ -135,11 +135,21 @@ function auditNode(
           hint: "Select it and press Clear Motion to remove the export.",
         });
       } else if (staleness.isStale) {
-        audit.findings.push({
-          kind: "stale",
-          message: MOTION_STALE_MESSAGE,
-          hint: "Press Import Motion again.",
-        });
+        // Import Motion does not export instances, so it cannot bring this export up to date.
+        audit.findings.push(
+          node.type === "INSTANCE"
+            ? {
+                kind: "stale",
+                message:
+                  "The export on this instance is older than its Motion keyframes, and Import Motion does not export instances",
+                hint: "Export the main component. To remove the export of the instance, select it and press Clear Motion.",
+              }
+            : {
+                kind: "stale",
+                message: MOTION_STALE_MESSAGE,
+                hint: "Press Import Motion again.",
+              },
+        );
       }
       return audit;
     }

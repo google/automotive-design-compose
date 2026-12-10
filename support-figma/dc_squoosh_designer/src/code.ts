@@ -54,9 +54,11 @@ import {
 import { formatMotionAuditSummary } from "./plugin/motion_audit";
 import { ENTRY_MODE_UI_ENABLED } from "./plugin/motion_config";
 import {
+  createMotionWalkQueue,
   MotionDocumentAccess,
   motionIssuesFromDocumentWalk,
   MotionPage,
+  MotionWalkRequest,
   walkMotionDocument,
 } from "./plugin/motion_document";
 import {
@@ -167,36 +169,19 @@ function yieldToFigma(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-interface MotionDocumentWalkRequest {
-  /** Export every layer again before checking (Import Motion); otherwise only check. */
-  reexport: boolean;
-  /** Shown with the page number while the walk runs. */
-  label: string;
-  /** Show a toast with the result. */
-  notify: boolean;
-  /** Keeps this text in the status line, for an action that only wants the issues refreshed. */
-  summaryOverride?: string;
+/** The text shown while a document walk runs, and in its failure message. */
+function motionWalkLabel(request: MotionWalkRequest): string {
+  return request.reexport ? "Importing Motion" : "Checking Motion";
 }
-
-// Only one document walk runs at a time. A request that arrives meanwhile waits; an Import is
-// never replaced by a later check.
-let motionWalkRunning = false;
-let pendingMotionWalk: MotionDocumentWalkRequest | null = null;
 
 /**
  * Walks the whole document for Import Motion or Check Motion and shows the result in the status
  * line and in the Motion issues panel. Never throws.
  */
-async function runMotionDocumentWalk(
-  options: MotionDocumentWalkRequest,
+async function executeMotionDocumentWalk(
+  options: MotionWalkRequest,
 ): Promise<void> {
-  if (motionWalkRunning) {
-    if (options.reexport || !pendingMotionWalk?.reexport) {
-      pendingMotionWalk = options;
-    }
-    return;
-  }
-  motionWalkRunning = true;
+  const label = motionWalkLabel(options);
   let summary: string;
   let issues: MotionIssue[];
   try {
@@ -208,7 +193,7 @@ async function runMotionDocumentWalk(
       onProgress: (pageIndex, pageCount) => {
         if (options.summaryOverride === undefined) {
           postMotionStatus(
-            `${options.label}\u2026 page ${pageIndex + 1} of ${pageCount}`,
+            `${label}\u2026 page ${pageIndex + 1} of ${pageCount}`,
           );
         }
       },
@@ -218,11 +203,18 @@ async function runMotionDocumentWalk(
       : formatMotionAuditSummary(result.audit);
     issues = motionIssuesFromDocumentWalk(result);
   } catch (e) {
-    console.error(`${options.label} failed:`, e);
-    summary = `${options.label} failed; see the console for details`;
-    issues = [{ severity: "error", code: "check_failed", message: summary }];
-  } finally {
-    motionWalkRunning = false;
+    console.error(`${label} failed:`, e);
+    summary = options.reexport
+      ? `${label} failed; part of the document may already be exported. See the console for details`
+      : `${label} failed; see the console for details`;
+    issues = [
+      {
+        severity: "error",
+        code: options.reexport ? "import_failed" : "check_failed",
+        message: summary,
+        ...(options.reexport ? { hint: "Press Import Motion again." } : {}),
+      },
+    ];
   }
   if (options.notify) {
     notifyMotionResult(summary, issues);
@@ -237,18 +229,16 @@ async function runMotionDocumentWalk(
   if (options.reexport && figma.currentPage.selection.length === 1) {
     updateSelection();
   }
-  if (pendingMotionWalk) {
-    const next = pendingMotionWalk;
-    pendingMotionWalk = null;
-    await runMotionDocumentWalk(next);
-  }
 }
+
+// Only one document walk runs at a time. Requests that arrive meanwhile wait and are merged; an
+// Import is never replaced by a later check.
+const runMotionDocumentWalk = createMotionWalkQueue(executeMotionDocumentWalk);
 
 /** Check Motion: checks the whole document. */
 function runMotionAudit(options: { notify: boolean }): Promise<void> {
   return runMotionDocumentWalk({
     reexport: false,
-    label: "Checking Motion",
     notify: options.notify,
   });
 }
@@ -260,7 +250,6 @@ function runMotionAudit(options: { notify: boolean }): Promise<void> {
 function importMotionDocument(): Promise<void> {
   return runMotionDocumentWalk({
     reexport: true,
-    label: "Importing Motion",
     notify: true,
   });
 }
@@ -964,7 +953,6 @@ async function updateSelection() {
         // clear.
         runMotionDocumentWalk({
           reexport: false,
-          label: "Checking Motion",
           notify: false,
           summaryOverride: summary,
         });

@@ -126,6 +126,34 @@ describe("Figma Motion audit: Ambient exports", () => {
     ]);
   });
 
+  it("does not tell the designer to press Import Motion for a stale export on an instance", () => {
+    // Import Motion skips instances, so it could never clear this finding.
+    const instance = makeMotionNode({
+      id: "4:1",
+      name: "Needle instance",
+      type: "INSTANCE",
+      manualKeyframeTracks: { ROTATION: floatTrack(0, 90) },
+    });
+    exportAmbient(instance);
+    instance.manualKeyframeTracks!.ROTATION!.keyframes[1].value = {
+      type: "FLOAT",
+      value: 180,
+    };
+
+    const result = auditMotionTree(instance);
+
+    expect(result.issues).toEqual([
+      {
+        kind: "stale",
+        nodeId: "4:1",
+        nodeName: "Needle instance",
+        message:
+          "The export on this instance is older than its Motion keyframes, and Import Motion does not export instances",
+        hint: "Export the main component. To remove the export of the instance, select it and press Clear Motion.",
+      },
+    ]);
+  });
+
   it("reports an export whose node lost all of its keyframes, and points at Clear Motion", () => {
     const node = makeMotionNode({
       id: "1:7",

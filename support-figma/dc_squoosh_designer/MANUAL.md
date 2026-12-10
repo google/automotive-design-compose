@@ -168,13 +168,13 @@ After Import Motion and after Check Motion the Motion issues panel can list:
 | Issue | Meaning | What to do |
 |---|---|---|
 | Not exported | The layer has Motion keyframes but no export. | Press Import Motion. |
-| Out of date | The keyframes changed after the last export. | Press Import Motion again. |
+| Out of date | The keyframes changed after the last export. | Press Import Motion again. For an instance, export the main component, or clear the export of the instance. |
 | Export without keyframes | The layer has an export but no Motion keyframes that can be exported any more. | Select it and press Clear Motion. |
 | Animation styles | The layer uses animation styles. | Recreate the animation with hand-made keyframes. |
 | Tracks not exported | The layer has keyframes on tracks that are not exported. | Animate a supported property, or remove the tracks. |
 | Over the import limit (error) | The variant or frame has more animated layers than DesignCompose imports. | Remove Motion from some layers, or split the variant. |
-| Stored option replaced (note) | The export had a repeat or a direction that is not valid. Import Motion used the default. | Nothing, unless the layer should not loop. |
-| Other pages not loaded | Figma could not load the other pages, so only the current page was handled. | Open the other pages one by one and press the button again on each. |
+| Stored option replaced (note) | The export had a repeat or a direction that is not valid. Import Motion used the default: the layer repeats forever and plays forward. | Nothing. The plugin has no control for the repeat or the direction of a layer. |
+| Other pages not loaded | Figma could not load the other pages, so only the current page was handled. | Open the other pages one by one and press Import Motion or Check Motion again on each. |
 
 When you select a layer whose export is out of date, the status line shows `Out of date — re-export Motion`.
 
@@ -201,6 +201,8 @@ The first limit counts the animated layers inside one variant (one component). L
 ### Clear Motion
 
 **Clear Motion** removes the export from the selected layers and from every layer inside them. It does not change the Motion keyframes in Figma. It is the only Motion button that uses the selection.
+
+If a cleared layer still has Motion keyframes, the next Import Motion exports it again, as a first export. To stop a layer from animating, remove its Motion keyframes in Figma and then clear its export.
 
 ## Troubleshooting
 *   **"My Motion change does not show up":** Press **Import Motion** again. The export is a copy and is not updated when you edit Motion.

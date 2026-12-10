@@ -167,8 +167,81 @@ export function motionIssuesFromDocumentWalk(
       code: "pages_not_loaded",
       message:
         "Only the current page was looked at, because the other pages could not be loaded",
-      hint: "Open the other pages one by one and press the button again on each.",
+      hint: "Open the other pages one by one and press Import Motion or Check Motion again on each.",
     });
   }
   return issues;
+}
+
+/** One request for a document walk: Import Motion, Check Motion, or a refresh of the issues. */
+export interface MotionWalkRequest {
+  /** Export every layer again before checking (Import Motion); otherwise only check. */
+  reexport: boolean;
+  /** Show a toast with the result. */
+  notify: boolean;
+  /** Keeps this text in the status line, for an action that only wants the issues refreshed. */
+  summaryOverride?: string;
+}
+
+/** True for a request whose own result must be shown: an import, or a check with a toast. */
+function wantsOwnSummary(request: MotionWalkRequest): boolean {
+  return (
+    request.summaryOverride === undefined &&
+    (request.reexport || request.notify)
+  );
+}
+
+/**
+ * Folds two waiting requests into one walk, so that no request is lost:
+ * - it exports if either request exports, so an import is never replaced by a check;
+ * - it shows a toast if either request asked for one;
+ * - a status text that one request wants to keep stays only when the other request does not have
+ *   a result of its own to show.
+ */
+export function mergeMotionWalkRequests(
+  first: MotionWalkRequest,
+  second: MotionWalkRequest,
+): MotionWalkRequest {
+  const merged: MotionWalkRequest = {
+    reexport: first.reexport || second.reexport,
+    notify: first.notify || second.notify,
+  };
+  if (!wantsOwnSummary(first) && !wantsOwnSummary(second)) {
+    const summaryOverride = second.summaryOverride ?? first.summaryOverride;
+    if (summaryOverride !== undefined) {
+      merged.summaryOverride = summaryOverride;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Runs document walks one at a time. A request that arrives while a walk runs waits; requests
+ * that wait together are merged (see `mergeMotionWalkRequests`) and run as one walk afterwards.
+ * A walk that fails does not stop the ones that wait.
+ */
+export function createMotionWalkQueue(
+  run: (request: MotionWalkRequest) => Promise<void>,
+): (request: MotionWalkRequest) => Promise<void> {
+  let running = false;
+  let pending: MotionWalkRequest | null = null;
+  return async (request: MotionWalkRequest): Promise<void> => {
+    if (running) {
+      pending = pending ? mergeMotionWalkRequests(pending, request) : request;
+      return;
+    }
+    running = true;
+    let next: MotionWalkRequest | null = request;
+    while (next) {
+      const current: MotionWalkRequest = next;
+      try {
+        await run(current);
+      } catch {
+        // The runner reports its own failures; go on with what waits.
+      }
+      next = pending;
+      pending = null;
+    }
+    running = false;
+  };
 }

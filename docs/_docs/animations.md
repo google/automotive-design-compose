@@ -166,7 +166,7 @@ Any other Motion track is skipped. The plugin lists every skipped track and ever
 
 If Figma cannot load the other pages, the plugin works on the current page only and says so in the Motion issues panel.
 
-**Clear Motion** removes the export from the selected layers and from every layer inside them. It does not change the Motion keyframes. It is the only Motion button that uses the selection.
+**Clear Motion** removes the export from the selected layers and from every layer inside them. It does not change the Motion keyframes. It is the only Motion button that uses the selection. If a cleared layer still has Motion keyframes, the next Import Motion exports it again, as a first export.
 
 ### Limits
 

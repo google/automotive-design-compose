@@ -61,7 +61,9 @@ export type MotionIssueCode =
   /** Only the current page could be looked at. */
   | "pages_not_loaded"
   /** The check itself failed. */
-  | "check_failed";
+  | "check_failed"
+  /** Import Motion failed; part of the document may already be exported. */
+  | "import_failed";
 
 export interface MotionIssue {
   severity: MotionIssueSeverity;

@@ -18,9 +18,12 @@
 // readStoredMotionOptions in src/plugin/motion_extractor.ts, and src/plugin/motion_document.ts.
 
 import {
+  createMotionWalkQueue,
+  mergeMotionWalkRequests,
   MotionDocumentAccess,
   motionIssuesFromDocumentWalk,
   MotionPage,
+  MotionWalkRequest,
   walkMotionDocument,
 } from "../../src/plugin/motion_document";
 import {
@@ -607,5 +610,180 @@ describe("Document walk", () => {
     expect(motionIssuesFromDocumentWalk(result).map((i) => i.code)).toEqual([
       "motion_unavailable",
     ]);
+  });
+
+  it("lists what the export left out once, not once for the export and once for the check", async () => {
+    const layer = makeMotionNode({
+      id: "1:2",
+      name: "Styled",
+      manualKeyframeTracks: {
+        OPACITY: {
+          keyframes: [
+            { timelinePosition: 0, value: { type: "FLOAT", value: 0 } },
+            {
+              timelinePosition: 1,
+              value: { type: "VECTOR", value: { x: 1, y: 1 } },
+            },
+            { timelinePosition: 2, value: { type: "FLOAT", value: 1 } },
+          ],
+        },
+        effects: { "0": floatTrack(0, 8) },
+      },
+      animationStyles: [{ id: "S:fade" }],
+    });
+    const frame = makeMotionNode({
+      id: "1:1",
+      manualKeyframeTracks: {},
+      children: [layer],
+    });
+
+    const result = await walkMotionDocument(
+      accessTo([makePage("Page 1", [frame])]),
+      { reexport: true },
+    );
+
+    expect(result.reexport).toMatchObject({ added: 1 });
+    expect(
+      motionIssuesFromDocumentWalk(result).map((i) => [
+        i.code,
+        i.nodeId,
+        i.message,
+      ]),
+    ).toEqual([
+      ["animation_styles", "1:2", expect.stringContaining("not exported")],
+      [
+        "unsupported_tracks",
+        "1:2",
+        "Motion tracks that are not exported: effects; Motion tracks that are only partly exported: OPACITY",
+      ],
+    ]);
+  });
+});
+
+describe("Document walk requests", () => {
+  const check: MotionWalkRequest = { reexport: false, notify: true };
+  const silentCheck: MotionWalkRequest = { reexport: false, notify: false };
+  const importAll: MotionWalkRequest = { reexport: true, notify: true };
+  const refresh: MotionWalkRequest = {
+    reexport: false,
+    notify: false,
+    summaryOverride: "Cleared squoosh_ambient on 2 nodes",
+  };
+
+  it.each([
+    ["an import and a later check stay an import", importAll, check, importAll],
+    [
+      "a check and a later import become an import",
+      check,
+      importAll,
+      importAll,
+    ],
+    [
+      "a check with a toast keeps its toast and its own result after a refresh",
+      check,
+      refresh,
+      check,
+    ],
+    [
+      "a refresh gives way to a later check with a toast",
+      refresh,
+      check,
+      check,
+    ],
+    [
+      "a refresh keeps its status text next to a silent check",
+      silentCheck,
+      refresh,
+      refresh,
+    ],
+    [
+      "an import shows its own result after a refresh",
+      refresh,
+      importAll,
+      importAll,
+    ],
+    [
+      "the later of two refreshes keeps its text",
+      { ...refresh, summaryOverride: "Cleared squoosh_ambient on 1 node" },
+      refresh,
+      refresh,
+    ],
+  ])("merges two waiting requests: %s", (_name, first, second, merged) => {
+    expect(mergeMotionWalkRequests(first, second)).toEqual(merged);
+  });
+
+  /** A runner whose walks finish only when the test says so. */
+  function makeRunner() {
+    const started: MotionWalkRequest[] = [];
+    const finish: Array<(error?: Error) => void> = [];
+    const run = jest.fn(
+      (request: MotionWalkRequest) =>
+        new Promise<void>((resolve, reject) => {
+          started.push(request);
+          finish.push((error) => (error ? reject(error) : resolve()));
+        }),
+    );
+    return { run, started, finish };
+  }
+
+  /** Lets the queue go on after a walk has finished. */
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 5; i++) {
+      await Promise.resolve();
+    }
+  }
+
+  it("runs a check that arrives during an import once, afterwards", async () => {
+    const { run, started, finish } = makeRunner();
+    const submit = createMotionWalkQueue(run);
+
+    const done = submit(importAll);
+    submit(check);
+    expect(started).toEqual([importAll]);
+
+    finish[0]();
+    await settle();
+    expect(started).toEqual([importAll, check]);
+
+    finish[1]();
+    await done;
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not replace a waiting import by a later check", async () => {
+    const { run, started, finish } = makeRunner();
+    const submit = createMotionWalkQueue(run);
+
+    const done = submit(silentCheck);
+    submit(importAll);
+    submit(check);
+
+    finish[0]();
+    await settle();
+    expect(started).toEqual([silentCheck, importAll]);
+
+    finish[1]();
+    await done;
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes on with what waits when a walk fails, and runs again later", async () => {
+    const { run, started, finish } = makeRunner();
+    const submit = createMotionWalkQueue(run);
+
+    const done = submit(importAll);
+    submit(check);
+
+    finish[0](new Error("walk failed"));
+    await settle();
+    expect(started).toEqual([importAll, check]);
+
+    finish[1]();
+    await done;
+
+    const later = submit(silentCheck);
+    expect(started).toEqual([importAll, check, silentCheck]);
+    finish[2]();
+    await later;
   });
 });

@@ -125,21 +125,55 @@ describe("Stored Motion options", () => {
     });
   });
 
+  it.each([["PingPong"], ["Once"], ["Loop"], ["LoopForever "], [""]])(
+    "reads the repeat name %j as once, because the importer plays it once",
+    (name) => {
+      expect(
+        readStoredMotionOptions(
+          makeExportedLayer("1:1", { repeat_type: name, direction: "Reverse" }),
+        ),
+      ).toEqual({
+        hasExport: true,
+        repeatType: "NoRepeat",
+        repeatPlayedOnceName: name,
+        direction: "Reverse",
+        invalid: [],
+      });
+    },
+  );
+
+  it.each([["NoRepeat"], ["norepeat"], ["LOOPFOREVER"], ["loopForever"]])(
+    "does not flag the known repeat name %j",
+    (name) => {
+      const result = readStoredMotionOptions(
+        makeExportedLayer("1:1", { repeat_type: name }),
+      );
+
+      expect(result.repeatPlayedOnceName).toBeUndefined();
+      expect(result.invalid).toEqual([]);
+    },
+  );
+
   it.each([
-    [{ repeat_type: "PingPong" }, ['repeat "PingPong"']],
     [{ repeat_type: { Repeat: -1 } }, ['repeat {"Repeat":-1}']],
     [{ repeat_type: { Repeat: 1.5 } }, ['repeat {"Repeat":1.5}']],
+    [{ repeat_type: { Repeat: 4294967296 } }, ['repeat {"Repeat":4294967296}']],
+    [{ repeat_type: { Count: 2 } }, ['repeat {"Count":2}']],
+    [{ repeat_type: [3] }, ["repeat [3]"]],
+    [{ repeat_type: true }, ["repeat true"]],
+    [{ repeat_type: null }, ["repeat null"]],
     [
       { repeat_type: "LoopForever", direction: "Sideways" },
       ['direction "Sideways"'],
     ],
     [{ repeat_type: 7, direction: null }, ["repeat 7", "direction null"]],
   ])(
-    "replaces values that are not valid %j by the defaults and names them",
+    "replaces values that the importer cannot read %j by the defaults and names them",
     (options, invalid) => {
       const result = readStoredMotionOptions(makeExportedLayer("1:1", options));
 
       expect(result.invalid).toEqual(invalid);
+      expect(result.repeatPlayedOnceName).toBeUndefined();
       if (invalid.some((text) => text.startsWith("repeat"))) {
         expect(result.repeatType).toBe("LoopForever");
       }
@@ -148,6 +182,14 @@ describe("Stored Motion options", () => {
       }
     },
   );
+
+  it("keeps the largest repeat count that the importer reads", () => {
+    expect(
+      readStoredMotionOptions(
+        makeExportedLayer("1:1", { repeat_type: { Repeat: 4294967295 } }),
+      ),
+    ).toMatchObject({ repeatType: { Repeat: 4294967295 }, invalid: [] });
+  });
 
   it("uses the defaults for an export that cannot be read", () => {
     const layer = makeMotionNode({
@@ -271,14 +313,14 @@ describe("Document-wide Motion export", () => {
     expect(layer.sharedData.squoosh_ambient).toBe(before);
   });
 
-  it("replaces a stored value that is not valid by the default and says so", () => {
+  it("keeps a layer with an unknown repeat name playing once and says so", () => {
     const legacy = makeExportedLayer("1:2", { repeat_type: "PingPong" });
 
     const result = reexportMotionTree(legacy);
 
     expect(result).toMatchObject({ added: 0, updated: 1, unchanged: 0 });
     expect(stored(legacy)).toMatchObject({
-      repeat_type: "LoopForever",
+      repeat_type: "NoRepeat",
       direction: "Normal",
     });
     expect(result.warnings).toEqual([
@@ -287,13 +329,44 @@ describe("Document-wide Motion export", () => {
         nodeName: "Layer 1:2",
         property: "squoosh_ambient",
         reason:
-          'The stored export had repeat "PingPong", which is not valid. The default was used instead (Repeat: Loop, Direction: Normal)',
+          'The stored export had repeat "PingPong". The importer plays every repeat name other than "LoopForever" once, so the layer keeps playing once and the export now says "NoRepeat"',
+        kind: "legacy_options",
+      },
+    ]);
+
+    // The export now holds a name the importer knows: nothing more to write or to report.
+    const again = reexportMotionTree(legacy);
+
+    expect(again).toMatchObject({ added: 0, updated: 0, unchanged: 1 });
+    expect(again.warnings).toEqual([]);
+  });
+
+  it("replaces a stored repeat that the importer cannot read by the default and says so", () => {
+    const broken = makeExportedLayer("1:2", {
+      repeat_type: 7,
+      direction: "Alternate",
+    });
+
+    const result = reexportMotionTree(broken);
+
+    expect(result).toMatchObject({ added: 0, updated: 1, unchanged: 0 });
+    expect(stored(broken)).toMatchObject({
+      repeat_type: "LoopForever",
+      direction: "Alternate",
+    });
+    expect(result.warnings).toEqual([
+      {
+        nodeId: "1:2",
+        nodeName: "Layer 1:2",
+        property: "squoosh_ambient",
+        reason:
+          "The stored export had repeat 7, which is not valid. The default was used instead (Repeat: Loop, Direction: Normal)",
         kind: "legacy_options",
       },
     ]);
   });
 
-  it("keeps a valid direction when only the repeat is not valid", () => {
+  it("keeps a valid direction when the repeat name is unknown", () => {
     const legacy = makeExportedLayer("1:2", {
       repeat_type: "PingPong",
       direction: "Alternate",
@@ -302,7 +375,7 @@ describe("Document-wide Motion export", () => {
     reexportMotionTree(legacy);
 
     expect(stored(legacy)).toMatchObject({
-      repeat_type: "LoopForever",
+      repeat_type: "NoRepeat",
       direction: "Alternate",
     });
   });
@@ -488,11 +561,12 @@ describe("Document walk", () => {
       repeat_type: "LoopForever",
       direction: "Alternate",
     });
+    // The unknown repeat name is played once by the importer, so it stays once.
     expect(stored(legacy)).toMatchObject({
-      repeat_type: "LoopForever",
+      repeat_type: "NoRepeat",
       direction: "Normal",
     });
-    // After the export nothing is out of date; only the replaced option is left to report.
+    // After the export nothing is out of date; only the rewritten option is left to report.
     expect(result.audit.issues).toEqual([]);
     expect(
       motionIssuesFromDocumentWalk(result).map((i) => [

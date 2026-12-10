@@ -1252,18 +1252,50 @@ export const MOTION_DEFAULT_REPEAT: DcRepeatTypeJson = "LoopForever";
 /** Direction of a layer that is exported for the first time. */
 export const MOTION_DEFAULT_DIRECTION: DcPlaybackDirectionJson = "Normal";
 
-/** The importer reads the repeat names without regard to case. */
-function parseStoredRepeat(value: unknown): DcRepeatTypeJson | null {
+/** Largest repeat count that the importer can read (an unsigned 32-bit number). */
+const MAX_REPEAT_COUNT = 0xffffffff;
+
+/** Lower case for the letters A to Z only, which is how the importer compares repeat names. */
+function asciiLowerCase(text: string): string {
+  return text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+interface ParsedStoredRepeat {
+  repeat: DcRepeatTypeJson;
+  /**
+   * Set for a name that is neither `LoopForever` nor `NoRepeat`: the original text. The importer
+   * plays such a layer once.
+   */
+  playedOnceName?: string;
+}
+
+/**
+ * Reads a stored `repeat_type` the way the importer does (`RepeatType` in
+ * `crates/dc_figma_import/src/animation_spec_schema.rs` and its conversion in
+ * `animation_override.rs`), so that exporting a layer again never changes how it plays:
+ *
+ * - the text `LoopForever`, in any letter case, repeats forever;
+ * - every other text plays once;
+ * - `{ "Repeat": n }` with a whole number `n` from 0 to 4294967295 repeats `n` times.
+ *
+ * Returns `null` for a value that the importer cannot read at all.
+ */
+function parseStoredRepeat(value: unknown): ParsedStoredRepeat | null {
   if (typeof value === "string") {
-    const name = value.toLowerCase();
-    if (name === "loopforever") return "LoopForever";
-    if (name === "norepeat") return "NoRepeat";
-    return null;
+    const name = asciiLowerCase(value);
+    if (name === "loopforever") return { repeat: "LoopForever" };
+    if (name === "norepeat") return { repeat: "NoRepeat" };
+    return { repeat: "NoRepeat", playedOnceName: value };
   }
-  if (typeof value === "object" && value !== null) {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
     const count = (value as { Repeat?: unknown }).Repeat;
-    if (typeof count === "number" && Number.isInteger(count) && count >= 0) {
-      return { Repeat: count };
+    if (
+      typeof count === "number" &&
+      Number.isInteger(count) &&
+      count >= 0 &&
+      count <= MAX_REPEAT_COUNT
+    ) {
+      return { repeat: { Repeat: count } };
     }
   }
   return null;
@@ -1291,7 +1323,10 @@ function parseStoredDirection(value: unknown): DcPlaybackDirectionJson | null {
  * - A node without an export gets the defaults (`MOTION_DEFAULT_REPEAT`,
  *   `MOTION_DEFAULT_DIRECTION`).
  * - A missing value means what the importer makes of it: play once, in the normal direction.
- * - A value that is present but not valid is replaced by the default and listed in `invalid`.
+ * - A repeat name that the importer does not know plays once there, so it is read as `NoRepeat`
+ *   and the original name is returned in `repeatPlayedOnceName`.
+ * - A value that the importer cannot read at all is replaced by the default and listed in
+ *   `invalid`.
  */
 export function readStoredMotionOptions(
   node: MotionCapableNode,
@@ -1326,9 +1361,12 @@ export function readStoredMotionOptions(
   if (storedRepeat === undefined) {
     options.repeatType = "NoRepeat";
   } else {
-    const repeat = parseStoredRepeat(storedRepeat);
-    if (repeat !== null) {
-      options.repeatType = repeat;
+    const parsed = parseStoredRepeat(storedRepeat);
+    if (parsed !== null) {
+      options.repeatType = parsed.repeat;
+      if (parsed.playedOnceName !== undefined) {
+        options.repeatPlayedOnceName = parsed.playedOnceName;
+      }
     } else {
       options.invalid.push(`repeat ${JSON.stringify(storedRepeat)}`);
     }
@@ -1387,6 +1425,15 @@ export function reexportMotionTree(
     result.warnings.push(...warnings);
     if (!item) return;
 
+    if (stored.repeatPlayedOnceName !== undefined) {
+      result.warnings.push({
+        nodeId: node.id,
+        nodeName: node.name,
+        property: "squoosh_ambient",
+        reason: `The stored export had repeat ${JSON.stringify(stored.repeatPlayedOnceName)}. The importer plays every repeat name other than "LoopForever" once, so the layer keeps playing once and the export now says "NoRepeat"`,
+        kind: "legacy_options",
+      });
+    }
     if (stored.invalid.length > 0) {
       result.warnings.push({
         nodeId: node.id,

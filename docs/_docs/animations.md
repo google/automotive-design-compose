@@ -113,7 +113,7 @@ The copy is not live. **Press Import Motion again after every change to the Moti
 Each animated layer gets one export, saved on the layer. The export holds all animated properties of the layer. The animation starts when the layer becomes visible.
 
 - **First export of a layer.** The animation repeats forever and plays forward.
-- **Later exports.** The layer keeps the repeat and the direction that are stored in its export. Import Motion never changes them. If a stored value is not valid, the plugin uses the default instead and lists the layer as a note in the Motion issues panel.
+- **Later exports.** The layer keeps the repeat and the direction that are stored in its export. Import Motion never changes how a layer plays. An unknown stored repeat name plays once in DesignCompose, so the plugin keeps it as play once and lists the layer as a note in the Motion issues panel. Only a stored value that DesignCompose cannot read at all is replaced by the default, also with a note.
 - **Unchanged layers.** A layer whose keyframes did not change is not written again.
 - **Instances.** Instances and the layers inside them are not exported. They use the export of their main component.
 - **Exports without keyframes.** If you remove the Motion keyframes of a layer, its export stays. The plugin lists the layer as a warning. Use **Clear Motion** to remove the export.

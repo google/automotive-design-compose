@@ -45,7 +45,10 @@ export type MotionIssueCode =
   | "bad_keyframe"
   /** The importer drops the export of a layer because its variant or frame has too many. */
   | "over_node_limit"
-  /** The stored repeat or direction of a layer was not valid and was replaced. */
+  /**
+   * The stored repeat or direction of a layer was rewritten: an unknown repeat name became play
+   * once, or a value that the importer cannot read became the default.
+   */
   | "legacy_options"
   | "entry_needs_component"
   | "entry_collision"

@@ -174,7 +174,7 @@ Every other track is skipped. If several tracks drive the same property (for exa
 
 Exporting a node again:
 
-*   Import Motion keeps the `repeat_type` and the `direction` of the stored payload. A stored value that is not one of the values above is replaced by `"LoopForever"` or `"Normal"`, and the plugin reports the node. A stored payload without `repeat_type` is read as `"NoRepeat"`, and one without `direction` as `"Normal"`, as the importer reads them.
+*   Import Motion keeps the `repeat_type` and the `direction` of the stored payload, read as the importer reads them. A stored payload without `repeat_type` is read as `"NoRepeat"`, and one without `direction` as `"Normal"`. A `repeat_type` text other than `"LoopForever"` and `"NoRepeat"` (in any letter case) plays once in the importer, so the plugin writes `"NoRepeat"` and reports the node. A stored value that the importer cannot read at all (for example a number, or an unknown `direction`) is replaced by `"LoopForever"` or `"Normal"`, and the plugin reports the node.
 *   If the new payload equals the stored one, the plugin does not write it.
 *   If the node has no exportable keyframes any more, the stored payload is left in place and Check Motion reports it. **Clear Motion** sets the key to an empty string.
 

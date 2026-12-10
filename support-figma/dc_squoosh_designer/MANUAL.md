@@ -119,7 +119,7 @@ The plugin reads Motion as a normal plugin. It needs no special Figma setting.
 Each animated layer gets one export, saved on the layer. The export holds all animated properties of the layer. The animation starts when the layer becomes visible.
 
 *   **First export of a layer.** The animation repeats forever and plays forward.
-*   **Later exports.** The layer keeps the repeat and the direction that are stored in its export. Import Motion never changes them. If a stored value is not valid, the plugin uses the default instead (repeat forever, forward) and lists the layer as a note in the Motion issues panel.
+*   **Later exports.** The layer keeps the repeat and the direction that are stored in its export. Import Motion never changes how a layer plays. A stored repeat name that DesignCompose does not know (anything except "LoopForever" and "NoRepeat") plays once, so the plugin keeps it as play once, writes "NoRepeat" and lists the layer as a note in the Motion issues panel. Only a stored value that DesignCompose cannot read at all is replaced by the default (repeat forever, forward), also with a note.
 *   **Unchanged layers.** A layer whose keyframes did not change is not written again. The status line counts new, updated and unchanged layers.
 *   **Instances.** Instances and the layers inside them are not exported. They use the export of their main component.
 *   **Exports without keyframes.** If you remove the Motion keyframes of a layer, its export stays. The plugin lists the layer as a warning. Use [Clear Motion](#clear-motion) to remove the export.
@@ -173,7 +173,7 @@ After Import Motion and after Check Motion the Motion issues panel can list:
 | Animation styles | The layer uses animation styles. | Recreate the animation with hand-made keyframes. |
 | Tracks not exported | The layer has keyframes on tracks that are not exported. | Animate a supported property, or remove the tracks. |
 | Over the import limit (error) | The variant or frame has more animated layers than DesignCompose imports. | Remove Motion from some layers, or split the variant. |
-| Stored option replaced (note) | The export had a repeat or a direction that is not valid. Import Motion used the default: the layer repeats forever and plays forward. | Nothing. The plugin has no control for the repeat or the direction of a layer. |
+| Stored option rewritten (note) | The export had an unknown repeat name, which DesignCompose plays once: the layer keeps playing once and the export now says "NoRepeat". Or the export had a repeat or a direction that DesignCompose cannot read: Import Motion used the default, so the layer repeats forever and plays forward. | Nothing. The plugin has no control for the repeat or the direction of a layer. |
 | Other pages not loaded | Figma could not load the other pages, so only the current page was handled. | Open the other pages one by one and press Import Motion or Check Motion again on each. |
 
 When you select a layer whose export is out of date, the status line shows `Out of date — re-export Motion`.

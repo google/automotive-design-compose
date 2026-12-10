@@ -194,7 +194,10 @@ export type MotionExtractionWarningKind =
   | "entry_collision"
   /** Entry mode: other notes from merging the row, for example an unsupported pivot. */
   | "entry_note"
-  /** The stored repeat or direction of a layer was not valid and was replaced by the default. */
+  /**
+   * The stored repeat or direction of a layer was rewritten: a repeat name that the importer plays
+   * once became `NoRepeat`, or a value that the importer cannot read became the default.
+   */
   | "legacy_options";
 
 export interface MotionExtractionWarning {
@@ -275,11 +278,22 @@ export interface MotionExportResult {
 export interface StoredMotionOptions {
   /** True when the node holds an Ambient export, readable or not. */
   hasExport: boolean;
-  /** The stored repeat, or the default when it is missing or not valid. */
+  /**
+   * The stored repeat as the importer reads it: `NoRepeat` when it is missing or an unknown name,
+   * the default when the importer cannot read it.
+   */
   repeatType: DcRepeatTypeJson;
+  /**
+   * The stored repeat name when it is one that the importer does not know and therefore plays
+   * once, for example `"PingPong"`. `repeatType` is then `NoRepeat`.
+   */
+  repeatPlayedOnceName?: string;
   /** The stored direction, or the default when it is missing or not valid. */
   direction: DcPlaybackDirectionJson;
-  /** Stored values that are not valid, as text for a message. Empty when all is well. */
+  /**
+   * Stored values that the importer cannot read and that were replaced by the default, as text
+   * for a message. Empty when all is well.
+   */
   invalid: string[];
 }
 

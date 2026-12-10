@@ -20,10 +20,11 @@ import {
   MOTION_ANIMATION_STYLES_HINT,
   MOTION_ANIMATION_STYLES_MESSAGE,
   MOTION_IMPORT_MAX_AMBIENT_NODES,
+  mergeMotionAuditResults,
   MOTION_STALE_MESSAGE,
   MOTION_UNAVAILABLE_STATUS_MESSAGE,
-  motionIssuesFromAudit,
 } from "../../src/plugin/motion_audit";
+import { motionIssuesFromAudit } from "../../src/plugin/motion_issues";
 import {
   MotionAuditResult,
   MotionCapableNode,
@@ -85,7 +86,7 @@ describe("Figma Motion audit: Ambient exports", () => {
         nodeId: "1:2",
         nodeName: "Pulse",
         message: "Has Motion keyframes but no DesignCompose export",
-        hint: "Select it and press Import Motion if it should animate.",
+        hint: "Press Import Motion if it should animate.",
       },
     ]);
   });
@@ -125,16 +126,30 @@ describe("Figma Motion audit: Ambient exports", () => {
     ]);
   });
 
-  it("points at Clear Motion when an exported node lost all of its keyframes", () => {
-    const node = makeMotionNode({ manualKeyframeTracks: opacityTracks() });
+  it("reports an export whose node lost all of its keyframes, and points at Clear Motion", () => {
+    const node = makeMotionNode({
+      id: "1:7",
+      name: "Gone",
+      manualKeyframeTracks: opacityTracks(),
+    });
     exportAmbient(node);
     node.manualKeyframeTracks = {};
 
     const result = auditMotionTree(node);
 
-    expect(result.issues).toHaveLength(1);
-    expect(result.issues[0].kind).toBe("stale");
-    expect(result.issues[0].hint).toContain("Clear Motion");
+    expect(result.issues).toEqual([
+      {
+        kind: "orphan_export",
+        nodeId: "1:7",
+        nodeName: "Gone",
+        message:
+          "Has an export but no Motion keyframes that can be exported any more",
+        hint: "Select it and press Clear Motion to remove the export.",
+      },
+    ]);
+    expect(formatMotionAuditSummary(result)).toBe(
+      "Motion check: 1 exported without Motion keyframes (Gone)",
+    );
   });
 });
 
@@ -761,7 +776,7 @@ describe("Figma Motion audit: summary and details", () => {
         nodeId: "1:2",
         nodeName: "Pulse",
         message: "Has Motion keyframes but no DesignCompose export",
-        hint: "Select it and press Import Motion if it should animate.",
+        hint: "Press Import Motion if it should animate.",
       },
     ]);
   });
@@ -1090,6 +1105,83 @@ describe("Figma Motion audit: import limit on Ambient exports", () => {
 
     expect(result.ambientExportCount).toBe(LIMIT);
     expect(result.issues).toEqual([]);
+  });
+
+  it("reports visible layers that hidden layers push over the limit when hidden layers are imported", () => {
+    // Whether hidden layers count depends on how the document is fetched. The hidden layer sorts
+    // first ("0:1"), so with hidden layers imported the last visible one is dropped.
+    const hiddenFirst = makeExportedLayers(1, "0")[0];
+    hiddenFirst.visible = false;
+    const variant = makeVariant("5:1", "State=On", [
+      hiddenFirst,
+      ...makeExportedLayers(LIMIT, "1"),
+    ]);
+
+    const result = auditMotionTree(makePage([variant]));
+
+    expect(kindsAndIds(result)).toEqual([["over_node_limit", "1:9"]]);
+    expect(result.issues[0].message).toContain(
+      `has ${LIMIT} layers with an Ambient export (plus 1 hidden, which count when hidden layers are imported)`,
+    );
+  });
+
+  it("checks the limit even when the Motion API is absent", () => {
+    // Exports made earlier still reach the importer when Figma Motion is not available now.
+    const layers = Array.from({ length: LIMIT + 1 }, (_, i) =>
+      makeMotionNode({
+        id: `1:${i + 1}`,
+        name: `L${i + 1}`,
+        sharedData: { squoosh_ambient: "{}" },
+      }),
+    );
+    const variant = makeMotionNode({
+      id: "5:1",
+      name: "State=On",
+      type: "COMPONENT",
+      children: layers,
+    });
+
+    const result = auditMotionTree(makePage([variant]));
+
+    expect(result.apiAvailable).toBe(false);
+    expect(kindsAndIds(result)).toEqual([["over_node_limit", "1:9"]]);
+    expect(motionIssuesFromAudit(result).map((i) => i.code)).toEqual([
+      "over_node_limit",
+      "motion_unavailable",
+    ]);
+  });
+
+  it("gives the same answer when the top-level nodes are audited one by one and merged", () => {
+    const overLimit = makeVariant(
+      "5:1",
+      "State=On",
+      makeExportedLayers(LIMIT + 2, "1"),
+    );
+    const fine = makeVariant("5:2", "State=Off", makeExportedLayers(3, "2"));
+    const loose = makeMotionNode({
+      id: "5:3",
+      name: "Loose",
+      manualKeyframeTracks: opacityTracks(),
+    });
+    const page = makePage([overLimit, fine, loose]);
+
+    const whole = auditMotionTree(page);
+    const merged = mergeMotionAuditResults(
+      page.children!.map((unit) => auditMotionTree(unit)),
+    );
+
+    // The issues are the same; only their order differs, because each tree reports its own
+    // limit issues last.
+    const sorted = (issues: MotionAuditResult["issues"]) =>
+      [...issues].sort((a, b) =>
+        `${a.nodeId} ${a.kind}`.localeCompare(`${b.nodeId} ${b.kind}`),
+      );
+    expect(sorted(merged.issues)).toEqual(sorted(whole.issues));
+    expect(whole.issues).toHaveLength(3);
+    expect(merged.ambientExportCount).toBe(whole.ambientExportCount);
+    expect(merged.apiAvailable).toBe(whole.apiAvailable);
+    // The page itself is not visited when its children are audited one by one.
+    expect(merged.nodesVisited).toBe(whole.nodesVisited - 1);
   });
 
   it("counts exported sublayers of an instance towards the scope around it, without auditing them", () => {

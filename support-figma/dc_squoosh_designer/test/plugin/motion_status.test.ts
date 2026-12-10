@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
-import { formatMotionImportSummary } from "../../src/plugin/motion_status";
+import {
+  formatMotionImportSummary,
+  formatMotionReexportSummary,
+} from "../../src/plugin/motion_status";
 import { MotionExtractionWarning } from "../../src/plugin/motion_types";
 
 function trackWarning(nodeName: string): MotionExtractionWarning {
@@ -82,8 +85,52 @@ describe("Motion status: import summary", () => {
         apiSeen: false,
         warnings: [],
       }),
-    ).toBe(
-      "Figma Motion API not present on selection (requires Figma Motion beta)",
-    );
+    ).toBe("Figma Motion is not available on the selection");
+  });
+});
+
+describe("Motion status: document-wide import summary", () => {
+  it("counts new, updated and unchanged layers", () => {
+    expect(
+      formatMotionReexportSummary({
+        apiAvailable: true,
+        added: 2,
+        updated: 3,
+        unchanged: 7,
+      }),
+    ).toBe("Imported 12 Motion timelines (2 new, 3 updated, 7 unchanged)");
+  });
+
+  it("uses the singular for one timeline", () => {
+    expect(
+      formatMotionReexportSummary({
+        apiAvailable: true,
+        added: 0,
+        updated: 0,
+        unchanged: 1,
+      }),
+    ).toBe("Imported 1 Motion timeline (0 new, 0 updated, 1 unchanged)");
+  });
+
+  it("says so when the document has no Motion keyframes", () => {
+    expect(
+      formatMotionReexportSummary({
+        apiAvailable: true,
+        added: 0,
+        updated: 0,
+        unchanged: 0,
+      }),
+    ).toBe("No Figma Motion keyframes to import in this document");
+  });
+
+  it("says so when Figma Motion is not available", () => {
+    expect(
+      formatMotionReexportSummary({
+        apiAvailable: false,
+        added: 0,
+        updated: 0,
+        unchanged: 0,
+      }),
+    ).toBe("Figma Motion is not available in this file; nothing was imported");
   });
 });

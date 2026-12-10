@@ -1,0 +1,130 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The Figma Motion controls of ControlPanel, against the real markup of src/ui.html.
+
+import * as fs from "fs";
+import * as path from "path";
+
+import { PlaybackController } from "../../src/timeline/PlaybackController";
+import type { ControlPanel as ControlPanelClass } from "../../src/ui/ControlPanel";
+
+jest.mock("../../src/timeline/PlaybackController");
+
+const UI_HTML = fs.readFileSync(
+  path.join(__dirname, "..", "..", "src", "ui.html"),
+  "utf-8",
+);
+
+/** Builds a ControlPanel on the real markup, with the Entry mode UI switched on or off. */
+function makeControlPanel(entryModeEnabled: boolean): ControlPanelClass {
+  document.documentElement.innerHTML = UI_HTML;
+  let panel: ControlPanelClass | undefined;
+  jest.isolateModules(() => {
+    jest.doMock("../../src/plugin/motion_config", () => ({
+      ENTRY_MODE_UI_ENABLED: entryModeEnabled,
+    }));
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { ControlPanel } = require("../../src/ui/ControlPanel");
+    const MockPlaybackController = PlaybackController as jest.MockedClass<
+      typeof PlaybackController
+    >;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const playbackController = new MockPlaybackController({} as any);
+    playbackController.on = jest.fn();
+    panel = new ControlPanel(playbackController);
+  });
+  return panel!;
+}
+
+function select(id: string): HTMLSelectElement {
+  return document.getElementById(id) as HTMLSelectElement;
+}
+
+describe("ControlPanel: Figma Motion controls", () => {
+  afterEach(() => {
+    jest.dontMock("../../src/plugin/motion_config");
+  });
+
+  describe("with the Entry mode UI switched off", () => {
+    it("hides the Mode, Repeat and Direction selects", () => {
+      makeControlPanel(false);
+
+      expect(document.getElementById("motion-options")!.hidden).toBe(true);
+    });
+
+    it("asks for an Ambient import whatever the hidden Mode select says", () => {
+      const panel = makeControlPanel(false);
+      const imported = jest.fn();
+      panel.on("import-motion", imported);
+      select("motion-mode-select").value = "entry";
+
+      document.getElementById("import-motion-button")!.click();
+
+      expect(imported).toHaveBeenCalledTimes(1);
+      expect(imported.mock.calls[0][0]).toMatchObject({ mode: "ambient" });
+    });
+  });
+
+  describe("with the Entry mode UI switched on", () => {
+    it("shows the selects, with Repeat and Direction disabled for Ambient", () => {
+      makeControlPanel(true);
+
+      expect(document.getElementById("motion-options")!.hidden).toBe(false);
+      expect(select("motion-mode-select").value).toBe("ambient");
+      expect(select("motion-repeat-select").disabled).toBe(true);
+      expect(select("motion-direction-select").disabled).toBe(true);
+      expect(select("motion-repeat-select").title).toContain(
+        "Ambient keeps the repeat and direction each layer already has",
+      );
+    });
+
+    it("enables Repeat and Direction for Entry and sends them with the import", () => {
+      const panel = makeControlPanel(true);
+      const imported = jest.fn();
+      panel.on("import-motion", imported);
+
+      const mode = select("motion-mode-select");
+      mode.value = "entry";
+      mode.dispatchEvent(new Event("change"));
+      select("motion-repeat-select").value = "NoRepeat";
+      select("motion-direction-select").value = "Alternate";
+      document.getElementById("import-motion-button")!.click();
+
+      expect(select("motion-repeat-select").disabled).toBe(false);
+      expect(select("motion-direction-select").disabled).toBe(false);
+      expect(imported).toHaveBeenCalledWith({
+        mode: "entry",
+        repeatType: "NoRepeat",
+        direction: "Alternate",
+      });
+    });
+  });
+
+  it("emits check-motion and clear-ambient-motion from their buttons", () => {
+    const panel = makeControlPanel(false);
+    const check = jest.fn();
+    const clear = jest.fn();
+    panel.on("check-motion", check);
+    panel.on("clear-ambient-motion", clear);
+
+    document.getElementById("check-motion-button")!.click();
+    document.getElementById("clear-ambient-button")!.click();
+
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+});

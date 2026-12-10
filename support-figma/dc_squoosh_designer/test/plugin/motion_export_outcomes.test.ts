@@ -527,6 +527,35 @@ describe("Figma Motion export: writing extracted Motion", () => {
     expect(findMotionEntryRowOnVariant(variant)).not.toBeNull();
   });
 
+  it("tells the collision from the pivot note when a merge returns both", () => {
+    const { variant } = makeVariant("State=On", "20:1");
+    variant.sharedData.squoosh = JSON.stringify({
+      transitions: [{ from: "*", to: "State=On", name: "Default" }],
+    });
+    const { items } = extractMotionFromNodeTree(variant, {
+      pivot: { x: 0, y: 0 },
+    });
+
+    const { warnings } = writeExtractedMotion("entry", items, variant);
+
+    expect(warnings.map((w) => [w.kind, w.reason.split(" ")[0]])).toEqual([
+      ["entry_note", "Non-center"],
+      ["entry_collision", "Collision"],
+    ]);
+  });
+
+  it("marks the pivot note as a note when there is no collision", () => {
+    const { variant } = makeVariant("State=On", "20:1");
+    const { items } = extractMotionFromNodeTree(variant, {
+      pivot: { x: 0, y: 0 },
+    });
+
+    const written = writeExtractedMotion("entry", items, variant);
+
+    expect(written.importedCount).toBe(1);
+    expect(written.warnings.map((w) => w.kind)).toEqual(["entry_note"]);
+  });
+
   it("finds no Entry row on a node without plugin data access", () => {
     expect(
       findMotionEntryRowOnVariant({

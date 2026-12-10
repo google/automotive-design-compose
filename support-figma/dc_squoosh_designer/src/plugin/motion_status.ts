@@ -14,9 +14,32 @@
  * limitations under the License.
  */
 
-import { MotionExtractionWarning, MotionImportMode } from "./motion_types";
+import {
+  MotionExtractionWarning,
+  MotionImportMode,
+  MotionReexportResult,
+} from "./motion_types";
 
-/** One-line result of an Import Motion run for the Motion status text. */
+/**
+ * One-line result of a document-wide Import Motion, for example
+ * `Imported 12 Motion timelines (2 new, 3 updated, 7 unchanged)`.
+ */
+export function formatMotionReexportSummary(
+  result: Pick<
+    MotionReexportResult,
+    "apiAvailable" | "added" | "updated" | "unchanged"
+  >,
+): string {
+  const total = result.added + result.updated + result.unchanged;
+  if (total === 0) {
+    return result.apiAvailable
+      ? "No Figma Motion keyframes to import in this document"
+      : "Figma Motion is not available in this file; nothing was imported";
+  }
+  return `Imported ${total} Motion timeline${total === 1 ? "" : "s"} (${result.added} new, ${result.updated} updated, ${result.unchanged} unchanged)`;
+}
+
+/** One-line result of an Import Motion run on the selection, for the Motion status text. */
 export function formatMotionImportSummary(result: {
   importedCount: number;
   mode: MotionImportMode;
@@ -25,7 +48,7 @@ export function formatMotionImportSummary(result: {
 }): string {
   const { importedCount, mode, apiSeen, warnings } = result;
   if (importedCount === 0 && !apiSeen) {
-    return "Figma Motion API not present on selection (requires Figma Motion beta)";
+    return "Figma Motion is not available on the selection";
   }
   const warnSuffix =
     warnings.length > 0

@@ -51,29 +51,35 @@ import {
   MOTION_STALE_STATUS_MESSAGE,
   writeExtractedMotion,
 } from "./plugin/motion_extractor";
+import { formatMotionAuditSummary } from "./plugin/motion_audit";
+import { ENTRY_MODE_UI_ENABLED } from "./plugin/motion_config";
 import {
-  auditMotionTree,
-  formatMotionAuditSummary,
-  motionIssuesFromAudit,
-} from "./plugin/motion_audit";
+  MotionDocumentAccess,
+  motionIssuesFromDocumentWalk,
+  MotionPage,
+  walkMotionDocument,
+} from "./plugin/motion_document";
 import {
   countMotionIssues,
+  describeMotionIssueCounts,
   MotionIssue,
   MotionIssueSource,
   motionIssuesFromImport,
   MotionStatusMessage,
 } from "./plugin/motion_issues";
-import { formatMotionImportSummary } from "./plugin/motion_status";
+import {
+  formatMotionImportSummary,
+  formatMotionReexportSummary,
+} from "./plugin/motion_status";
 import {
   DcPlaybackDirectionJson,
   DcRepeatTypeJson,
   MotionCapableNode,
   MotionExtractionWarning,
-  MotionImportMode,
 } from "./plugin/motion_types";
 
-// Upper bound on nodes visited by one page-wide Motion check, to keep the plugin responsive on
-// very large pages. The summary says so when the walk stops early.
+// Upper bound on nodes visited by one document-wide Motion check, to keep the plugin responsive
+// on very large documents. The summary says so when the walk stops early.
 const MOTION_AUDIT_MAX_NODES = 50000;
 
 let hasSavedSize = false;
@@ -118,19 +124,20 @@ function postMotionStatus(
 
 /**
  * Shows one toast for a Motion action: an error toast when there are errors, a toast marked with
- * a warning sign when there are warnings, a plain one otherwise. Toasts about issues get a "Show"
- * button that opens the Motion issues panel.
+ * a warning sign when there are warnings, a plain one otherwise. Toasts about issues name their
+ * number and get a "Show" button that opens the Motion issues panel.
  */
 function notifyMotionResult(
   summary: string,
   issues: readonly MotionIssue[],
 ): void {
-  const level = countMotionIssues(issues).level;
+  const counts = countMotionIssues(issues);
+  const level = counts.level;
   if (level !== "error" && level !== "warning") {
     figma.notify(summary);
     return;
   }
-  const text = level === "error" ? summary : `\u26A0 ${summary}`;
+  const text = `${level === "error" ? "" : "\u26A0 "}${summary} \u2014 ${describeMotionIssueCounts(counts)}`;
   try {
     figma.notify(text, {
       error: level === "error",
@@ -147,38 +154,115 @@ function notifyMotionResult(
   }
 }
 
-/**
- * Checks every node on the current page for Figma Motion that the DesignCompose export does not
- * carry (never exported, out of date, animation styles, unsupported tracks, over the import
- * limit). Read-only; never throws.
- */
-function auditCurrentPage(): { summary: string; issues: MotionIssue[] } {
-  try {
-    const result = auditMotionTree(
-      figma.currentPage as unknown as MotionCapableNode,
-      { maxNodes: MOTION_AUDIT_MAX_NODES, skipSubtree: isPreviewContent },
-    );
-    return {
-      summary: formatMotionAuditSummary(result),
-      issues: motionIssuesFromAudit(result),
-    };
-  } catch (e) {
-    console.error("Motion check failed:", e);
-    const summary = "Motion check failed; see the console for details";
-    return {
-      summary,
-      issues: [{ severity: "error", code: "check_failed", message: summary }],
-    };
-  }
+const motionDocumentAccess: MotionDocumentAccess = {
+  loadAllPages: async () => {
+    await figma.loadAllPagesAsync();
+    return figma.root.children as unknown as readonly MotionPage[];
+  },
+  currentPage: () => figma.currentPage as unknown as MotionPage,
+};
+
+/** Lets Figma handle input and repaint during a long walk. */
+function yieldToFigma(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/** Runs the page-wide Motion check and shows its result in the status line and the panel. */
-function runMotionAudit(options: { notify: boolean }): void {
-  const { summary, issues } = auditCurrentPage();
+interface MotionDocumentWalkRequest {
+  /** Export every layer again before checking (Import Motion); otherwise only check. */
+  reexport: boolean;
+  /** Shown with the page number while the walk runs. */
+  label: string;
+  /** Show a toast with the result. */
+  notify: boolean;
+  /** Keeps this text in the status line, for an action that only wants the issues refreshed. */
+  summaryOverride?: string;
+}
+
+// Only one document walk runs at a time. A request that arrives meanwhile waits; an Import is
+// never replaced by a later check.
+let motionWalkRunning = false;
+let pendingMotionWalk: MotionDocumentWalkRequest | null = null;
+
+/**
+ * Walks the whole document for Import Motion or Check Motion and shows the result in the status
+ * line and in the Motion issues panel. Never throws.
+ */
+async function runMotionDocumentWalk(
+  options: MotionDocumentWalkRequest,
+): Promise<void> {
+  if (motionWalkRunning) {
+    if (options.reexport || !pendingMotionWalk?.reexport) {
+      pendingMotionWalk = options;
+    }
+    return;
+  }
+  motionWalkRunning = true;
+  let summary: string;
+  let issues: MotionIssue[];
+  try {
+    const result = await walkMotionDocument(motionDocumentAccess, {
+      reexport: options.reexport,
+      skipSubtree: isPreviewContent,
+      maxNodes: MOTION_AUDIT_MAX_NODES,
+      yieldToHost: yieldToFigma,
+      onProgress: (pageIndex, pageCount) => {
+        if (options.summaryOverride === undefined) {
+          postMotionStatus(
+            `${options.label}\u2026 page ${pageIndex + 1} of ${pageCount}`,
+          );
+        }
+      },
+    });
+    summary = result.reexport
+      ? formatMotionReexportSummary(result.reexport)
+      : formatMotionAuditSummary(result.audit);
+    issues = motionIssuesFromDocumentWalk(result);
+  } catch (e) {
+    console.error(`${options.label} failed:`, e);
+    summary = `${options.label} failed; see the console for details`;
+    issues = [{ severity: "error", code: "check_failed", message: summary }];
+  } finally {
+    motionWalkRunning = false;
+  }
   if (options.notify) {
     notifyMotionResult(summary, issues);
   }
-  postMotionStatus(summary, issues, "check");
+  postMotionStatus(
+    options.summaryOverride ?? summary,
+    issues,
+    options.reexport ? "import" : "check",
+  );
+  // After an export, reload the transition editor only when it has one layer to show; with
+  // another selection it would only raise its "select a single layer" message.
+  if (options.reexport && figma.currentPage.selection.length === 1) {
+    updateSelection();
+  }
+  if (pendingMotionWalk) {
+    const next = pendingMotionWalk;
+    pendingMotionWalk = null;
+    await runMotionDocumentWalk(next);
+  }
+}
+
+/** Check Motion: checks the whole document. */
+function runMotionAudit(options: { notify: boolean }): Promise<void> {
+  return runMotionDocumentWalk({
+    reexport: false,
+    label: "Checking Motion",
+    notify: options.notify,
+  });
+}
+
+/**
+ * Import Motion: exports the Motion of every layer in the document again. Each layer keeps the
+ * repeat and the direction of its stored export.
+ */
+function importMotionDocument(): Promise<void> {
+  return runMotionDocumentWalk({
+    reexport: true,
+    label: "Importing Motion",
+    notify: true,
+  });
 }
 
 /** Selects a layer named in the Motion issues panel and brings it into view. */
@@ -200,10 +284,80 @@ async function focusMotionNode(nodeId: unknown): Promise<void> {
     return;
   }
   try {
+    let page: BaseNode | null = node;
+    while (page && page.type !== "PAGE") {
+      page = page.parent;
+    }
+    if (page && page.type === "PAGE" && page.id !== figma.currentPage.id) {
+      await figma.setCurrentPageAsync(page);
+    }
     figma.currentPage.selection = [node as SceneNode];
     figma.viewport.scrollAndZoomIntoView([node as SceneNode]);
   } catch {
-    figma.notify("This layer is not on the current page");
+    figma.notify("This layer could not be selected");
+  }
+}
+
+/**
+ * Import Motion in Entry mode: writes the keyframes of the selection as a `* -> V` transition on
+ * the selected component, with the repeat and the direction chosen in the UI.
+ */
+async function importMotionEntryFromSelection(msg: {
+  repeatType?: unknown;
+  direction?: unknown;
+  replaceExistingWildcard?: unknown;
+}): Promise<void> {
+  const selection = figma.currentPage.selection;
+  if (selection.length === 0) {
+    const summary = "Select a component or a variant to import its Motion";
+    figma.notify(summary);
+    postMotionStatus(summary);
+    return;
+  }
+
+  const repeatType: DcRepeatTypeJson =
+    msg.repeatType === "NoRepeat" ? "NoRepeat" : "LoopForever";
+  const direction: DcPlaybackDirectionJson =
+    msg.direction === "Reverse" || msg.direction === "Alternate"
+      ? msg.direction
+      : "Normal";
+
+  let importedCount = 0;
+  let apiSeen = false;
+  const allWarnings: MotionExtractionWarning[] = [];
+
+  for (const node of selection) {
+    const { items, warnings, apiAvailable } = extractMotionFromNodeTree(
+      node as unknown as MotionCapableNode,
+      { repeatType, direction },
+    );
+    apiSeen = apiSeen || apiAvailable;
+    allWarnings.push(...warnings);
+
+    const { singleComponent } = await resolveComponentContext(node);
+    const selectedComponent =
+      node.type === "COMPONENT" ? node : singleComponent;
+    const fallbackVariant = selectedComponent
+      ? (selectedComponent as unknown as MotionCapableNode)
+      : null;
+    const written = writeExtractedMotion("entry", items, fallbackVariant, {
+      replaceExistingWildcard: msg.replaceExistingWildcard === true,
+    });
+    allWarnings.push(...written.warnings);
+    importedCount += written.importedCount;
+  }
+
+  const summary = formatMotionImportSummary({
+    importedCount,
+    mode: "entry",
+    apiSeen,
+    warnings: allWarnings,
+  });
+  const issues = motionIssuesFromImport({ apiSeen, warnings: allWarnings });
+  notifyMotionResult(summary, issues);
+  postMotionStatus(summary, issues, "import");
+  if (importedCount > 0 && figma.currentPage.selection.length === 1) {
+    updateSelection();
   }
 }
 
@@ -576,7 +730,7 @@ async function updateSelection() {
           height: windowSize.height,
           persistenceEnabled: PERSIST_WINDOW_SIZE,
         });
-        // The UI is listening now: report Motion on this page that is missing from the export.
+        // The UI is listening now: report Motion in this document that is missing from the export.
         runMotionAudit({ notify: false });
       }
 
@@ -777,69 +931,11 @@ async function updateSelection() {
         })();
       }
       if (msg.type === "import-motion") {
-        (async () => {
-          const selection = figma.currentPage.selection;
-          if (selection.length === 0) {
-            const summary = "Select a node or variant to import Figma Motion";
-            figma.notify(summary);
-            postMotionStatus(summary);
-            return;
-          }
-
-          const mode: MotionImportMode =
-            msg.mode === "entry" ? "entry" : "ambient";
-          const repeatType: DcRepeatTypeJson =
-            msg.repeatType === "NoRepeat" ? "NoRepeat" : "LoopForever";
-          const direction: DcPlaybackDirectionJson =
-            msg.direction === "Reverse" || msg.direction === "Alternate"
-              ? msg.direction
-              : "Normal";
-
-          let importedCount = 0;
-          let apiSeen = false;
-          const allWarnings: MotionExtractionWarning[] = [];
-
-          for (const node of selection) {
-            const { items, warnings, apiAvailable } = extractMotionFromNodeTree(
-              node as unknown as MotionCapableNode,
-              { repeatType, direction },
-            );
-            apiSeen = apiSeen || apiAvailable;
-            allWarnings.push(...warnings);
-
-            let fallbackVariant: MotionCapableNode | null = null;
-            if (mode === "entry") {
-              const { singleComponent } = await resolveComponentContext(node);
-              const selectedComponent =
-                node.type === "COMPONENT" ? node : singleComponent;
-              fallbackVariant = selectedComponent
-                ? (selectedComponent as unknown as MotionCapableNode)
-                : null;
-            }
-            const written = writeExtractedMotion(mode, items, fallbackVariant, {
-              replaceExistingWildcard: msg.replaceExistingWildcard === true,
-            });
-            allWarnings.push(...written.warnings);
-            importedCount += written.importedCount;
-          }
-
-          const summary = formatMotionImportSummary({
-            importedCount,
-            mode,
-            apiSeen,
-            warnings: allWarnings,
-          });
-
-          const issues = motionIssuesFromImport({
-            apiSeen,
-            warnings: allWarnings,
-          });
-          notifyMotionResult(summary, issues);
-          postMotionStatus(summary, issues, "import");
-          if (importedCount > 0) {
-            updateSelection();
-          }
-        })();
+        if (ENTRY_MODE_UI_ENABLED && msg.mode === "entry") {
+          importMotionEntryFromSelection(msg);
+        } else {
+          importMotionDocument();
+        }
       }
       if (msg.type === "clear-ambient-motion") {
         const selection = figma.currentPage.selection;
@@ -864,8 +960,14 @@ async function updateSelection() {
         }
         const summary = `Cleared squoosh_ambient on ${cleared} node${cleared === 1 ? "" : "s"}`;
         figma.notify(summary);
-        // The page changed, so refresh the issues; the status line keeps the result of the clear.
-        postMotionStatus(summary, auditCurrentPage().issues, "check");
+        // The document changed, so refresh the issues; the status line keeps the result of the
+        // clear.
+        runMotionDocumentWalk({
+          reexport: false,
+          label: "Checking Motion",
+          notify: false,
+          summaryOverride: summary,
+        });
       }
       if (msg.type === "update-node-transform") {
         (async () => {
@@ -1057,11 +1159,6 @@ async function updateSelection() {
 
     figma.on("selectionchange", () => {
       updateSelection();
-    });
-
-    // The Motion check summary describes one page; refresh it when the page changes.
-    figma.on("currentpagechange", () => {
-      runMotionAudit({ notify: false });
     });
 
     await figma.loadAllPagesAsync();

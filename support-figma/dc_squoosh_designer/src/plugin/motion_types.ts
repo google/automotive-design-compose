@@ -193,7 +193,9 @@ export type MotionExtractionWarningKind =
   /** Entry mode: the variant already has a `* -> V` transition with another name. */
   | "entry_collision"
   /** Entry mode: other notes from merging the row, for example an unsupported pivot. */
-  | "entry_note";
+  | "entry_note"
+  /** The stored repeat or direction of a layer was not valid and was replaced by the default. */
+  | "legacy_options";
 
 export interface MotionExtractionWarning {
   nodeId: string;
@@ -269,6 +271,36 @@ export interface MotionExportResult {
   warnings: MotionExtractionWarning[];
 }
 
+/** The repeat and direction stored in the Ambient export of a node. */
+export interface StoredMotionOptions {
+  /** True when the node holds an Ambient export, readable or not. */
+  hasExport: boolean;
+  /** The stored repeat, or the default when it is missing or not valid. */
+  repeatType: DcRepeatTypeJson;
+  /** The stored direction, or the default when it is missing or not valid. */
+  direction: DcPlaybackDirectionJson;
+  /** Stored values that are not valid, as text for a message. Empty when all is well. */
+  invalid: string[];
+}
+
+export interface MotionReexportOptions {
+  /** Returns true for nodes that must be skipped together with their children. */
+  skipSubtree?: (node: MotionCapableNode) => boolean;
+}
+
+/** Outcome of re-exporting the Ambient Motion of every node in a tree. */
+export interface MotionReexportResult {
+  /** False when no visited node exposes the Figma Motion API. */
+  apiAvailable: boolean;
+  /** Nodes exported for the first time. */
+  added: number;
+  /** Nodes whose stored export was replaced by a different one. */
+  updated: number;
+  /** Nodes whose stored export already matched; nothing was written. */
+  unchanged: number;
+  warnings: MotionExtractionWarning[];
+}
+
 /**
  * Classes of Motion audit findings, in the order the summary lists them:
  *
@@ -276,6 +308,7 @@ export interface MotionExportResult {
  *   matching Entry row on its enclosing variant. An Entry row stores neither a node id nor a
  *   source hash, so an Entry row that does not match the node's keyframes is reported here too.
  * - `stale`: the Ambient payload on the node no longer matches its live keyframes.
+ * - `orphan_export`: the node holds an Ambient payload but no keyframes that can be exported.
  * - `animation_styles_unsupported`: the node uses Figma animation styles, which are not exported.
  * - `unsupported_tracks`: the node has keyframes on tracks that are not exported, or only partly.
  * - `over_node_limit`: the node has an Ambient export that the importer drops, because its
@@ -288,6 +321,7 @@ export interface MotionExportResult {
 export const MOTION_AUDIT_ISSUE_KINDS = [
   "not_exported",
   "stale",
+  "orphan_export",
   "animation_styles_unsupported",
   "unsupported_tracks",
   "over_node_limit",

@@ -23,7 +23,7 @@ import {
   hasMotionApi,
   motionEntryRowMatches,
 } from "./motion_extractor";
-import { MotionIssue } from "./motion_issues";
+import { MOTION_UNAVAILABLE_STATUS_MESSAGE } from "./motion_issues";
 import {
   MOTION_AUDIT_ISSUE_KINDS,
   MotionAuditIssue,
@@ -33,8 +33,7 @@ import {
   MotionCapableNode,
 } from "./motion_types";
 
-export const MOTION_UNAVAILABLE_STATUS_MESSAGE =
-  "Figma Motion is not available in this file; nothing was checked";
+export { MOTION_UNAVAILABLE_STATUS_MESSAGE };
 
 export const MOTION_STALE_MESSAGE =
   "Motion keyframes changed after the last export";
@@ -58,6 +57,7 @@ const MOTION_AUDIT_SUMMARY_NAMES = 3;
 const ISSUE_KIND_LABELS: Record<MotionAuditIssueKind, string> = {
   not_exported: "not exported",
   stale: "out of date",
+  orphan_export: "exported without Motion keyframes",
   animation_styles_unsupported: "with animation styles (not exported)",
   unsupported_tracks: "with tracks that are not exported",
   over_node_limit: `over the import limit of ${MOTION_IMPORT_MAX_AMBIENT_NODES} animated layers per variant or frame`,
@@ -127,13 +127,18 @@ function auditNode(
     // Ambient export: the stored payload carries a source hash, so staleness is exact.
     const staleness = checkMotionStaleness(node);
     if (staleness.hasStoredPayload) {
-      if (staleness.isStale) {
+      if (!item) {
+        audit.findings.push({
+          kind: "orphan_export",
+          message:
+            "Has an export but no Motion keyframes that can be exported any more",
+          hint: "Select it and press Clear Motion to remove the export.",
+        });
+      } else if (staleness.isStale) {
         audit.findings.push({
           kind: "stale",
           message: MOTION_STALE_MESSAGE,
-          hint: item
-            ? "Press Import Motion again."
-            : "Press Clear Motion if the keyframes were removed on purpose; otherwise press Import Motion again.",
+          hint: "Press Import Motion again.",
         });
       }
       return audit;
@@ -167,7 +172,7 @@ function auditNode(
       audit.findings.push({
         kind: "not_exported",
         message: "Has Motion keyframes but no DesignCompose export",
-        hint: "Select it and press Import Motion if it should animate.",
+        hint: "Press Import Motion if it should animate.",
       });
     }
   } catch {
@@ -210,6 +215,8 @@ function ambientLimitScope(
 interface AmbientExport {
   nodeId: string;
   nodeName: string;
+  /** True for a hidden layer or a layer below one. */
+  hidden: boolean;
 }
 
 interface AmbientLimitScope {
@@ -220,10 +227,10 @@ interface AmbientLimitScope {
 }
 
 /**
- * Applies the importer's rule to the Ambient exports of one scope: it keeps the first
+ * Applies the importer's rule to Ambient exports of one scope: it keeps the first
  * `MOTION_IMPORT_MAX_AMBIENT_NODES` in plain string order of node id and drops the rest.
  */
-function findDroppedAmbientExports(
+function dropBeyondLimit(
   ambientExports: readonly AmbientExport[],
 ): AmbientExport[] {
   return [...ambientExports]
@@ -232,18 +239,44 @@ function findDroppedAmbientExports(
 }
 
 /**
+ * The visible Ambient exports of a scope that the importer drops.
+ *
+ * Whether hidden layers count depends on how the document is fetched: the importer leaves them out
+ * when it is told to skip hidden nodes and counts them otherwise. A visible layer is reported when
+ * it is dropped in either case, so that no drop goes unreported.
+ */
+function findDroppedAmbientExports(scope: AmbientLimitScope): AmbientExport[] {
+  const all = [...scope.exports.values()];
+  const visible = all.filter((ambientExport) => !ambientExport.hidden);
+  const dropped = new Map<string, AmbientExport>();
+  for (const ambientExport of dropBeyondLimit(visible)) {
+    dropped.set(ambientExport.nodeId, ambientExport);
+  }
+  for (const ambientExport of dropBeyondLimit(all)) {
+    if (!ambientExport.hidden) {
+      dropped.set(ambientExport.nodeId, ambientExport);
+    }
+  }
+  return [...dropped.values()].sort((a, b) =>
+    compareNodeIds(a.nodeId, b.nodeId),
+  );
+}
+
+/**
  * Walks a node tree (for example the current page) and reports Figma Motion that the DesignCompose
  * export does not carry. See `MOTION_AUDIT_ISSUE_KINDS` for the classes.
  *
  * - Reads nodes only and never throws. A node whose Motion data or children cannot be read is
  *   counted in `unreadableNodes`; findings made before the failed read are kept.
- * - When no visited node exposes the Motion API the result has `apiAvailable: false` and no
- *   issues.
+ * - When no visited node exposes the Motion API the result has `apiAvailable: false`. The only
+ *   issues it can then have are about the import limit, which needs plugin data only.
  * - The sublayers of an INSTANCE are not audited: they mirror the main component, which is where
  *   the export data lives. Their Ambient exports still count towards the import limit.
  * - `options.skipSubtree` excludes whole subtrees, such as the plugin's own preview frame.
  * - The importer keeps `MOTION_IMPORT_MAX_AMBIENT_NODES` Ambient exports per variant or top-level
- *   frame and ignores hidden nodes. The audit applies the same rule (see `ambientLimitScope`).
+ *   frame. The audit applies the same rule (see `ambientLimitScope` and
+ *   `findDroppedAmbientExports`). A scope never spans two top-level nodes, so auditing the
+ *   top-level nodes of a page one by one and merging the results gives the same answer.
  */
 export function auditMotionTree(
   roots: MotionCapableNode | readonly MotionCapableNode[],
@@ -303,7 +336,7 @@ export function auditMotionTree(
           result.issues.push({ ...finding, nodeId, nodeName });
         }
       }
-      if (!context.hidden && hasAmbientExport(node)) {
+      if (hasAmbientExport(node)) {
         const scopeNode = context.limitScope;
         const scopeId = scopeNode ? scopeNode.id : "";
         let scope = limitScopes.get(scopeId);
@@ -315,7 +348,11 @@ export function auditMotionTree(
           };
           limitScopes.set(scopeId, scope);
         }
-        scope.exports.set(nodeId, { nodeId, nodeName });
+        scope.exports.set(nodeId, {
+          nodeId,
+          nodeName,
+          hidden: context.hidden,
+        });
       }
       if (nodeType === "INSTANCE") context.insideInstance = true;
       children = node.children;
@@ -343,21 +380,48 @@ export function auditMotionTree(
   }
 
   for (const scope of limitScopes.values()) {
-    result.ambientExportCount += scope.exports.size;
-    if (!result.apiAvailable) continue;
-    for (const dropped of findDroppedAmbientExports([
-      ...scope.exports.values(),
-    ])) {
+    const all = [...scope.exports.values()];
+    const hiddenCount = all.filter((e) => e.hidden).length;
+    const visibleCount = all.length - hiddenCount;
+    result.ambientExportCount += visibleCount;
+    const hiddenNote =
+      hiddenCount > 0
+        ? ` (plus ${hiddenCount} hidden, which count when hidden layers are imported)`
+        : "";
+    for (const dropped of findDroppedAmbientExports(scope)) {
       result.issues.push({
         kind: "over_node_limit",
         nodeId: dropped.nodeId,
         nodeName: dropped.nodeName,
-        message: `Dropped at import: ${scope.kind} '${scope.name}' has ${scope.exports.size} layers with an Ambient export and the importer keeps the first ${MOTION_IMPORT_MAX_AMBIENT_NODES} per variant or top-level frame, in order of node id`,
+        message: `Dropped at import: ${scope.kind} '${scope.name}' has ${visibleCount} layers with an Ambient export${hiddenNote} and the importer keeps the first ${MOTION_IMPORT_MAX_AMBIENT_NODES} per variant or top-level frame, in order of node id`,
         hint: `Remove Motion from some layers in this ${scope.kind} or split it.`,
       });
     }
   }
   return result;
+}
+
+/** Combines the results of auditing several trees, for example the top-level nodes of a page. */
+export function mergeMotionAuditResults(
+  results: readonly MotionAuditResult[],
+): MotionAuditResult {
+  const merged: MotionAuditResult = {
+    apiAvailable: false,
+    nodesVisited: 0,
+    unreadableNodes: 0,
+    truncated: false,
+    ambientExportCount: 0,
+    issues: [],
+  };
+  for (const result of results) {
+    merged.apiAvailable = merged.apiAvailable || result.apiAvailable;
+    merged.nodesVisited += result.nodesVisited;
+    merged.unreadableNodes += result.unreadableNodes;
+    merged.truncated = merged.truncated || result.truncated;
+    merged.ambientExportCount += result.ambientExportCount;
+    merged.issues.push(...result.issues);
+  }
+  return merged;
 }
 
 function auditCaveats(result: MotionAuditResult): string[] {
@@ -379,12 +443,12 @@ function auditCaveats(result: MotionAuditResult): string[] {
  */
 export function formatMotionAuditSummary(result: MotionAuditResult): string {
   const caveats = auditCaveats(result);
-  const caveatSuffix = caveats.length > 0 ? ` (${caveats.join("; ")})` : "";
-  if (!result.apiAvailable) {
+  if (!result.apiAvailable && result.issues.length === 0) {
     return caveats.length > 0
-      ? `Motion check: no Figma Motion data found${caveatSuffix}`
+      ? `Motion check: no Figma Motion data found (${caveats.join("; ")})`
       : MOTION_UNAVAILABLE_STATUS_MESSAGE;
   }
+  const caveatSuffix = caveats.length > 0 ? ` (${caveats.join("; ")})` : "";
   const parts: string[] = [];
   for (const kind of MOTION_AUDIT_ISSUE_KINDS) {
     const names = result.issues
@@ -398,48 +462,4 @@ export function formatMotionAuditSummary(result: MotionAuditResult): string {
     );
   }
   return `Motion check: ${parts.length > 0 ? parts.join("; ") : "no issues"}${caveatSuffix}`;
-}
-
-/**
- * The audit result as issues for the Motion issues panel: one per finding, followed by notes about
- * the scope of the check. Without the Motion API the only issue is the note that says so.
- */
-export function motionIssuesFromAudit(
-  result: MotionAuditResult,
-): MotionIssue[] {
-  if (!result.apiAvailable && !result.truncated) {
-    return [
-      {
-        severity: "info",
-        code: "motion_unavailable",
-        message: MOTION_UNAVAILABLE_STATUS_MESSAGE,
-        hint: "Figma Motion must be available in this file to check or export Motion.",
-      },
-    ];
-  }
-  const issues: MotionIssue[] = result.issues.map((issue) => ({
-    // An export that the importer drops is lost without any other signal, so it is an error.
-    severity: issue.kind === "over_node_limit" ? "error" : "warning",
-    code: issue.kind,
-    nodeId: issue.nodeId,
-    nodeName: issue.nodeName,
-    message: issue.message,
-    hint: issue.hint,
-  }));
-  if (result.unreadableNodes > 0) {
-    issues.push({
-      severity: "warning",
-      code: "unreadable_nodes",
-      message: `${result.unreadableNodes} layer${result.unreadableNodes === 1 ? "" : "s"} could not be read, so this check may be incomplete`,
-      hint: "Press Check Motion again.",
-    });
-  }
-  if (result.truncated) {
-    issues.push({
-      severity: "info",
-      code: "check_truncated",
-      message: `The check stopped after ${result.nodesVisited} layers; the rest of the page was not checked`,
-    });
-  }
-  return issues;
 }

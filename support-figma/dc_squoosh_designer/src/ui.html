@@ -188,6 +188,9 @@
         font-family: inherit;
         font-size: 11px;
       }
+      .toolbar-row select:disabled {
+        opacity: 0.5;
+      }
       .toolbar-field,
       .toolbar-check {
         flex: 0 0 auto;
@@ -541,35 +544,37 @@
       <div class="toolbar-motion">
         <div class="toolbar-row" role="toolbar" aria-label="Figma Motion">
           <span class="toolbar-title">Figma Motion</span>
-          <label class="toolbar-field" for="motion-mode-select">
-            Mode
-            <select id="motion-mode-select" title="Motion export mode">
-              <option value="ambient">Ambient</option>
-              <option value="entry">Entry (*→V)</option>
-            </select>
-          </label>
-          <label class="toolbar-field" for="motion-repeat-select">
-            Repeat
-            <select id="motion-repeat-select" title="Motion repeat mode">
-              <option value="LoopForever">Loop</option>
-              <option value="NoRepeat">Once</option>
-            </select>
-          </label>
-          <label class="toolbar-field" for="motion-direction-select">
-            Direction
-            <select
-              id="motion-direction-select"
-              title="Motion playback direction"
-            >
-              <option value="Normal">Normal</option>
-              <option value="Reverse">Reverse</option>
-              <option value="Alternate">Alternate</option>
-            </select>
-          </label>
+          <span id="motion-options" class="toolbar-group">
+            <label class="toolbar-field" for="motion-mode-select">
+              Mode
+              <select id="motion-mode-select" title="Motion export mode">
+                <option value="ambient">Ambient</option>
+                <option value="entry">Entry (*→V)</option>
+              </select>
+            </label>
+            <label class="toolbar-field" for="motion-repeat-select">
+              Repeat
+              <select id="motion-repeat-select" title="Motion repeat mode">
+                <option value="LoopForever">Loop</option>
+                <option value="NoRepeat">Once</option>
+              </select>
+            </label>
+            <label class="toolbar-field" for="motion-direction-select">
+              Direction
+              <select
+                id="motion-direction-select"
+                title="Motion playback direction"
+              >
+                <option value="Normal">Normal</option>
+                <option value="Reverse">Reverse</option>
+                <option value="Alternate">Alternate</option>
+              </select>
+            </label>
+          </span>
           <button
             id="import-motion-button"
             class="btn-primary"
-            title="Export the Figma Motion keyframes of the selection to DesignCompose. Press it again after every Motion edit."
+            title="Export the Figma Motion keyframes of every layer in this document to DesignCompose. Press it again after every Motion edit."
           >
             <svg class="btn-icon" viewBox="0 0 12 12" aria-hidden="true">
               <path d="M5.25 1h1.5v5.2l1.7-1.7 1.05 1.05L6 9.05 2.5 5.55 3.55 4.5l1.7 1.7V1ZM1.5 10h9v1.5h-9V10Z" />
@@ -578,7 +583,7 @@
           </button>
           <button
             id="check-motion-button"
-            title="Check this page for Figma Motion that is missing from, or newer than, the DesignCompose export"
+            title="Check the whole document for Figma Motion that is missing from, or newer than, the DesignCompose export"
           >
             Check Motion
           </button>
@@ -629,7 +634,7 @@
             <span id="motion-issues-summary" class="issues-panel-summary"></span>
             <button
               id="motion-issues-recheck"
-              title="Check this page again"
+              title="Check the whole document again"
             >
               Re-check
             </button>

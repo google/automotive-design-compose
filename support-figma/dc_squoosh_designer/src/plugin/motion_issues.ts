@@ -18,16 +18,54 @@
 // Figma Motion (from Import Motion and from Check Motion) is shown to the designer as one of these.
 
 import {
+  MotionAuditIssueKind,
+  MotionAuditResult,
   MotionExtractionWarning,
   MotionExtractionWarningKind,
 } from "./motion_types";
 
 export type MotionIssueSeverity = "error" | "warning" | "info";
 
+/**
+ * Stable identifier of the kind of issue. Import Motion and Check Motion use the same code for the
+ * same condition.
+ */
+export type MotionIssueCode =
+  /** A layer has Motion keyframes but no export. */
+  | "not_exported"
+  /** The export of a layer is older than its keyframes. */
+  | "stale"
+  /** A layer has an export but no keyframes that can be exported. */
+  | "orphan_export"
+  /** A layer uses Figma animation styles, which are not exported. */
+  | "animation_styles"
+  /** A layer has keyframes on tracks that are not exported, or only partly. */
+  | "unsupported_tracks"
+  /** A keyframe whose value does not fit its track was left out. */
+  | "bad_keyframe"
+  /** The importer drops the export of a layer because its variant or frame has too many. */
+  | "over_node_limit"
+  /** The stored repeat or direction of a layer was not valid and was replaced. */
+  | "legacy_options"
+  | "entry_needs_component"
+  | "entry_collision"
+  | "entry_note"
+  /** A warning from the exporter that has no kind of its own. */
+  | "import_warning"
+  /** Figma Motion is not available in this file. */
+  | "motion_unavailable"
+  /** Some layers could not be read, so the result may be incomplete. */
+  | "unreadable_nodes"
+  /** The check stopped before it had seen every layer. */
+  | "check_truncated"
+  /** Only the current page could be looked at. */
+  | "pages_not_loaded"
+  /** The check itself failed. */
+  | "check_failed";
+
 export interface MotionIssue {
   severity: MotionIssueSeverity;
-  /** Stable identifier of the kind of issue, for example `not_exported`. */
-  code: string;
+  code: MotionIssueCode;
   /** The layer the issue is about, if any. The UI can select it. */
   nodeId?: string;
   nodeName?: string;
@@ -52,6 +90,9 @@ export interface MotionStatusMessage {
   source?: MotionIssueSource;
 }
 
+export const MOTION_UNAVAILABLE_STATUS_MESSAGE =
+  "Figma Motion is not available in this file; nothing was checked";
+
 /** Order in which severities are listed, most severe first. */
 export const MOTION_ISSUE_SEVERITIES: readonly MotionIssueSeverity[] = [
   "error",
@@ -59,51 +100,71 @@ export const MOTION_ISSUE_SEVERITIES: readonly MotionIssueSeverity[] = [
   "info",
 ];
 
-interface WarningPresentation {
+function plural(count: number, singular: string): string {
+  return `${count} ${singular}${count === 1 ? "" : "s"}`;
+}
+
+/** The note that Figma Motion is not available. */
+export function motionUnavailableIssue(): MotionIssue {
+  return {
+    severity: "info",
+    code: "motion_unavailable",
+    message: MOTION_UNAVAILABLE_STATUS_MESSAGE,
+    hint: "Figma Motion must be available in this file to check or export Motion.",
+  };
+}
+
+interface IssuePresentation {
   severity: MotionIssueSeverity;
+  code: MotionIssueCode;
   hint?: string;
 }
 
 const WARNING_PRESENTATION: Record<
   MotionExtractionWarningKind,
-  WarningPresentation
+  IssuePresentation
 > = {
   animation_styles: {
     severity: "warning",
+    code: "animation_styles",
     hint: "Recreate the animation with hand-made keyframes.",
   },
   unsupported_track: {
     severity: "warning",
+    code: "unsupported_tracks",
     hint: "Animate a supported property instead, or remove this track.",
   },
   bad_keyframe: {
     severity: "warning",
+    code: "bad_keyframe",
     hint: "Check the value of this keyframe in Figma Motion.",
   },
   // Nothing was written for the layer, so the import did not do what was asked.
   entry_needs_component: {
     severity: "error",
+    code: "entry_needs_component",
     hint: "Select a component or a variant, then press Import Motion again.",
   },
   entry_collision: {
     severity: "warning",
+    code: "entry_collision",
     hint: "Rename or delete the existing transition, then press Import Motion again.",
   },
-  entry_note: { severity: "info" },
+  entry_note: { severity: "info", code: "entry_note" },
+  legacy_options: { severity: "info", code: "legacy_options" },
 };
 
-/** Turns the warnings of an Import Motion run into issues. */
-export function motionIssuesFromImport(result: {
-  apiSeen: boolean;
-  warnings: readonly MotionExtractionWarning[];
-}): MotionIssue[] {
-  const issues: MotionIssue[] = result.warnings.map((warning) => {
-    const presentation: WarningPresentation = warning.kind
+/** Turns warnings of the exporter into issues. */
+export function motionIssuesFromWarnings(
+  warnings: readonly MotionExtractionWarning[],
+): MotionIssue[] {
+  return warnings.map((warning) => {
+    const presentation: IssuePresentation = warning.kind
       ? WARNING_PRESENTATION[warning.kind]
-      : { severity: "warning" };
+      : { severity: "warning", code: "import_warning" };
     return {
       severity: presentation.severity,
-      code: warning.kind ?? "import_warning",
+      code: presentation.code,
       nodeId: warning.nodeId,
       nodeName: warning.nodeName,
       property: warning.property,
@@ -111,12 +172,66 @@ export function motionIssuesFromImport(result: {
       ...(presentation.hint !== undefined ? { hint: presentation.hint } : {}),
     };
   });
+}
+
+/** Turns the warnings of an Import Motion run on the selection into issues. */
+export function motionIssuesFromImport(result: {
+  apiSeen: boolean;
+  warnings: readonly MotionExtractionWarning[];
+}): MotionIssue[] {
+  const issues = motionIssuesFromWarnings(result.warnings);
   if (!result.apiSeen) {
+    issues.push(motionUnavailableIssue());
+  }
+  return issues;
+}
+
+const AUDIT_PRESENTATION: Record<
+  MotionAuditIssueKind,
+  { severity: MotionIssueSeverity; code: MotionIssueCode }
+> = {
+  not_exported: { severity: "warning", code: "not_exported" },
+  stale: { severity: "warning", code: "stale" },
+  orphan_export: { severity: "warning", code: "orphan_export" },
+  animation_styles_unsupported: {
+    severity: "warning",
+    code: "animation_styles",
+  },
+  unsupported_tracks: { severity: "warning", code: "unsupported_tracks" },
+  // An export that the importer drops is lost without any other signal, so it is an error.
+  over_node_limit: { severity: "error", code: "over_node_limit" },
+};
+
+/**
+ * The result of a Motion audit as issues: one per finding, followed by notes about the scope of
+ * the check.
+ */
+export function motionIssuesFromAudit(
+  result: MotionAuditResult,
+): MotionIssue[] {
+  const issues: MotionIssue[] = result.issues.map((issue) => ({
+    ...AUDIT_PRESENTATION[issue.kind],
+    nodeId: issue.nodeId,
+    nodeName: issue.nodeName,
+    message: issue.message,
+    hint: issue.hint,
+  }));
+  if (!result.apiAvailable && !result.truncated) {
+    issues.push(motionUnavailableIssue());
+  }
+  if (result.unreadableNodes > 0) {
+    issues.push({
+      severity: "warning",
+      code: "unreadable_nodes",
+      message: `${plural(result.unreadableNodes, "layer")} could not be read, so this check may be incomplete`,
+      hint: "Press Check Motion again.",
+    });
+  }
+  if (result.truncated) {
     issues.push({
       severity: "info",
-      code: "motion_unavailable",
-      message: "Figma Motion is not available on the selection",
-      hint: "Figma Motion must be available in this file to export Motion.",
+      code: "check_truncated",
+      message: `The check stopped after ${plural(result.nodesVisited, "layer")}; the rest was not checked`,
     });
   }
   return issues;
@@ -147,10 +262,6 @@ export function countMotionIssues(
   counts.level =
     MOTION_ISSUE_SEVERITIES.find((severity) => counts[severity] > 0) ?? "none";
   return counts;
-}
-
-function plural(count: number, singular: string): string {
-  return `${count} ${singular}${count === 1 ? "" : "s"}`;
 }
 
 /** Short label of the issue counts, for example `2 errors, 1 warning`; `No Motion issues` if empty. */

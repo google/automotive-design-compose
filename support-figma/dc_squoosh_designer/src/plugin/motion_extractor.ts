@@ -36,9 +36,12 @@ import {
   MotionImportMode,
   MotionKeyframe,
   MotionManualKeyframeTracks,
+  MotionReexportOptions,
+  MotionReexportResult,
   MotionStalenessStatus,
   MotionTrack,
   NodeMotionExtraction,
+  StoredMotionOptions,
 } from "./motion_types";
 
 export const MOTION_STALE_STATUS_MESSAGE = "Out of date — re-export Motion";
@@ -1241,4 +1244,219 @@ export function writeExtractedMotion(
     importedCount += 1;
   }
   return { importedCount, warnings };
+}
+
+/** Repeat of a layer that is exported for the first time. */
+export const MOTION_DEFAULT_REPEAT: DcRepeatTypeJson = "LoopForever";
+
+/** Direction of a layer that is exported for the first time. */
+export const MOTION_DEFAULT_DIRECTION: DcPlaybackDirectionJson = "Normal";
+
+/** The importer reads the repeat names without regard to case. */
+function parseStoredRepeat(value: unknown): DcRepeatTypeJson | null {
+  if (typeof value === "string") {
+    const name = value.toLowerCase();
+    if (name === "loopforever") return "LoopForever";
+    if (name === "norepeat") return "NoRepeat";
+    return null;
+  }
+  if (typeof value === "object" && value !== null) {
+    const count = (value as { Repeat?: unknown }).Repeat;
+    if (typeof count === "number" && Number.isInteger(count) && count >= 0) {
+      return { Repeat: count };
+    }
+  }
+  return null;
+}
+
+/** The importer also reads the direction names in other spellings, such as `ALTERNATE`. */
+function parseStoredDirection(value: unknown): DcPlaybackDirectionJson | null {
+  if (typeof value !== "string") return null;
+  switch (value.toLowerCase().replace(/^playback_direction_/, "")) {
+    case "normal":
+      return "Normal";
+    case "reverse":
+      return "Reverse";
+    case "alternate":
+      return "Alternate";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Reads the repeat and the direction that the Ambient export of a node stores, so that exporting
+ * the node again keeps them.
+ *
+ * - A node without an export gets the defaults (`MOTION_DEFAULT_REPEAT`,
+ *   `MOTION_DEFAULT_DIRECTION`).
+ * - A missing value means what the importer makes of it: play once, in the normal direction.
+ * - A value that is present but not valid is replaced by the default and listed in `invalid`.
+ */
+export function readStoredMotionOptions(
+  node: MotionCapableNode,
+): StoredMotionOptions {
+  const options: StoredMotionOptions = {
+    hasExport: false,
+    repeatType: MOTION_DEFAULT_REPEAT,
+    direction: MOTION_DEFAULT_DIRECTION,
+    invalid: [],
+  };
+  if (!hasAmbientExport(node)) return options;
+  options.hasExport = true;
+
+  let stored: unknown;
+  try {
+    const parsed: unknown = JSON.parse(
+      node.getSharedPluginData!("designcompose", "squoosh_ambient"),
+    );
+    stored = Array.isArray(parsed) ? parsed[0] : parsed;
+  } catch {
+    stored = null;
+  }
+  if (typeof stored !== "object" || stored === null) {
+    options.invalid.push("an export that cannot be read");
+    return options;
+  }
+
+  const { repeat_type: storedRepeat, direction: storedDirection } = stored as {
+    repeat_type?: unknown;
+    direction?: unknown;
+  };
+  if (storedRepeat === undefined) {
+    options.repeatType = "NoRepeat";
+  } else {
+    const repeat = parseStoredRepeat(storedRepeat);
+    if (repeat !== null) {
+      options.repeatType = repeat;
+    } else {
+      options.invalid.push(`repeat ${JSON.stringify(storedRepeat)}`);
+    }
+  }
+  if (storedDirection !== undefined) {
+    const direction = parseStoredDirection(storedDirection);
+    if (direction !== null) {
+      options.direction = direction;
+    } else {
+      options.invalid.push(`direction ${JSON.stringify(storedDirection)}`);
+    }
+  }
+  return options;
+}
+
+/**
+ * Exports the Ambient Motion of every node in a tree again, without regard to the selection.
+ *
+ * - Each node keeps the repeat and the direction of its stored export (see
+ *   `readStoredMotionOptions`); a node exported for the first time gets the defaults.
+ * - A node whose stored export already equals the new one is not written.
+ * - A node that has an export but no exportable keyframes is left alone. The Motion audit reports
+ *   it.
+ * - Instances are skipped with everything inside them: the importer applies the export of the
+ *   main component to its instances.
+ * - A node whose Motion data cannot be read is reported as a warning and skipped.
+ */
+export function reexportMotionTree(
+  root: MotionCapableNode,
+  options?: MotionReexportOptions,
+): MotionReexportResult {
+  const result: MotionReexportResult = {
+    apiAvailable: false,
+    added: 0,
+    updated: 0,
+    unchanged: 0,
+    warnings: [],
+  };
+
+  const exportNode = (node: MotionCapableNode): void => {
+    if (hasMotionApi(node)) result.apiAvailable = true;
+    if (hasAnimationStyles(node)) {
+      result.warnings.push({
+        nodeId: node.id,
+        nodeName: node.name,
+        property: MOTION_ANIMATION_STYLES_PROPERTY,
+        reason: MOTION_ANIMATION_STYLES_UNSUPPORTED_REASON,
+        kind: "animation_styles",
+      });
+    }
+    const stored = readStoredMotionOptions(node);
+    const { item, warnings } = extractNodeMotion(node, {
+      repeatType: stored.repeatType,
+      direction: stored.direction,
+    });
+    result.warnings.push(...warnings);
+    if (!item) return;
+
+    if (stored.invalid.length > 0) {
+      result.warnings.push({
+        nodeId: node.id,
+        nodeName: node.name,
+        property: "squoosh_ambient",
+        reason: `The stored export had ${stored.invalid.join(" and ")}, which is not valid. The default was used instead (Repeat: Loop, Direction: Normal)`,
+        kind: "legacy_options",
+      });
+    }
+    if (stored.hasExport) {
+      let same = false;
+      try {
+        same =
+          canonicalMotionJson(
+            JSON.parse(
+              node.getSharedPluginData!("designcompose", "squoosh_ambient"),
+            ),
+          ) === canonicalMotionJson(item.nodeAnimation);
+      } catch {
+        same = false;
+      }
+      if (same) {
+        result.unchanged += 1;
+        return;
+      }
+    }
+    applyNodeAnimationToNode(node, item.nodeAnimation);
+    if (stored.hasExport) {
+      result.updated += 1;
+    } else {
+      result.added += 1;
+    }
+  };
+
+  const visit = (node: MotionCapableNode): void => {
+    if (typeof node !== "object" || node === null) return;
+    let children: readonly MotionCapableNode[] | undefined;
+    try {
+      if (options?.skipSubtree && options.skipSubtree(node)) return;
+      if (node.type === "INSTANCE") return;
+      children = node.children;
+    } catch {
+      return;
+    }
+    try {
+      exportNode(node);
+    } catch {
+      let nodeId = "";
+      let nodeName = "";
+      try {
+        nodeId = node.id;
+        nodeName = node.name;
+      } catch {
+        // Report the layer without a name.
+      }
+      result.warnings.push({
+        nodeId,
+        nodeName,
+        property: "motion",
+        reason:
+          "The Motion data of this layer could not be read, so it was not exported",
+      });
+    }
+    if (Array.isArray(children)) {
+      for (const child of children) {
+        visit(child);
+      }
+    }
+  };
+
+  visit(root);
+  return result;
 }

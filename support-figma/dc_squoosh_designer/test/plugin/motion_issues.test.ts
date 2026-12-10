@@ -23,11 +23,18 @@ import {
   describeMotionIssueCounts,
   groupMotionIssues,
   MotionIssue,
+  MotionIssueCode,
   motionIssuesFromImport,
+  motionIssuesFromWarnings,
+  motionUnavailableIssue,
+  MOTION_UNAVAILABLE_STATUS_MESSAGE,
 } from "../../src/plugin/motion_issues";
 import { floatTrack, makeMotionNode, opacityTracks } from "./motion_test_nodes";
 
-function issue(severity: MotionIssue["severity"], code: string): MotionIssue {
+function issue(
+  severity: MotionIssue["severity"],
+  code: MotionIssueCode,
+): MotionIssue {
   return { severity, code, message: code };
 }
 
@@ -86,7 +93,7 @@ describe("Motion issues: from Import Motion", () => {
       },
       {
         severity: "warning",
-        code: "unsupported_track",
+        code: "unsupported_tracks",
         nodeId: "1:3",
         nodeName: "Glow",
         property: "effects",
@@ -169,11 +176,35 @@ describe("Motion issues: from Import Motion", () => {
 
   it("adds a note when Figma Motion is not available on the selection", () => {
     expect(motionIssuesFromImport({ apiSeen: false, warnings: [] })).toEqual([
+      motionUnavailableIssue(),
+    ]);
+    expect(motionUnavailableIssue()).toEqual({
+      severity: "info",
+      code: "motion_unavailable",
+      message: MOTION_UNAVAILABLE_STATUS_MESSAGE,
+      hint: expect.any(String),
+    });
+  });
+
+  it("presents a replaced stored option as a note that names the layer", () => {
+    expect(
+      motionIssuesFromWarnings([
+        {
+          nodeId: "5:1",
+          nodeName: "Old",
+          property: "squoosh_ambient",
+          reason: 'The stored export had repeat "PingPong", which is not valid',
+          kind: "legacy_options",
+        },
+      ]),
+    ).toEqual([
       {
         severity: "info",
-        code: "motion_unavailable",
-        message: "Figma Motion is not available on the selection",
-        hint: expect.any(String),
+        code: "legacy_options",
+        nodeId: "5:1",
+        nodeName: "Old",
+        property: "squoosh_ambient",
+        message: 'The stored export had repeat "PingPong", which is not valid',
       },
     ]);
   });
@@ -186,10 +217,10 @@ describe("Motion issues: from Import Motion", () => {
 describe("Motion issues: counts and groups", () => {
   it("counts by severity and takes the most severe as the level", () => {
     const counts = countMotionIssues([
-      issue("warning", "a"),
-      issue("info", "b"),
-      issue("error", "c"),
-      issue("warning", "d"),
+      issue("warning", "stale"),
+      issue("info", "legacy_options"),
+      issue("error", "check_failed"),
+      issue("warning", "not_exported"),
     ]);
 
     expect(counts).toEqual({
@@ -206,13 +237,17 @@ describe("Motion issues: counts and groups", () => {
 
   it.each([
     [[], "none", "No Motion issues"],
-    [[issue("info", "a")], "info", "1 note"],
+    [[issue("info", "legacy_options")], "info", "1 note"],
     [
-      [issue("warning", "a"), issue("info", "b")],
+      [issue("warning", "stale"), issue("info", "legacy_options")],
       "warning",
       "1 warning, 1 note",
     ],
-    [[issue("error", "a"), issue("error", "b")], "error", "2 errors"],
+    [
+      [issue("error", "check_failed"), issue("error", "over_node_limit")],
+      "error",
+      "2 errors",
+    ],
   ])("describes %j", (issues, level, label) => {
     const counts = countMotionIssues(issues as MotionIssue[]);
 
@@ -222,16 +257,16 @@ describe("Motion issues: counts and groups", () => {
 
   it("groups by severity, most severe first, and keeps the order inside a group", () => {
     const groups = groupMotionIssues([
-      issue("warning", "w1"),
-      issue("error", "e1"),
-      issue("warning", "w2"),
+      issue("warning", "stale"),
+      issue("error", "check_failed"),
+      issue("warning", "not_exported"),
     ]);
 
     expect(
       groups.map((g) => [g.severity, g.issues.map((i) => i.code)]),
     ).toEqual([
-      ["error", ["e1"]],
-      ["warning", ["w1", "w2"]],
+      ["error", ["check_failed"]],
+      ["warning", ["stale", "not_exported"]],
     ]);
   });
 });

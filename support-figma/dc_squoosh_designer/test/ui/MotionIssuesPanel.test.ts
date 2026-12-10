@@ -39,7 +39,7 @@ const ISSUES: MotionIssue[] = [
     nodeId: "1:2",
     nodeName: "Pulse",
     message: "Has Motion keyframes but no DesignCompose export",
-    hint: "Select it and press Import Motion if it should animate.",
+    hint: "Press Import Motion if it should animate.",
   },
   {
     severity: "error",
@@ -51,7 +51,7 @@ const ISSUES: MotionIssue[] = [
   },
   {
     severity: "warning",
-    code: "unsupported_track",
+    code: "unsupported_tracks",
     nodeId: "1:3",
     nodeName: "Glow",
     property: "effects",
@@ -134,7 +134,7 @@ describe("MotionIssuesPanel", () => {
     expect(items.map((item) => (item as HTMLElement).dataset.code)).toEqual([
       "over_node_limit",
       "not_exported",
-      "unsupported_track",
+      "unsupported_tracks",
       "check_truncated",
     ]);
     const glow = items[2];
@@ -147,7 +147,7 @@ describe("MotionIssuesPanel", () => {
     );
     expect(glow.querySelector(".issues-item-hint")).toBeNull();
     expect(items[1].querySelector(".issues-item-hint")!.textContent).toBe(
-      "Select it and press Import Motion if it should animate.",
+      "Press Import Motion if it should animate.",
     );
     // An issue without a layer has no layer button.
     expect(items[3].querySelector(".issues-item-node")).toBeNull();

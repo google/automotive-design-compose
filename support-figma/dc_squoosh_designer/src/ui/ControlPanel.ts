@@ -18,6 +18,7 @@ import { EventEmitter } from "../timeline/EventEmitter";
 import { PlaybackController } from "../timeline/PlaybackController";
 import { Variant, KeyframeTime } from "../timeline/types";
 import { DataMapper } from "../services/DataMapper";
+import { ENTRY_MODE_UI_ENABLED } from "../plugin/motion_config";
 
 /**
  * Settings for the animation configuration.
@@ -243,7 +244,9 @@ export class ControlPanel extends EventEmitter {
     if (this.importMotionButton) {
       this.importMotionButton.onclick = () => {
         const mode =
-          this.motionModeSelect?.value === "entry" ? "entry" : "ambient";
+          ENTRY_MODE_UI_ENABLED && this.motionModeSelect?.value === "entry"
+            ? "entry"
+            : "ambient";
         const repeatType = this.motionRepeatSelect?.value || "LoopForever";
         const direction = this.motionDirectionSelect?.value || "Normal";
         this.emit("import-motion", { mode, repeatType, direction });
@@ -252,6 +255,7 @@ export class ControlPanel extends EventEmitter {
     if (this.clearAmbientButton) {
       this.clearAmbientButton.onclick = () => this.emit("clear-ambient-motion");
     }
+    this.setupMotionOptions();
     if (this.checkMotionButton) {
       this.checkMotionButton.onclick = () => this.emit("check-motion");
     }
@@ -589,6 +593,35 @@ export class ControlPanel extends EventEmitter {
    */
   public setSelectedFrame(index: number) {
     this.keyframeSelect.value = String(index);
+  }
+
+  /**
+   * The Mode, Repeat and Direction selects belong to the Entry export mode. They are hidden when
+   * that mode is switched off. Repeat and Direction are only used by Entry: an Ambient import
+   * keeps the repeat and the direction that each layer already has.
+   */
+  private setupMotionOptions() {
+    const options = document.getElementById("motion-options");
+    if (options) {
+      options.hidden = !ENTRY_MODE_UI_ENABLED;
+    }
+    const update = () => {
+      const entry = this.motionModeSelect?.value === "entry";
+      for (const select of [
+        this.motionRepeatSelect,
+        this.motionDirectionSelect,
+      ]) {
+        if (!select) continue;
+        select.disabled = !entry;
+        select.title = entry
+          ? "Used for the Entry transition"
+          : "Only used by Entry mode. Ambient keeps the repeat and direction each layer already has.";
+      }
+    };
+    if (this.motionModeSelect) {
+      this.motionModeSelect.addEventListener("change", update);
+    }
+    update();
   }
 
   /** Sets the label of the play button; its icon follows the `is-playing` class. */

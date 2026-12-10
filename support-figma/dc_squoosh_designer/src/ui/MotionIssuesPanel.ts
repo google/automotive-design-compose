@@ -166,7 +166,7 @@ export class MotionIssuesPanel extends EventEmitter {
       const empty = document.createElement("p");
       empty.className = "issues-empty";
       empty.textContent =
-        "Nothing to report. Re-check looks at every layer on this page.";
+        "Nothing to report. Re-check looks at every layer in this document.";
       this.list.appendChild(empty);
       return;
     }

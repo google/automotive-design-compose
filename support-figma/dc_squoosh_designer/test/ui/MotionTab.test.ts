@@ -327,4 +327,50 @@ describe("MotionTab: tabs and Motion list messages", () => {
     expect(document.querySelectorAll(".motion-row")).toHaveLength(2);
     expect(el("motion-issues-count").textContent).toBe("2");
   });
+
+  it("keeps an over_node_limit error when Repeat is edited on a dropped layer", () => {
+    const overLimitIssue: MotionIssue = {
+      severity: "error",
+      code: "over_node_limit",
+      nodeId: "1:3",
+      nodeName: "Glow",
+      message: "Over the 64-layer limit",
+    };
+    const droppedRow = row("1:3", "Glow", {
+      status: "dropped",
+      findings: [
+        {
+          kind: "over_node_limit",
+          message: "Over the 64-layer limit",
+          hint: "Remove Motion from some layers.",
+        },
+      ],
+    });
+    const inv = inventory(true);
+    inv.groups[0].rows[1] = droppedRow;
+    receive({
+      type: "motion-inventory",
+      inventory: inv,
+      summary: "",
+      issues: [overLimitIssue],
+      source: "check",
+    });
+
+    receive({
+      type: "motion-row-update",
+      nodeId: "1:3",
+      row: row("1:3", "Glow", { repeat: "once" }),
+      issues: [],
+      summary: "Repeat set to Once on 'Glow'",
+    });
+
+    expect(
+      document.querySelector<HTMLElement>('.motion-row[data-node-id="1:3"]')!
+        .dataset.status,
+    ).toBe("dropped");
+    expect(el("motion-issues-count").textContent).toBe("1");
+    expect(el("tab-motion-badge").textContent).toBe("1");
+    expect(el("tab-motion-badge").dataset.level).toBe("error");
+    expect(el("motion-issues-list").textContent).toContain("Glow");
+  });
 });

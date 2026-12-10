@@ -518,4 +518,32 @@ describe("Figma Motion Extractor", () => {
     expect(replacedMatrix.transitions).toHaveLength(1);
     expect(replacedMatrix.transitions[0].name).toBe("MotionEntry");
   });
+
+  it("unwraps legacy array-wrapped squoosh_ambient payloads in checkMotionStaleness", () => {
+    const node = makeMockPluginNode({
+      id: "1:50",
+      name: "LegacyArray",
+      manualKeyframeTracks: {
+        ROTATION: {
+          keyframes: [
+            { timelinePosition: 0, value: { type: "FLOAT", value: 0 } },
+            { timelinePosition: 1, value: { type: "FLOAT", value: 90 } },
+          ],
+        },
+      },
+    });
+    const { items } = extractMotionFromNodeTree(node, {
+      repeatType: "LoopForever",
+      direction: "Normal",
+    });
+    node.setSharedPluginData!(
+      "designcompose",
+      "squoosh_ambient",
+      JSON.stringify([items[0].nodeAnimation]),
+    );
+
+    const status = checkMotionStaleness(node);
+    expect(status.isStale).toBe(false);
+    expect(status.statusMessage).toBeNull();
+  });
 });

@@ -283,9 +283,11 @@ export function checkMotionStaleness(
   let hasStoredPayload = false;
 
   if (rawStored && rawStored.trim().length > 0) {
-    try {
-      const parsed = JSON.parse(rawStored) as Partial<DcNodeAnimationJson>;
-      hasStoredPayload = true;
+    hasStoredPayload = true;
+    const parsed = parseStoredAmbientEntry(
+      node,
+    ) as Partial<DcNodeAnimationJson> | null;
+    if (parsed) {
       storedHash =
         typeof parsed.source_hash === "string" ? parsed.source_hash : null;
       if (storedRepeat === undefined && parsed.repeat_type !== undefined) {
@@ -297,9 +299,6 @@ export function checkMotionStaleness(
       if (storedPivot === undefined && parsed.pivot !== undefined) {
         storedPivot = parsed.pivot;
       }
-    } catch {
-      hasStoredPayload = true;
-      storedHash = null;
     }
   }
 
@@ -1409,19 +1408,18 @@ export function readStoredMotionExport(
 ): StoredMotionExport | null {
   if (!hasAmbientExport(node)) return null;
   const stored = parseStoredAmbientEntry(node);
+  const options = storedOptionsOf(stored);
   const summary: StoredMotionExport = {
-    options: storedOptionsOf(stored),
-    repeatReadable: true,
+    options,
+    repeatReadable:
+      stored !== null &&
+      !options.invalid.some((text) => text.startsWith("repeat ")),
     durationMs: null,
     properties: [],
   };
   if (stored === null) {
-    summary.repeatReadable = false;
     return summary;
   }
-  summary.repeatReadable =
-    stored.repeat_type === undefined ||
-    parseStoredRepeat(stored.repeat_type) !== null;
   const duration = stored.duration as Partial<DcDurationJson> | undefined;
   if (typeof duration === "object" && duration !== null) {
     const secs = typeof duration.secs === "number" ? duration.secs : 0;
@@ -1585,20 +1583,8 @@ export function setStoredMotionRepeat(
   }
 
   // No keyframes left to export: replace the repeat inside the stored export.
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(
-      node.getSharedPluginData!("designcompose", "squoosh_ambient"),
-    );
-  } catch {
-    parsed = null;
-  }
-  const entry: unknown = Array.isArray(parsed) ? parsed[0] : parsed;
-  if (
-    typeof entry !== "object" ||
-    entry === null ||
-    !node.setSharedPluginData
-  ) {
+  const stored = parseStoredAmbientEntry(node);
+  if (stored === null || !node.setSharedPluginData) {
     return {
       ok: false,
       written: false,
@@ -1606,7 +1592,6 @@ export function setStoredMotionRepeat(
       warnings: result.warnings,
     };
   }
-  const stored = entry as Record<string, unknown>;
   if (stored.repeat_type === repeatType) {
     return { ok: true, written: false, warnings: result.warnings };
   }
@@ -1614,7 +1599,7 @@ export function setStoredMotionRepeat(
   node.setSharedPluginData(
     "designcompose",
     "squoosh_ambient",
-    JSON.stringify(parsed),
+    JSON.stringify(stored),
   );
   return { ok: true, written: true, warnings: result.warnings };
 }

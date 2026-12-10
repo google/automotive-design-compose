@@ -233,18 +233,34 @@ export class MotionList extends EventEmitter {
       }
       const wasCounted = old.exported;
       const isCounted = next !== null && next.exported;
-      if (wasCounted !== isCounted) {
-        const delta = isCounted ? 1 : -1;
-        const hidden = (next ?? old).hidden;
-        if (hidden) {
-          group.hiddenExportCount = Math.max(
-            0,
-            group.hiddenExportCount + delta,
-          );
+      if (wasCounted && !isCounted) {
+        if (old.hidden) {
+          group.hiddenExportCount = Math.max(0, group.hiddenExportCount - 1);
         } else {
-          group.exportCount = Math.max(0, group.exportCount + delta);
+          group.exportCount = Math.max(0, group.exportCount - 1);
         }
         // Which layers the importer drops depends on how many have an import.
+        needsRefresh = group.overLimit;
+      } else if (!wasCounted && isCounted && next) {
+        if (next.hidden) {
+          group.hiddenExportCount += 1;
+        } else {
+          group.exportCount += 1;
+        }
+        needsRefresh = group.overLimit;
+      } else if (
+        wasCounted &&
+        isCounted &&
+        next &&
+        old.hidden !== next.hidden
+      ) {
+        if (old.hidden) {
+          group.hiddenExportCount = Math.max(0, group.hiddenExportCount - 1);
+          group.exportCount += 1;
+        } else {
+          group.exportCount = Math.max(0, group.exportCount - 1);
+          group.hiddenExportCount += 1;
+        }
         needsRefresh = group.overLimit;
       }
       if (next) {
@@ -355,20 +371,70 @@ export class MotionList extends EventEmitter {
     }
   }
 
+  /** Releases pending timers held by this list instance. */
+  public dispose(): void {
+    this.cancelClearConfirm();
+  }
+
   /** Where the keyboard focus is inside the list, so that it survives a rendering. */
-  private focusedControl(): { nodeId: string; role: string } | null {
+  private focusedControl():
+    | { kind: "row"; nodeId: string; role: string }
+    | { kind: "group-toggle"; groupKey: string }
+    | { kind: "show-all"; groupKey: string }
+    | null {
     const active = document.activeElement as HTMLElement | null;
     if (!active || !this.container || !this.container.contains(active)) {
+      return null;
+    }
+    if (active.classList.contains("motion-group-toggle")) {
+      const section = active.closest<HTMLElement>(".motion-group");
+      if (section?.dataset.groupKey) {
+        return { kind: "group-toggle", groupKey: section.dataset.groupKey };
+      }
+      return null;
+    }
+    if (active.classList.contains("motion-show-all")) {
+      const section = active.closest<HTMLElement>(".motion-group");
+      if (section?.dataset.groupKey) {
+        return { kind: "show-all", groupKey: section.dataset.groupKey };
+      }
       return null;
     }
     const row = active.closest<HTMLElement>(".motion-row");
     const role = active.dataset.role;
     if (!row || !row.dataset.nodeId || !role) return null;
-    return { nodeId: row.dataset.nodeId, role };
+    return { kind: "row", nodeId: row.dataset.nodeId, role };
   }
 
-  private restoreFocus(focused: { nodeId: string; role: string } | null) {
-    if (!focused) return;
+  private restoreFocus(
+    focused:
+      | { kind: "row"; nodeId: string; role: string }
+      | { kind: "group-toggle"; groupKey: string }
+      | { kind: "show-all"; groupKey: string }
+      | null,
+  ) {
+    if (!focused || !this.container) return;
+    if (focused.kind === "group-toggle") {
+      const section = Array.from(
+        this.container.querySelectorAll<HTMLElement>(".motion-group"),
+      ).find((candidate) => candidate.dataset.groupKey === focused.groupKey);
+      section?.querySelector<HTMLElement>(".motion-group-toggle")?.focus();
+      return;
+    }
+    if (focused.kind === "show-all") {
+      const section = Array.from(
+        this.container.querySelectorAll<HTMLElement>(".motion-group"),
+      ).find((candidate) => candidate.dataset.groupKey === focused.groupKey);
+      if (!section) return;
+      const rows = section.querySelectorAll<HTMLElement>(
+        ".motion-row .motion-row-name-button",
+      );
+      const target =
+        rows[MOTION_LIST_MAX_ROWS_PER_GROUP] ??
+        section.querySelector<HTMLElement>(".motion-group-toggle");
+      target?.focus();
+      return;
+    }
     const row = this.findRowElement(focused.nodeId);
     const control = row
       ? Array.from(row.querySelectorAll<HTMLElement>("[data-role]")).find(
@@ -647,13 +713,11 @@ export class MotionList extends EventEmitter {
       );
     }
     if (group.rows.length === 0 && group.instanceExportCount === 0) {
-      body.appendChild(
-        element(
-          "p",
-          "motion-group-note",
-          "The imported layers of this group cannot be listed.",
-        ),
-      );
+      const message =
+        group.hiddenExportCount > 0
+          ? `${plural(group.hiddenExportCount, "hidden imported layer")} ${group.hiddenExportCount === 1 ? "is" : "are"} inside instances and not listed. They use the import of their main component.`
+          : "The imported layers of this group cannot be listed.";
+      body.appendChild(element("p", "motion-group-note", message));
     }
     section.appendChild(body);
     return section;

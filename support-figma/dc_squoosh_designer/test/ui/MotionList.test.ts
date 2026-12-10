@@ -853,4 +853,82 @@ describe("MotionList", () => {
     expect(list.getLastRenderMs()).toBeGreaterThanOrEqual(0);
     expect(el("motion-list").dataset.renderMs).toMatch(/^\d+(\.\d)?$/);
   });
+
+  it("decrements the old visibility bucket when a layer is hidden before Clear, and transfers counts on visibility change", () => {
+    const group: MotionInventoryGroup = {
+      id: "10:1",
+      pageIndex: 0,
+      pageName: "Page 1",
+      name: "Card",
+      kind: "frame",
+      exportCount: 1,
+      hiddenExportCount: 0,
+      instanceExportCount: 0,
+      overLimit: false,
+      rows: [makeRow("10:2", "Badge", { hidden: false })],
+    };
+    list.setInventory(makeInventory([group]));
+
+    // Layer becomes hidden while still exported: transfers 1 from exportCount to hiddenExportCount.
+    list.applyRowUpdate("10:2", makeRow("10:2", "Badge", { hidden: true }));
+    expect(text(groupEl("0:10:1"), ".motion-group-count")).toContain("0 of 64");
+
+    // Layer becomes visible again, then is cleared while hidden: decrements exportCount (old.hidden=false).
+    list.applyRowUpdate("10:2", makeRow("10:2", "Badge", { hidden: false }));
+    list.applyRowUpdate(
+      "10:2",
+      makeRow("10:2", "Badge", {
+        status: "not_exported",
+        findings: [finding("not_exported")],
+        exported: false,
+        repeat: null,
+        repeatLock: "not_exported",
+        hidden: true,
+      }),
+    );
+    expect(text(groupEl("0:10:1"), ".motion-group-count")).toContain("0 of 64");
+  });
+
+  it("keeps keyboard focus on a group toggle when toggling, and moves focus to newly revealed rows on Show all", () => {
+    const total = MOTION_LIST_MAX_ROWS_PER_GROUP + 5;
+    list.setInventory(bigInventory(1, total));
+    const toggle = groupEl("0:10:1").querySelector<HTMLElement>(
+      ".motion-group-toggle",
+    )!;
+    toggle.focus();
+    toggle.click();
+
+    expect(document.activeElement).toBe(
+      groupEl("0:10:1").querySelector(".motion-group-toggle"),
+    );
+
+    const showAll = document.querySelector<HTMLElement>(".motion-show-all")!;
+    showAll.focus();
+    showAll.click();
+
+    const rows = groupEl("0:10:1").querySelectorAll<HTMLElement>(
+      ".motion-row .motion-row-name-button",
+    );
+    expect(document.activeElement).toBe(rows[MOTION_LIST_MAX_ROWS_PER_GROUP]);
+  });
+
+  it("explains hidden instance exports instead of saying the group cannot be listed", () => {
+    const group: MotionInventoryGroup = {
+      id: "10:1",
+      pageIndex: 0,
+      pageName: "Page 1",
+      name: "Card",
+      kind: "frame",
+      exportCount: 0,
+      hiddenExportCount: 1,
+      instanceExportCount: 0,
+      overLimit: false,
+      rows: [],
+    };
+    list.setInventory(makeInventory([group]));
+
+    expect(text(groupEl("0:10:1"), ".motion-group-note")).toBe(
+      "1 hidden imported layer is inside instances and not listed. They use the import of their main component.",
+    );
+  });
 });

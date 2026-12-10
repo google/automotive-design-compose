@@ -120,9 +120,13 @@ let activeTab: PluginTab = DEFAULT_PLUGIN_TAB;
 // again. The UI is told once.
 let motionListStale = false;
 
-// Set while the plugin empties its own preview frame, so that the removal of the preview layers
-// is not taken for a change of the document.
-let previewLayersRemoved = false;
+// IDs of preview children removed by the plugin, so that their DELETE documentchange events
+// are not mistaken for user edits that make the Motion list stale.
+const removedPreviewNodeIds = new Set<string>();
+
+// Incremented whenever a per-row edit or selection clear mutates Motion data, so an in-flight
+// yielded document walk does not overwrite the UI with pre-edit state.
+let motionMutationGeneration = 0;
 
 // At most this many selected layers are named to the Motion list.
 const MOTION_SELECTION_MAX_IDS = 500;
@@ -233,7 +237,9 @@ function markMotionListStale(): void {
  * cannot promise to notice them.
  */
 function isMotionRelevantChange(change: DocumentChange): boolean {
-  if (change.type === "DELETE") return !previewLayersRemoved;
+  if (change.type === "DELETE") {
+    return !removedPreviewNodeIds.delete(change.id);
+  }
   if (change.type !== "CREATE" && change.type !== "PROPERTY_CHANGE") {
     return false;
   }
@@ -361,6 +367,7 @@ async function setMotionRowRepeat(
     } else if (isPreviewContent(motionNode)) {
       summary = `'${node.name}' is a preview layer of the plugin and is not imported`;
     } else {
+      motionMutationGeneration += 1;
       const result = setStoredMotionRepeat(
         motionNode,
         repeat === "loop" ? "LoopForever" : "NoRepeat",
@@ -393,6 +400,7 @@ async function clearMotionRow(nodeId: unknown): Promise<void> {
   if (!node) return;
   let summary: string;
   try {
+    motionMutationGeneration += 1;
     summary = clearAmbientExport(node as unknown as MotionCapableNode)
       ? `Cleared the import of '${node.name}'`
       : `'${node.name}' has no import to clear`;
@@ -461,6 +469,7 @@ async function executeMotionDocumentWalk(
   options: MotionWalkRequest,
 ): Promise<void> {
   const label = motionWalkLabel(options);
+  const startGeneration = motionMutationGeneration;
   let summary: string;
   let issues: MotionIssue[];
   let inventory: MotionInventory | null = null;
@@ -501,7 +510,11 @@ async function executeMotionDocumentWalk(
     notifyMotionResult(summary, issues);
   }
   const source: MotionIssueSource = options.reexport ? "import" : "check";
-  if (inventory) {
+  if (inventory && motionMutationGeneration !== startGeneration) {
+    // A per-row edit or clear ran while this walk was yielded; re-walk silently instead of
+    // overwriting the UI with a pre-edit snapshot.
+    void runMotionAudit({ notify: false });
+  } else if (inventory) {
     postMotionInventory(
       inventory,
       options.summaryOverride ?? summary,
@@ -722,8 +735,10 @@ async function prepareAndPopulatePreviewFrame(): Promise<void> {
     return;
   }
 
-  if (frame.children.length > 0) previewLayersRemoved = true;
-  frame.children.forEach((child) => child.remove());
+  for (const child of frame.children) {
+    removedPreviewNodeIds.add(child.id);
+    child.remove();
+  }
 
   if (primaryTarget && "width" in primaryTarget) {
     frame.resize(primaryTarget.width, primaryTarget.height);
@@ -1289,6 +1304,9 @@ async function updateSelection() {
         for (const node of selection) {
           clearRecursive(node);
         }
+        if (cleared > 0) {
+          motionMutationGeneration += 1;
+        }
         const summary = `Cleared the Motion import of ${cleared} layer${cleared === 1 ? "" : "s"}`;
         figma.notify(summary);
         // The document changed, so refresh the issues; the status line keeps the result of the
@@ -1392,8 +1410,10 @@ async function updateSelection() {
           if (!animationNodeId) return;
           const frame = await figma.getNodeByIdAsync(animationNodeId);
           if (frame && "children" in frame) {
-            if (frame.children.length > 0) previewLayersRemoved = true;
-            frame.children.forEach((child) => child.remove());
+            for (const child of frame.children) {
+              removedPreviewNodeIds.add(child.id);
+              child.remove();
+            }
           }
           animationNodeId = null;
           figma.ui.postMessage({ type: "preview-frame-cleared" });
@@ -1500,7 +1520,6 @@ async function updateSelection() {
       if (event.documentChanges.some(isMotionRelevantChange)) {
         markMotionListStale();
       }
-      previewLayersRemoved = false;
 
       for (const change of event.documentChanges) {
         if (change.type === "PROPERTY_CHANGE") {

@@ -144,6 +144,398 @@
         line-height: 16px;
         color: var(--figma-color-text-secondary);
       }
+      /* Motion list: its toolbar, then one bordered block per variant or frame. */
+      .motion-list-toolbar {
+        flex: 0 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        padding: 8px 8px 0;
+      }
+      .motion-filters {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      #motion-view button.motion-filter {
+        height: 24px;
+        padding: 0 10px;
+        gap: 4px;
+        border-radius: 12px;
+        color: var(--figma-color-text-secondary);
+      }
+      #motion-view button.motion-filter[aria-pressed="true"] {
+        font-weight: 600;
+        color: var(--figma-color-text);
+        background-color: var(
+          --figma-color-bg-selected,
+          var(--figma-color-bg-secondary)
+        );
+        border-color: var(--figma-color-border-selected);
+      }
+      .motion-filter-count {
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
+        color: var(--figma-color-text-secondary);
+      }
+      #motion-search {
+        flex: 1 1 140px;
+        width: auto;
+        min-width: 120px;
+        max-width: 260px;
+        height: 24px;
+        padding: 0 8px;
+        font-family: inherit;
+        font-size: 11px;
+      }
+      #motion-search:focus-visible,
+      .motion-repeat-select:focus-visible {
+        outline: 2px solid var(--figma-color-border-selected);
+        outline-offset: 1px;
+      }
+      .motion-list-summary {
+        margin-left: auto;
+        font-size: 11px;
+        white-space: nowrap;
+        color: var(--figma-color-text-secondary);
+      }
+      .motion-list-hint {
+        flex: 0 0 auto;
+        margin: 0;
+        padding: 6px 8px 8px;
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--figma-color-text-secondary);
+        border-bottom: 1px solid var(--figma-color-border);
+      }
+      .motion-stale {
+        flex: 0 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        padding: 6px 8px;
+        font-size: 11px;
+        color: var(--figma-color-text);
+        background-color: var(
+          --figma-color-bg-warning-tertiary,
+          var(--figma-color-bg-secondary)
+        );
+        border-bottom: 1px solid var(--figma-color-border);
+      }
+      #motion-view .motion-stale button {
+        height: 24px;
+      }
+      .motion-list {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 0 8px 24px;
+      }
+      .motion-list-message {
+        max-width: 360px;
+        margin: 32px auto;
+        padding: 0 8px;
+        font-size: 12px;
+        line-height: 18px;
+        text-align: center;
+        color: var(--figma-color-text-secondary);
+      }
+      .motion-list-note {
+        margin: 12px 0 0;
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--figma-color-text-secondary);
+      }
+      .motion-page {
+        margin: 12px 0 0;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--figma-color-text-secondary);
+      }
+      /* The column head and the rows share one grid, so that the columns line up. */
+      .motion-list-head,
+      .motion-row {
+        display: grid;
+        grid-template-columns:
+          112px minmax(100px, 1.1fr) minmax(110px, 1.6fr)
+          52px 84px 72px;
+        column-gap: 8px;
+        align-items: center;
+      }
+      .motion-list-head {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        padding: 8px 9px 6px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        color: var(--figma-color-text-secondary);
+        background-color: var(--figma-color-bg);
+        border-bottom: 1px solid var(--figma-color-border);
+      }
+      .motion-list-head .motion-row-length {
+        color: inherit;
+      }
+      .motion-group {
+        margin-top: 8px;
+        overflow: hidden;
+        border: 1px solid var(--figma-color-border);
+        border-radius: 8px;
+      }
+      .motion-group[data-over-limit="true"] {
+        border-color: var(
+          --figma-color-border-danger,
+          var(--figma-color-bg-danger, #f24822)
+        );
+      }
+      .motion-group-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 2px 12px;
+        padding: 4px 8px 4px 4px;
+        font-size: 11px;
+        background-color: var(--figma-color-bg-secondary);
+      }
+      #motion-view button.motion-group-toggle {
+        flex: 1 1 160px;
+        min-width: 0;
+        height: 24px;
+        padding: 0 4px;
+        gap: 6px;
+        justify-content: flex-start;
+        font-weight: 600;
+        background: none;
+        border-color: transparent;
+      }
+      #motion-view button.motion-group-toggle:disabled {
+        cursor: default;
+      }
+      .motion-chevron {
+        flex: 0 0 12px;
+        width: 12px;
+        height: 12px;
+      }
+      .motion-group-toggle[aria-expanded="true"] .motion-chevron {
+        transform: rotate(90deg);
+      }
+      .motion-group-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .motion-group-kind,
+      .motion-tag {
+        flex: 0 0 auto;
+        padding: 0 4px;
+        font-size: 10px;
+        font-weight: 400;
+        line-height: 14px;
+        color: var(--figma-color-text-secondary);
+        border: 1px solid var(--figma-color-border);
+        border-radius: 3px;
+      }
+      .motion-group-rows,
+      .motion-group-count {
+        flex: 0 0 auto;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+        color: var(--figma-color-text-secondary);
+      }
+      .motion-group-count[data-over="true"] {
+        font-weight: 600;
+        color: var(--figma-color-text-danger, #dc3412);
+      }
+      .motion-group-note {
+        margin: 0;
+        padding: 6px 8px;
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--figma-color-text-secondary);
+        border-top: 1px solid var(--figma-color-border);
+      }
+      .motion-row {
+        min-height: 32px;
+        padding: 4px 8px;
+        font-size: 11px;
+        line-height: 16px;
+        border-top: 1px solid var(--figma-color-border);
+      }
+      .motion-row:hover {
+        background-color: var(--figma-color-bg-hover);
+      }
+      /* The layers that are selected on the canvas. */
+      .motion-row[data-selected="true"] {
+        background-color: var(--figma-color-bg-selected, #e5f4ff);
+        box-shadow: inset 3px 0 0 var(--figma-color-border-selected);
+      }
+      .motion-row-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        white-space: nowrap;
+        color: var(--figma-color-text-secondary);
+      }
+      .motion-row-status svg {
+        flex: 0 0 14px;
+        width: 14px;
+        height: 14px;
+      }
+      .motion-row[data-status="ok"] .motion-row-status {
+        color: var(--figma-color-text-success, #009951);
+      }
+      .motion-row[data-status="stale"] .motion-row-status,
+      .motion-row[data-status="issue"] .motion-row-status {
+        color: var(--figma-color-text-warning, #b86200);
+      }
+      .motion-row[data-status="dropped"] .motion-row-status {
+        color: var(--figma-color-text-danger, #dc3412);
+      }
+      .motion-row-name {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      #motion-view button.motion-row-name-button {
+        display: block;
+        flex: 0 1 auto;
+        min-width: 0;
+        height: auto;
+        padding: 2px 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-weight: 500;
+        text-align: left;
+        background: none;
+        border: none;
+        border-radius: 2px;
+      }
+      #motion-view button.motion-row-name-button:hover {
+        text-decoration: underline;
+      }
+      .motion-row-props {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        min-width: 0;
+      }
+      .motion-chip {
+        padding: 0 6px;
+        font-size: 10px;
+        line-height: 16px;
+        white-space: nowrap;
+        color: var(--figma-color-text);
+        background-color: var(--figma-color-bg-secondary);
+        border: 1px solid var(--figma-color-border);
+        border-radius: 9px;
+      }
+      .motion-chip-muted {
+        color: var(--figma-color-text-secondary);
+        background: none;
+        border-style: dashed;
+      }
+      .motion-row-length {
+        text-align: right;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .motion-row-none {
+        color: var(--figma-color-text-tertiary);
+      }
+      .motion-repeat-select {
+        width: 100%;
+        height: 24px;
+        padding: 0 4px;
+        font-family: inherit;
+        font-size: 11px;
+      }
+      .motion-repeat-select:disabled {
+        opacity: 0.5;
+      }
+      .motion-row-actions {
+        display: flex;
+        justify-content: flex-end;
+      }
+      #motion-view button.motion-row-clear {
+        height: 24px;
+        padding: 0 8px;
+        color: var(--figma-color-text-secondary);
+        background: none;
+        border-color: transparent;
+      }
+      #motion-view .motion-row:hover button.motion-row-clear,
+      #motion-view button.motion-row-clear:focus-visible {
+        color: var(--figma-color-text);
+        border-color: var(--figma-color-border);
+      }
+      #motion-view button.motion-row-clear:hover {
+        color: var(--figma-color-text);
+        background-color: var(--figma-color-bg-pressed, var(--figma-color-bg));
+      }
+      #motion-view .motion-row button.motion-row-clear[data-confirm="true"] {
+        font-weight: 600;
+        color: var(--figma-color-text-ondanger, #ffffff);
+        background-color: var(--figma-color-bg-danger, #f24822);
+        border-color: transparent;
+      }
+      #motion-view button.motion-show-all {
+        width: 100%;
+        height: 28px;
+        justify-content: center;
+        color: var(--figma-color-text-brand);
+        background: none;
+        border: none;
+        border-top: 1px solid var(--figma-color-border);
+        border-radius: 0;
+      }
+      #motion-view button.motion-link {
+        display: inline;
+        height: auto;
+        padding: 0;
+        font-size: inherit;
+        color: var(--figma-color-text-brand);
+        background: none;
+        border: none;
+        text-decoration: underline;
+      }
+      /* Narrow window: the column head goes away and a row takes two lines. */
+      @media (max-width: 599px) {
+        .motion-list-head {
+          display: none;
+        }
+        .motion-row {
+          grid-template-columns: auto minmax(0, 1fr) auto auto;
+          grid-template-areas:
+            "name name repeat actions"
+            "status props props length";
+          row-gap: 4px;
+        }
+        .motion-row .motion-row-name {
+          grid-area: name;
+        }
+        .motion-row .motion-row-repeat {
+          grid-area: repeat;
+          width: 84px;
+        }
+        .motion-row .motion-row-actions {
+          grid-area: actions;
+        }
+        .motion-row .motion-row-status {
+          grid-area: status;
+        }
+        .motion-row .motion-row-props {
+          grid-area: props;
+        }
+        .motion-row .motion-row-length {
+          grid-area: length;
+        }
+      }
       /* Toolbar rows wrap instead of clipping, so every control stays reachable when narrow. */
       .toolbar-row {
         display: flex;
@@ -191,8 +583,13 @@
         border-radius: 6px;
         cursor: pointer;
       }
-      :is(#controls, #motion-view) button:hover {
+      :is(#controls, #motion-view) button:hover:not(:disabled) {
         background-color: var(--figma-color-bg-hover);
+      }
+      /* A control that cannot apply to what is selected is switched off, not hidden. */
+      :is(#controls, #motion-view) button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
       }
       :is(#controls, #motion-view) button:focus-visible,
       :is(#controls, #motion-view) select:focus-visible {
@@ -1025,8 +1422,11 @@
               >
                 Re-check
               </button>
-              <button id="motion-issues-clear" title="Empty this list">
-                Clear
+              <button
+                id="motion-issues-clear"
+                title="Empty this list of issues. Changes nothing in the document."
+              >
+                Dismiss
               </button>
               <button
                 id="motion-issues-close"
@@ -1042,6 +1442,60 @@
             <div id="motion-issues-list" class="issues-panel-body"></div>
           </div>
         </div>
+        <div class="motion-list-toolbar">
+          <div class="motion-filters" role="group" aria-label="Show">
+            <button
+              id="motion-filter-all"
+              class="motion-filter"
+              aria-pressed="true"
+              title="Every layer that has Figma Motion keyframes or an import"
+            >
+              All <span class="motion-filter-count">0</span>
+            </button>
+            <button
+              id="motion-filter-issues"
+              class="motion-filter"
+              aria-pressed="false"
+              title="Layers that need attention: not imported, out of date, over the limit or with another issue"
+            >
+              Issues <span class="motion-filter-count">0</span>
+            </button>
+            <button
+              id="motion-filter-not-exported"
+              class="motion-filter"
+              aria-pressed="false"
+              title="Layers with Figma Motion keyframes that were not imported yet"
+            >
+              Not imported <span class="motion-filter-count">0</span>
+            </button>
+          </div>
+          <input
+            type="search"
+            id="motion-search"
+            placeholder="Filter by layer name"
+            aria-label="Filter by layer name"
+          />
+          <span id="motion-list-summary" class="motion-list-summary"></span>
+        </div>
+        <p class="motion-list-hint">
+          One row is one layer with one imported animation. Repeat applies to
+          all properties of that layer together.
+        </p>
+        <div id="motion-list-stale" class="motion-stale" role="status" hidden>
+          <span>The document changed. This list may be out of date.</span>
+          <button
+            id="motion-refresh-button"
+            title="Read the document again. Changes nothing."
+          >
+            Refresh
+          </button>
+        </div>
+        <div
+          id="motion-list"
+          class="motion-list"
+          role="region"
+          aria-label="Figma Motion in this document"
+        ></div>
       </div>
     </div>
     <div class="resize-handle" id="resizeHandle" tabindex="0"></div>

@@ -634,6 +634,20 @@ export class ControlPanel extends EventEmitter {
     update();
   }
 
+  /**
+   * Tells the panel how many layers are selected on the canvas. "Clear selected" works on the
+   * selection, so it is switched off while nothing is selected.
+   */
+  public setMotionSelectionCount(count: number) {
+    const button = this.clearAmbientButton;
+    if (!button) return;
+    button.disabled = count === 0;
+    button.title =
+      count === 0
+        ? "Select layers on the canvas first. Clears what was imported for them and for the layers inside them."
+        : `Remove what was imported from the ${count === 1 ? "selected layer" : `${count} selected layers`} and from the layers inside ${count === 1 ? "it" : "them"}`;
+  }
+
   /** Sets the label of the play button; its icon follows the `is-playing` class. */
   private setPlayButtonState(playing: boolean) {
     this.playButton.textContent = playing ? "Pause" : "Play";

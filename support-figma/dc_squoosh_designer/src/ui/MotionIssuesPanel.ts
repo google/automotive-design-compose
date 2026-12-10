@@ -116,6 +116,11 @@ export class MotionIssuesPanel extends EventEmitter {
     return this.issues;
   }
 
+  /** Which action produced the listed issues; `undefined` for an empty list. */
+  public getSource(): MotionIssueSource | undefined {
+    return this.source;
+  }
+
   public isOpen(): boolean {
     return this.panel !== null && !this.panel.hidden;
   }

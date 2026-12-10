@@ -47,11 +47,17 @@ import {
 } from "./plugin/preview";
 import {
   checkMotionStaleness,
+  clearAmbientExport,
   extractMotionFromNodeTree,
+  hasMotionApi,
   MOTION_STALE_STATUS_MESSAGE,
+  setStoredMotionRepeat,
   writeExtractedMotion,
 } from "./plugin/motion_extractor";
-import { formatMotionAuditSummary } from "./plugin/motion_audit";
+import {
+  formatMotionAuditSummary,
+  inspectMotionNode,
+} from "./plugin/motion_audit";
 import { ENTRY_MODE_UI_ENABLED } from "./plugin/motion_config";
 import {
   createMotionWalkQueue,
@@ -66,9 +72,18 @@ import {
   describeMotionIssueCounts,
   MotionIssue,
   MotionIssueSource,
+  motionIssuesFromFindings,
   motionIssuesFromImport,
+  motionIssuesFromWarnings,
   MotionStatusMessage,
 } from "./plugin/motion_issues";
+import {
+  isMotionRepeatChoice,
+  MotionInventory,
+  MotionInventoryMessage,
+  MotionInventoryRow,
+  MotionRowUpdateMessage,
+} from "./plugin/motion_inventory";
 import {
   formatMotionImportSummary,
   formatMotionReexportSummary,
@@ -96,6 +111,17 @@ let windowSize = { width: PREFERRED_WIDTH, height: PREFERRED_HEIGHT };
 // The tab that the UI shows. The transition editor follows the selection only while its own tab
 // is shown.
 let activeTab: PluginTab = DEFAULT_PLUGIN_TAB;
+
+// True from the first document change after the Motion list was sent until the list is sent
+// again. The UI is told once.
+let motionListStale = false;
+
+// Set while the plugin empties its own preview frame, so that the removal of the preview layers
+// is not taken for a change of the document.
+let previewLayersRemoved = false;
+
+// At most this many selected layers are named to the Motion list.
+const MOTION_SELECTION_MAX_IDS = 500;
 
 let animationNodeId: string | null = null;
 let activeComponentSetId: string | null = null;
@@ -132,6 +158,224 @@ function postMotionStatus(
     ...(source !== undefined ? { source } : {}),
   };
   figma.ui.postMessage(message);
+}
+
+/**
+ * Sends the Motion list together with the status line and the issues of the walk that built it.
+ */
+function postMotionInventory(
+  inventory: MotionInventory,
+  summary: string,
+  issues: MotionIssue[],
+  source: MotionIssueSource,
+): void {
+  const message: MotionInventoryMessage = {
+    type: "motion-inventory",
+    inventory,
+    summary,
+    issues,
+    source,
+  };
+  motionListStale = false;
+  figma.ui.postMessage(message);
+}
+
+/** Tells the Motion list which layers are selected on the canvas, so that it can mark them. */
+function postMotionSelection(): void {
+  const selection = figma.currentPage.selection;
+  figma.ui.postMessage({
+    type: "motion-selection",
+    count: selection.length,
+    nodeIds: selection
+      .slice(0, MOTION_SELECTION_MAX_IDS)
+      .map((node) => node.id),
+  });
+}
+
+/** Tells the UI, once, that the document changed after the Motion list was built. */
+function markMotionListStale(): void {
+  if (motionListStale) return;
+  motionListStale = true;
+  figma.ui.postMessage({ type: "motion-list-stale" });
+}
+
+/**
+ * True for a document change that can make the Motion list wrong: a layer was added, removed,
+ * renamed, shown, hidden or moved to another parent, or a property changed that looks like
+ * Motion. Changes of plugin data and of the plugin's own preview layers do not count.
+ *
+ * Whether Figma reports edits in its Motion panel as document changes is not known, so the list
+ * cannot promise to notice them.
+ */
+function isMotionRelevantChange(change: DocumentChange): boolean {
+  if (change.type === "DELETE") return !previewLayersRemoved;
+  if (change.type !== "CREATE" && change.type !== "PROPERTY_CHANGE") {
+    return false;
+  }
+  try {
+    if (isPreviewContent(change.node as unknown as MotionCapableNode)) {
+      return false;
+    }
+  } catch {
+    // A node that cannot be read is treated like any other.
+  }
+  if (change.type === "CREATE") return true;
+  return (change.properties as readonly string[]).some(
+    (property) =>
+      property === "name" ||
+      property === "visible" ||
+      property === "parent" ||
+      /keyframe|animation|motion|timeline/i.test(property),
+  );
+}
+
+/** The nearest COMPONENT at or above a node, as the document walk tracks it. */
+function enclosingComponentOf(node: BaseNode): MotionCapableNode | null {
+  let current: BaseNode | null = node;
+  while (current) {
+    if (current.type === "COMPONENT") {
+      return current as unknown as MotionCapableNode;
+    }
+    current = current.parent;
+  }
+  return null;
+}
+
+/** True for a hidden layer or a layer below one. */
+function isHiddenOnCanvas(node: BaseNode): boolean {
+  let current: BaseNode | null = node;
+  while (current) {
+    if ("visible" in current && current.visible === false) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
+/**
+ * After an edit of one row of the Motion list: reads that layer again and sends its row and its
+ * issues to the UI. No other layer is read.
+ */
+function postMotionRowUpdate(
+  node: SceneNode,
+  summary: string,
+  extraIssues: MotionIssue[] = [],
+): void {
+  const motionNode = node as unknown as MotionCapableNode;
+  let row: MotionInventoryRow | null = null;
+  let issues = extraIssues;
+  if (hasMotionApi(motionNode)) {
+    const inspection = inspectMotionNode(
+      motionNode,
+      enclosingComponentOf(node),
+      isHiddenOnCanvas(node),
+    );
+    row = inspection.row;
+    issues = [
+      ...extraIssues,
+      ...motionIssuesFromFindings(node.id, node.name, inspection.findings),
+    ];
+  }
+  const message: MotionRowUpdateMessage = {
+    type: "motion-row-update",
+    nodeId: node.id,
+    row,
+    issues,
+    summary,
+  };
+  figma.ui.postMessage(message);
+}
+
+/**
+ * The layer behind a row of the Motion list. When it is gone, the row is removed from the list
+ * and `null` is returned.
+ */
+async function findMotionRowNode(nodeId: unknown): Promise<SceneNode | null> {
+  if (typeof nodeId !== "string" || nodeId.length === 0) return null;
+  let node: BaseNode | null = null;
+  try {
+    node = await figma.getNodeByIdAsync(nodeId);
+  } catch {
+    node = null;
+  }
+  if (
+    !node ||
+    node.removed ||
+    node.type === "DOCUMENT" ||
+    node.type === "PAGE"
+  ) {
+    const message: MotionRowUpdateMessage = {
+      type: "motion-row-update",
+      nodeId,
+      row: null,
+      issues: [],
+      summary: "This layer no longer exists",
+    };
+    figma.ui.postMessage(message);
+    return null;
+  }
+  return node as SceneNode;
+}
+
+/**
+ * Sets the repeat of one listed layer. Only the export of that layer is written; the direction of
+ * its export is kept.
+ */
+async function setMotionRowRepeat(
+  nodeId: unknown,
+  repeat: unknown,
+): Promise<void> {
+  if (!isMotionRepeatChoice(repeat)) return;
+  const node = await findMotionRowNode(nodeId);
+  if (!node) return;
+  const motionNode = node as unknown as MotionCapableNode;
+  let summary: string;
+  let issues: MotionIssue[] = [];
+  try {
+    if (node.type === "INSTANCE") {
+      summary = `'${node.name}' is an instance; change the repeat on its main component`;
+    } else if (isPreviewContent(motionNode)) {
+      summary = `'${node.name}' is a preview layer of the plugin and is not imported`;
+    } else {
+      const result = setStoredMotionRepeat(
+        motionNode,
+        repeat === "loop" ? "LoopForever" : "NoRepeat",
+      );
+      if (result.ok) {
+        summary = `Repeat set to ${repeat === "loop" ? "Loop" : "Once"} on '${node.name}'`;
+      } else if (result.reason === "no_export") {
+        summary = `'${node.name}' is not imported yet; press Import Motion first`;
+      } else {
+        summary = `The import of '${node.name}' cannot be read; press Import Motion`;
+      }
+      // As after Import Motion: only the notes that the check cannot know.
+      issues = motionIssuesFromWarnings(
+        result.warnings.filter(
+          (warning) =>
+            warning.kind === undefined || warning.kind === "legacy_options",
+        ),
+      );
+    }
+  } catch (e) {
+    console.error("Setting the Motion repeat failed:", e);
+    summary = `The repeat of '${node.name}' could not be changed; see the console for details`;
+  }
+  postMotionRowUpdate(node, summary, issues);
+}
+
+/** Removes the export of one listed layer; the layers inside it keep theirs. */
+async function clearMotionRow(nodeId: unknown): Promise<void> {
+  const node = await findMotionRowNode(nodeId);
+  if (!node) return;
+  let summary: string;
+  try {
+    summary = clearAmbientExport(node as unknown as MotionCapableNode)
+      ? `Cleared the import of '${node.name}'`
+      : `'${node.name}' has no import to clear`;
+  } catch (e) {
+    console.error("Clearing the Motion import failed:", e);
+    summary = `The import of '${node.name}' could not be cleared; see the console for details`;
+  }
+  postMotionRowUpdate(node, summary);
 }
 
 /**
@@ -194,6 +438,7 @@ async function executeMotionDocumentWalk(
   const label = motionWalkLabel(options);
   let summary: string;
   let issues: MotionIssue[];
+  let inventory: MotionInventory | null = null;
   try {
     const result = await walkMotionDocument(motionDocumentAccess, {
       reexport: options.reexport,
@@ -212,6 +457,7 @@ async function executeMotionDocumentWalk(
       ? formatMotionReexportSummary(result.reexport)
       : formatMotionAuditSummary(result.audit);
     issues = motionIssuesFromDocumentWalk(result);
+    inventory = result.inventory;
   } catch (e) {
     console.error(`${label} failed:`, e);
     summary = options.reexport
@@ -229,11 +475,18 @@ async function executeMotionDocumentWalk(
   if (options.notify) {
     notifyMotionResult(summary, issues);
   }
-  postMotionStatus(
-    options.summaryOverride ?? summary,
-    issues,
-    options.reexport ? "import" : "check",
-  );
+  const source: MotionIssueSource = options.reexport ? "import" : "check";
+  if (inventory) {
+    postMotionInventory(
+      inventory,
+      options.summaryOverride ?? summary,
+      issues,
+      source,
+    );
+  } else {
+    // The walk failed: the list stays as it was.
+    postMotionStatus(options.summaryOverride ?? summary, issues, source);
+  }
   // After an export, reload the transition editor only when it has one layer to show; with
   // another selection it would only raise its "select a single layer" message.
   if (options.reexport && figma.currentPage.selection.length === 1) {
@@ -444,6 +697,7 @@ async function prepareAndPopulatePreviewFrame(): Promise<void> {
     return;
   }
 
+  if (frame.children.length > 0) previewLayersRemoved = true;
   frame.children.forEach((child) => child.remove());
 
   if (primaryTarget && "width" in primaryTarget) {
@@ -532,6 +786,7 @@ async function updateSelection() {
   // On the Motion tab a click on a listed layer selects it on the canvas. Loading the transition
   // editor for that selection would rebuild the preview frame and raise the editor's messages,
   // so the editor is loaded when its tab is shown again (see `set-active-tab`).
+  postMotionSelection();
   if (activeTab !== "transitions") return;
 
   // Check if selection is inside the preview frame
@@ -746,6 +1001,7 @@ async function updateSelection() {
         });
         // The UI is listening now: report Motion in this document that is missing from the export.
         runMotionAudit({ notify: false });
+        postMotionSelection();
       }
 
       if (msg.type === "set-active-tab" && isPluginTab(msg.tab)) {
@@ -766,7 +1022,16 @@ async function updateSelection() {
       }
 
       if (msg.type === "check-motion") {
-        runMotionAudit({ notify: true });
+        // `silent` refreshes the list and the issues without a toast.
+        runMotionAudit({ notify: msg.silent !== true });
+      }
+
+      if (msg.type === "set-motion-repeat") {
+        setMotionRowRepeat(msg.nodeId, msg.repeat);
+      }
+
+      if (msg.type === "clear-motion-row") {
+        clearMotionRow(msg.nodeId);
       }
 
       if (msg.type === "focus-motion-node") {
@@ -989,7 +1254,7 @@ async function updateSelection() {
         for (const node of selection) {
           clearRecursive(node);
         }
-        const summary = `Cleared squoosh_ambient on ${cleared} node${cleared === 1 ? "" : "s"}`;
+        const summary = `Cleared the Motion import of ${cleared} layer${cleared === 1 ? "" : "s"}`;
         figma.notify(summary);
         // The document changed, so refresh the issues; the status line keeps the result of the
         // clear.
@@ -1092,6 +1357,7 @@ async function updateSelection() {
           if (!animationNodeId) return;
           const frame = await figma.getNodeByIdAsync(animationNodeId);
           if (frame && "children" in frame) {
+            if (frame.children.length > 0) previewLayersRemoved = true;
             frame.children.forEach((child) => child.remove());
           }
           animationNodeId = null;
@@ -1195,6 +1461,11 @@ async function updateSelection() {
 
     figma.on("documentchange", (event) => {
       if (isUpdatingPreview) return; // Ignore programmatic changes
+
+      if (event.documentChanges.some(isMotionRelevantChange)) {
+        markMotionListStale();
+      }
+      previewLayersRemoved = false;
 
       for (const change of event.documentChanges) {
         if (change.type === "PROPERTY_CHANGE") {

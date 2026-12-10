@@ -24,6 +24,7 @@ import { MOTION_IMPORT_MAX_AMBIENT_NODES } from "../../src/plugin/motion_audit";
 import { PlaybackController } from "../../src/timeline/PlaybackController";
 import { ControlPanel } from "../../src/ui/ControlPanel";
 import { MotionIssuesPanel } from "../../src/ui/MotionIssuesPanel";
+import { MotionList } from "../../src/ui/MotionList";
 import { TabBar } from "../../src/ui/TabBar";
 
 jest.mock("../../src/timeline/PlaybackController");
@@ -76,6 +77,13 @@ describe("src/ui.html", () => {
     const lookedUp = idsLookedUpBy(() => new MotionIssuesPanel());
 
     expect(lookedUp.length).toBeGreaterThan(0);
+    expect(lookedUp.filter((id) => !declared.includes(id))).toEqual([]);
+  });
+
+  it("has every element that MotionList looks up", () => {
+    const lookedUp = idsLookedUpBy(() => new MotionList());
+
+    expect(lookedUp).toContain("motion-list");
     expect(lookedUp.filter((id) => !declared.includes(id))).toEqual([]);
   });
 

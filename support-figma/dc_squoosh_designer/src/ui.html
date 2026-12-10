@@ -68,6 +68,82 @@
       [hidden] {
         display: none !important;
       }
+      /* Tabs: Transitions is the variant-transition editor, Motion lists what was imported
+         from Figma's Motion panel. */
+      .tab-bar {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: stretch;
+        gap: 4px;
+        padding: 0 8px;
+        border-bottom: 1px solid var(--figma-color-border);
+      }
+      .tab {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 36px;
+        margin-bottom: -1px;
+        padding: 0 8px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+        color: var(--figma-color-text-secondary);
+        background: none;
+        border: none;
+        border-bottom: 2px solid transparent;
+        cursor: pointer;
+      }
+      .tab:hover {
+        color: var(--figma-color-text);
+      }
+      .tab[aria-selected="true"] {
+        font-weight: 600;
+        color: var(--figma-color-text);
+        border-bottom-color: var(--figma-color-border-selected);
+      }
+      .tab:focus-visible {
+        outline: 2px solid var(--figma-color-border-selected);
+        outline-offset: -2px;
+        border-radius: 4px;
+      }
+      .tab-panel {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      /* Count of Motion issues on the Motion tab; coloured like the issues indicator. */
+      .tab-badge[data-level="warning"] {
+        color: var(--figma-color-text-onwarning, #000000);
+        background-color: var(--figma-color-bg-warning, #ffcd29);
+      }
+      .tab-badge[data-level="error"] {
+        color: var(--figma-color-text-ondanger, #ffffff);
+        background-color: var(--figma-color-bg-danger, #f24822);
+      }
+      #motion-view {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .motion-header {
+        flex: 0 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: var(--size-4);
+        border-bottom: 1px solid var(--figma-color-border);
+      }
+      .motion-caption {
+        margin: 0;
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--figma-color-text-secondary);
+      }
       /* Toolbar rows wrap instead of clipping, so every control stays reachable when narrow. */
       .toolbar-row {
         display: flex;
@@ -99,7 +175,7 @@
         color: var(--figma-color-text-secondary);
         white-space: nowrap;
       }
-      #controls button {
+      :is(#controls, #motion-view) button {
         flex: 0 0 auto;
         display: inline-flex;
         align-items: center;
@@ -115,36 +191,36 @@
         border-radius: 6px;
         cursor: pointer;
       }
-      #controls button:hover {
+      :is(#controls, #motion-view) button:hover {
         background-color: var(--figma-color-bg-hover);
       }
-      #controls button:focus-visible,
-      #controls select:focus-visible {
+      :is(#controls, #motion-view) button:focus-visible,
+      :is(#controls, #motion-view) select:focus-visible {
         outline: 2px solid var(--figma-color-border-selected);
         outline-offset: 1px;
       }
-      #controls button.btn-primary {
+      :is(#controls, #motion-view) button.btn-primary {
         color: var(--figma-color-text-onbrand);
         background-color: var(--figma-color-bg-brand);
         border-color: transparent;
         font-weight: 600;
       }
-      #controls button.btn-primary:hover {
+      :is(#controls, #motion-view) button.btn-primary:hover {
         background-color: var(--figma-color-bg-brand-hover);
       }
       /* Developer tools: still reachable, visually secondary. */
-      #controls button.btn-quiet {
+      :is(#controls, #motion-view) button.btn-quiet {
         height: 24px;
         padding: 0 6px;
         color: var(--figma-color-text-tertiary);
         background-color: transparent;
         border-color: transparent;
       }
-      #controls button.btn-quiet:hover {
+      :is(#controls, #motion-view) button.btn-quiet:hover {
         color: var(--figma-color-text);
         background-color: var(--figma-color-bg-hover);
       }
-      #controls button.btn-icon-only {
+      :is(#controls, #motion-view) button.btn-icon-only {
         width: 24px;
         height: 24px;
         padding: 0;
@@ -225,11 +301,11 @@
         border: 1px solid var(--figma-color-border);
         border-radius: 4px;
       }
-      /* One line with an ellipsis; the full text is in its title. Wraps to its own line when
-         there is no room left in the row, instead of being squeezed into a narrow column. */
+      /* One line of its own with an ellipsis; the full text is in its title. */
       #motion-status {
-        flex: 1 1 200px;
-        min-width: 160px;
+        min-width: 0;
+        min-height: 16px;
+        line-height: 16px;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -240,7 +316,7 @@
         position: relative;
       }
       /* Motion issues indicator: neutral without issues, amber for warnings, red for errors. */
-      #controls button.issues-indicator {
+      :is(#controls, #motion-view) button.issues-indicator {
         gap: 4px;
         padding: 0 6px;
         color: var(--figma-color-icon-secondary);
@@ -279,7 +355,7 @@
       .issues-indicator[aria-expanded="true"] {
         background-color: var(--figma-color-bg-pressed, var(--figma-color-bg-hover));
       }
-      /* Motion issues panel: a dropdown under the Figma Motion row. */
+      /* Motion issues panel: a dropdown under the header of the Motion tab. */
       .issues-panel {
         position: absolute;
         top: 100%;
@@ -372,7 +448,7 @@
         align-items: baseline;
         gap: 2px 6px;
       }
-      #controls button.issues-item-node {
+      :is(#controls, #motion-view) button.issues-item-node {
         display: inline;
         height: auto;
         padding: 0;
@@ -467,6 +543,46 @@
     </style>
   </head>
   <body>
+    <div
+      id="tab-bar"
+      class="tab-bar"
+      role="tablist"
+      aria-label="Plugin sections"
+    >
+      <button
+        id="tab-transitions"
+        class="tab"
+        role="tab"
+        aria-selected="true"
+        aria-controls="panel-transitions"
+        title="Variant transitions made with this plugin"
+      >
+        Transitions
+      </button>
+      <button
+        id="tab-motion"
+        class="tab"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-motion"
+        tabindex="-1"
+        title="Animations imported from Figma's Motion panel"
+      >
+        Motion
+        <span
+          id="tab-motion-badge"
+          class="issues-badge tab-badge"
+          data-level="none"
+          hidden
+        ></span>
+      </button>
+    </div>
+    <div
+      id="panel-transitions"
+      class="tab-panel"
+      role="tabpanel"
+      aria-labelledby="tab-transitions"
+    >
     <div id="controls">
       <div
         class="toolbar-row"
@@ -539,120 +655,6 @@
           >
             Run Tests
           </button>
-        </div>
-      </div>
-      <div class="toolbar-motion">
-        <div class="toolbar-row" role="toolbar" aria-label="Figma Motion">
-          <span class="toolbar-title">Figma Motion</span>
-          <span id="motion-options" class="toolbar-group">
-            <label class="toolbar-field" for="motion-mode-select">
-              Mode
-              <select id="motion-mode-select" title="Motion export mode">
-                <option value="ambient">Ambient</option>
-                <option value="entry">Entry (*→V)</option>
-              </select>
-            </label>
-            <label class="toolbar-field" for="motion-repeat-select">
-              Repeat
-              <select id="motion-repeat-select" title="Motion repeat mode">
-                <option value="LoopForever">Loop</option>
-                <option value="NoRepeat">Once</option>
-              </select>
-            </label>
-            <label class="toolbar-field" for="motion-direction-select">
-              Direction
-              <select
-                id="motion-direction-select"
-                title="Motion playback direction"
-              >
-                <option value="Normal">Normal</option>
-                <option value="Reverse">Reverse</option>
-                <option value="Alternate">Alternate</option>
-              </select>
-            </label>
-          </span>
-          <button
-            id="import-motion-button"
-            class="btn-primary"
-            title="Export the Figma Motion keyframes of every layer in this document to DesignCompose. Press it again after every Motion edit."
-          >
-            <svg class="btn-icon" viewBox="0 0 12 12" aria-hidden="true">
-              <path d="M5.25 1h1.5v5.2l1.7-1.7 1.05 1.05L6 9.05 2.5 5.55 3.55 4.5l1.7 1.7V1ZM1.5 10h9v1.5h-9V10Z" />
-            </svg>
-            Import Motion
-          </button>
-          <button
-            id="check-motion-button"
-            title="Check the whole document for Figma Motion that is missing from, or newer than, the DesignCompose export"
-          >
-            Check Motion
-          </button>
-          <button
-            id="clear-ambient-button"
-            title="Remove the Ambient Motion export (squoosh_ambient) from the selection"
-          >
-            Clear Motion
-          </button>
-          <button
-            id="motion-issues-button"
-            class="issues-indicator"
-            data-level="none"
-            aria-haspopup="dialog"
-            aria-expanded="false"
-            aria-controls="motion-issues-panel"
-            title="No Motion issues"
-            aria-label="No Motion issues"
-          >
-            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path
-                d="M8 2.2 14.3 13.5H1.7L8 2.2Z"
-                stroke="currentColor"
-                stroke-width="1.3"
-                stroke-linejoin="round"
-              />
-              <path
-                d="M8 6.4v3.4"
-                stroke="currentColor"
-                stroke-width="1.4"
-                stroke-linecap="round"
-              />
-              <circle cx="8" cy="11.6" r="0.8" fill="currentColor" />
-            </svg>
-            <span id="motion-issues-count" class="issues-badge">0</span>
-          </button>
-          <span id="motion-status" role="status"></span>
-        </div>
-        <div
-          id="motion-issues-panel"
-          class="issues-panel"
-          role="dialog"
-          aria-label="Motion issues"
-          hidden
-        >
-          <div class="issues-panel-header">
-            <span class="issues-panel-title">Motion issues</span>
-            <span id="motion-issues-summary" class="issues-panel-summary"></span>
-            <button
-              id="motion-issues-recheck"
-              title="Check the whole document again"
-            >
-              Re-check
-            </button>
-            <button id="motion-issues-clear" title="Empty this list">
-              Clear
-            </button>
-            <button
-              id="motion-issues-close"
-              class="btn-quiet btn-icon-only"
-              title="Close (Esc)"
-              aria-label="Close Motion issues"
-            >
-              <svg class="btn-icon" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M2.6 1.5 6 4.9l3.4-3.4 1.1 1.1L7.1 6l3.4 3.4-1.1 1.1L6 7.1l-3.4 3.4-1.1-1.1L4.9 6 1.5 2.6l1.1-1.1Z" />
-              </svg>
-            </button>
-          </div>
-          <div id="motion-issues-list" class="issues-panel-body"></div>
         </div>
       </div>
       <select id="keyframe-select"></select>
@@ -910,6 +912,137 @@
         </div>
       </div>
     </div>
+    </div>
+    </div>
+    <div
+      id="panel-motion"
+      class="tab-panel"
+      role="tabpanel"
+      aria-labelledby="tab-motion"
+      hidden
+    >
+      <div id="motion-view">
+        <div class="motion-header toolbar-motion">
+          <p class="motion-caption">
+            Animate layers in Figma's Motion panel. Import Motion copies the
+            animations of this document to DesignCompose; it does not change
+            them.
+          </p>
+          <div class="toolbar-row" role="toolbar" aria-label="Figma Motion">
+            <button
+              id="import-motion-button"
+              class="btn-primary"
+              title="Import the Figma Motion keyframes of every layer in this document into DesignCompose. Nothing needs to be selected. Press it again after every Motion edit."
+            >
+              <svg class="btn-icon" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M5.25 1h1.5v5.2l1.7-1.7 1.05 1.05L6 9.05 2.5 5.55 3.55 4.5l1.7 1.7V1ZM1.5 10h9v1.5h-9V10Z" />
+              </svg>
+              Import Motion
+            </button>
+            <button
+              id="check-motion-button"
+              title="Check the whole document for Figma Motion that is missing from, or newer than, what was imported. Changes nothing."
+            >
+              Check
+            </button>
+            <button
+              id="motion-issues-button"
+              class="issues-indicator"
+              data-level="none"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              aria-controls="motion-issues-panel"
+              title="No Motion issues"
+              aria-label="No Motion issues"
+            >
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M8 2.2 14.3 13.5H1.7L8 2.2Z"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M8 6.4v3.4"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                />
+                <circle cx="8" cy="11.6" r="0.8" fill="currentColor" />
+              </svg>
+              <span id="motion-issues-count" class="issues-badge">0</span>
+            </button>
+            <!-- Controls of the Entry export mode; shown only when that mode is switched on. -->
+            <span id="motion-options" class="toolbar-group" hidden>
+              <label class="toolbar-field" for="motion-mode-select">
+                Mode
+                <select id="motion-mode-select" title="Motion export mode">
+                  <option value="ambient">Ambient</option>
+                  <option value="entry">Entry (*→V)</option>
+                </select>
+              </label>
+              <label class="toolbar-field" for="motion-repeat-select">
+                Repeat
+                <select id="motion-repeat-select" title="Motion repeat mode">
+                  <option value="LoopForever">Loop</option>
+                  <option value="NoRepeat">Once</option>
+                </select>
+              </label>
+              <label class="toolbar-field" for="motion-direction-select">
+                Direction
+                <select
+                  id="motion-direction-select"
+                  title="Motion playback direction"
+                >
+                  <option value="Normal">Normal</option>
+                  <option value="Reverse">Reverse</option>
+                  <option value="Alternate">Alternate</option>
+                </select>
+              </label>
+            </span>
+            <span class="toolbar-spacer" aria-hidden="true"></span>
+            <button
+              id="clear-ambient-button"
+              title="Remove what was imported from the layers selected on the canvas and from the layers inside them"
+            >
+              Clear selected
+            </button>
+          </div>
+          <div id="motion-status" role="status"></div>
+          <div
+            id="motion-issues-panel"
+            class="issues-panel"
+            role="dialog"
+            aria-label="Motion issues"
+            hidden
+          >
+            <div class="issues-panel-header">
+              <span class="issues-panel-title">Motion issues</span>
+              <span id="motion-issues-summary" class="issues-panel-summary"></span>
+              <button
+                id="motion-issues-recheck"
+                title="Check the whole document again"
+              >
+                Re-check
+              </button>
+              <button id="motion-issues-clear" title="Empty this list">
+                Clear
+              </button>
+              <button
+                id="motion-issues-close"
+                class="btn-quiet btn-icon-only"
+                title="Close (Esc)"
+                aria-label="Close Motion issues"
+              >
+                <svg class="btn-icon" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M2.6 1.5 6 4.9l3.4-3.4 1.1 1.1L7.1 6l3.4 3.4-1.1 1.1L6 7.1l-3.4 3.4-1.1-1.1L4.9 6 1.5 2.6l1.1-1.1Z" />
+                </svg>
+              </button>
+            </div>
+            <div id="motion-issues-list" class="issues-panel-body"></div>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="resize-handle" id="resizeHandle" tabindex="0"></div>
 

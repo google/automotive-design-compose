@@ -25,7 +25,8 @@ import { DataMapper } from "./services/DataMapper";
 import { PropertiesPanel } from "./ui/PropertiesPanel";
 import { ControlPanel, AnimationSettings } from "./ui/ControlPanel";
 import { MotionIssuesPanel } from "./ui/MotionIssuesPanel";
-import { MotionStatusMessage } from "./plugin/motion_issues";
+import { TabBar } from "./ui/TabBar";
+import { MotionIssueCounts, MotionStatusMessage } from "./plugin/motion_issues";
 import { TimelineManager } from "./ui/TimelineManager";
 import { ResizeManager } from "./ui/ResizeManager";
 import { SimpleTestRunner } from "./utils/SimpleTestRunner";
@@ -38,6 +39,7 @@ class AnimationUI {
   private propertiesPanel: PropertiesPanel;
   private controlPanel: ControlPanel;
   private motionIssuesPanel: MotionIssuesPanel;
+  private tabBar: TabBar;
   private resizeManager: ResizeManager;
 
   private timelineContainer: HTMLElement;
@@ -62,6 +64,7 @@ class AnimationUI {
     // Initialize Components
     this.controlPanel = new ControlPanel(this.playbackController);
     this.motionIssuesPanel = new MotionIssuesPanel();
+    this.tabBar = new TabBar();
 
     this.timelineManager = new TimelineManager(
       this.timelineContainer,
@@ -146,6 +149,17 @@ class AnimationUI {
         "*",
       ),
     );
+    this.motionIssuesPanel.on("counts", (counts: unknown) =>
+      this.tabBar.setMotionIssueCounts(counts as MotionIssueCounts),
+    );
+    this.tabBar.on("change", (tab: unknown) => {
+      // The issues panel belongs to the Motion tab.
+      if (tab !== "motion") this.motionIssuesPanel.close();
+      parent.postMessage(
+        { pluginMessage: { type: "set-active-tab", tab } },
+        "*",
+      );
+    });
     this.controlPanel.on("ping", () => {
       parent.postMessage({ pluginMessage: { type: "ping" } }, "*");
     });
@@ -616,6 +630,11 @@ class AnimationUI {
     if (!pluginMessage) return;
 
     switch (pluginMessage.type) {
+      case "init": {
+        // The tab that was shown the last time; the main thread already knows it.
+        this.tabBar.select(pluginMessage.activeTab, { silent: true });
+        break;
+      }
       case "animation-ready": {
         this.isAnimationReady = true;
         this.updateFigmaPreview(); // Ensure properties and metadata are synced
@@ -752,6 +771,7 @@ class AnimationUI {
         break;
       }
       case "motion-show-issues": {
+        this.tabBar.select("motion");
         this.motionIssuesPanel.open();
         break;
       }

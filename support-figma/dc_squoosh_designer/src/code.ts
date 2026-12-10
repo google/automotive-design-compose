@@ -79,6 +79,12 @@ import {
   MotionCapableNode,
   MotionExtractionWarning,
 } from "./plugin/motion_types";
+import {
+  DEFAULT_PLUGIN_TAB,
+  isPluginTab,
+  PLUGIN_TAB_STORAGE_KEY,
+  PluginTab,
+} from "./plugin/plugin_tabs";
 
 // Upper bound on nodes visited by one document-wide Motion check, to keep the plugin responsive
 // on very large documents. The summary says so when the walk stops early.
@@ -86,6 +92,10 @@ const MOTION_AUDIT_MAX_NODES = 50000;
 
 let hasSavedSize = false;
 let windowSize = { width: PREFERRED_WIDTH, height: PREFERRED_HEIGHT };
+
+// The tab that the UI shows. The transition editor follows the selection only while its own tab
+// is shown.
+let activeTab: PluginTab = DEFAULT_PLUGIN_TAB;
 
 let animationNodeId: string | null = null;
 let activeComponentSetId: string | null = null;
@@ -519,6 +529,11 @@ async function updateSelection() {
     postMotionStatus(MOTION_STALE_STATUS_MESSAGE);
   }
 
+  // On the Motion tab a click on a listed layer selects it on the canvas. Loading the transition
+  // editor for that selection would rebuild the preview frame and raise the editor's messages,
+  // so the editor is loaded when its tab is shown again (see `set-active-tab`).
+  if (activeTab !== "transitions") return;
+
   // Check if selection is inside the preview frame
   if (animationNodeId && selection.length > 0) {
     const selectedNode = selection[0];
@@ -700,6 +715,15 @@ async function updateSelection() {
       }
     }
 
+    try {
+      const savedTab = await figma.clientStorage.getAsync(
+        PLUGIN_TAB_STORAGE_KEY,
+      );
+      if (isPluginTab(savedTab)) activeTab = savedTab;
+    } catch (err) {
+      console.error("Error getting the last shown tab:", err);
+    }
+
     figma.showUI(__html__, {
       width: windowSize.width,
       height: windowSize.height,
@@ -718,9 +742,27 @@ async function updateSelection() {
           width: windowSize.width,
           height: windowSize.height,
           persistenceEnabled: PERSIST_WINDOW_SIZE,
+          activeTab,
         });
         // The UI is listening now: report Motion in this document that is missing from the export.
         runMotionAudit({ notify: false });
+      }
+
+      if (msg.type === "set-active-tab" && isPluginTab(msg.tab)) {
+        const shown: PluginTab = msg.tab;
+        const changed = shown !== activeTab;
+        activeTab = shown;
+        figma.clientStorage
+          .setAsync(PLUGIN_TAB_STORAGE_KEY, shown)
+          .catch((err) => console.error("Error saving the shown tab:", err));
+        if (shown === "transitions") {
+          // Load the transition editor for what is selected now.
+          if (changed) updateSelection();
+        } else if (isSelectingPreviewFrame) {
+          // Picking a preview frame belongs to the Transitions tab.
+          isSelectingPreviewFrame = false;
+          figma.ui.postMessage({ type: "selection-mode-ended" });
+        }
       }
 
       if (msg.type === "check-motion") {

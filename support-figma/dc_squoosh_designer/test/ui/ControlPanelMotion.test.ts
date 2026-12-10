@@ -128,3 +128,68 @@ describe("ControlPanel: Figma Motion controls", () => {
     expect(clear).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ControlPanel: Space shortcut", () => {
+  afterEach(() => {
+    jest.dontMock("../../src/plugin/motion_config");
+  });
+
+  /**
+   * Presses Space on an element and says whether the preview was started. Every ControlPanel made
+   * in this file listens on the same window, so the number of starts is not looked at.
+   */
+  function pressSpaceOn(target: EventTarget): {
+    played: boolean;
+    prevented: boolean;
+  } {
+    const MockPlaybackController = PlaybackController as jest.MockedClass<
+      typeof PlaybackController
+    >;
+    const play = MockPlaybackController.prototype.play as jest.Mock;
+    play.mockClear();
+    const event = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    target.dispatchEvent(event);
+    return {
+      played: play.mock.calls.length > 0,
+      prevented: event.defaultPrevented,
+    };
+  }
+
+  it("plays the preview while the Transitions tab is shown", () => {
+    makeControlPanel(false);
+
+    expect(pressSpaceOn(document.body)).toEqual({
+      played: true,
+      prevented: true,
+    });
+    expect(pressSpaceOn(window)).toEqual({ played: true, prevented: true });
+  });
+
+  it("does nothing while the Motion tab is shown", () => {
+    makeControlPanel(false);
+    document.getElementById("panel-transitions")!.hidden = true;
+    document.getElementById("panel-motion")!.hidden = false;
+
+    expect(
+      pressSpaceOn(document.getElementById("import-motion-button")!),
+    ).toEqual({ played: false, prevented: false });
+    expect(pressSpaceOn(document.body)).toEqual({
+      played: false,
+      prevented: false,
+    });
+  });
+
+  it("leaves Space on a tab to the tab", () => {
+    makeControlPanel(false);
+
+    expect(pressSpaceOn(document.getElementById("tab-motion")!)).toEqual({
+      played: false,
+      prevented: false,
+    });
+  });
+});

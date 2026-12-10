@@ -201,6 +201,16 @@ export class ControlPanel extends EventEmitter {
         return;
       }
       if (e.code === "Space" || e.key === " ") {
+        // Space plays the transition preview only while the Transitions tab is shown, and never
+        // when it is pressed on a tab, where it selects that tab.
+        if (
+          document.getElementById("panel-transitions")?.hidden ||
+          (target &&
+            typeof target.closest === "function" &&
+            target.closest('[role="tablist"]'))
+        ) {
+          return;
+        }
         e.preventDefault();
         if (this.playbackController.isPlaying) {
           this.playbackController.pause();

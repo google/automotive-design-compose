@@ -51,6 +51,7 @@ const SEVERITY_ICONS: Record<MotionIssueSeverity, string> = {
  * Emits:
  * - `focus-node` (nodeId: string): the designer clicked the layer name of an issue.
  * - `recheck`: the designer asked for a new page-wide check.
+ * - `counts` (counts: MotionIssueCounts): the listed issues changed.
  */
 export class MotionIssuesPanel extends EventEmitter {
   private button: HTMLButtonElement | null;
@@ -142,6 +143,7 @@ export class MotionIssuesPanel extends EventEmitter {
   private render(): void {
     const counts = countMotionIssues(this.issues);
     const label = describeMotionIssueCounts(counts);
+    this.emit("counts", counts);
 
     if (this.button) {
       this.button.dataset.level = counts.level;

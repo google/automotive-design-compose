@@ -30,17 +30,25 @@
       * {
         box-sizing: border-box;
       }
+      html {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        overflow: clip;
+      }
       body {
         margin: 0;
         padding: 0;
+        height: 100%;
         font-family: var(--font-family);
         background-color: var(--figma-color-bg);
         color: var(--figma-color-text);
         position: relative;
-        min-height: 100vh;
         display: flex;
         flex-direction: column;
         overflow: hidden;
+        overflow: clip;
       }
       .resize-handle {
         position: fixed;
@@ -109,9 +117,12 @@
         outline-offset: -2px;
         border-radius: 4px;
       }
+      /* Pin the header above the scrollable list; the panel itself must not scroll past the viewport. */
       .tab-panel {
-        flex: 1 1 auto;
+        flex: 1 1 0%;
         min-height: 0;
+        overflow: hidden;
+        overflow: clip;
         display: flex;
         flex-direction: column;
       }
@@ -125,8 +136,10 @@
         background-color: var(--figma-color-bg-danger, #f24822);
       }
       #motion-view {
-        flex: 1 1 auto;
+        flex: 1 1 0%;
         min-height: 0;
+        overflow: hidden;
+        overflow: clip;
         display: flex;
         flex-direction: column;
       }
@@ -228,9 +241,10 @@
         height: 24px;
       }
       .motion-list {
-        flex: 1 1 auto;
+        flex: 1 1 0%;
         min-height: 0;
         overflow-y: auto;
+        overflow-x: auto;
         padding: 0 8px 24px;
       }
       .motion-list-message {
@@ -886,10 +900,10 @@
         background-color: var(--figma-color-border-strong);
       }
       #main-scroll-container {
-        flex: 1;
+        flex: 1 1 0%;
         min-height: 0;
         overflow-y: auto;
-        overflow-x: hidden;
+        overflow-x: auto;
         display: flex;
         flex-direction: column;
       }

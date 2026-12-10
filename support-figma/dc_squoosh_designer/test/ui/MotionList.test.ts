@@ -540,12 +540,24 @@ describe("MotionList", () => {
     });
 
     it("removes the row when the layer has nothing left to list", () => {
+      list.applyRowUpdate("1:3", null);
+
+      expect(shownRowIds()).not.toContain("1:3");
+      expect(text(groupEl("0:1:1"), ".motion-group-count")).toBe(
+        "1 of 64 imported layers",
+      );
+      expect(text(groupEl("0:1:1"), ".motion-group-rows")).toBe("2 layers");
+    });
+
+    it("removes a group when its last layer is gone", () => {
       list.applyRowUpdate("1:10", null);
 
       expect(shownRowIds()).not.toContain("1:10");
-      expect(text(groupEl("0:1:9"), ".motion-group-count")).toBe(
-        "0 of 64 imported layers",
-      );
+      expect(texts(document, ".motion-group-name")).toEqual([
+        "Dial / State=Drive",
+        "Welcome",
+      ]);
+      expect(text(el("motion-filter-all"), ".motion-filter-count")).toBe("5");
     });
   });
 

@@ -103,7 +103,7 @@ describe("MotionIssuesPanel", () => {
       "Motion issues: 1 error, 2 warnings, 1 note. Click to show.",
     );
     expect(el("motion-issues-summary").textContent).toBe(
-      "1 error, 2 warnings, 1 note, from the last Check Motion",
+      "1 error, 2 warnings, 1 note, from the last Check",
     );
   });
 

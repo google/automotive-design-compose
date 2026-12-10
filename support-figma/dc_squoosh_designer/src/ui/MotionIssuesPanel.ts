@@ -32,7 +32,7 @@ const SEVERITY_TITLES: Record<MotionIssueSeverity, string> = {
 
 const SOURCE_LABELS: Record<MotionIssueSource, string> = {
   import: "from the last Import Motion",
-  check: "from the last Check Motion",
+  check: "from the last Check",
 };
 
 // Static markup; never mixed with text that comes from the document.

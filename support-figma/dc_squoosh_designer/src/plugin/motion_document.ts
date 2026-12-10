@@ -231,7 +231,7 @@ export function motionIssuesFromDocumentWalk(
       code: "pages_not_loaded",
       message:
         "Only the current page was looked at, because the other pages could not be loaded",
-      hint: "Open the other pages one by one and press Import Motion or Check Motion again on each.",
+      hint: "Open the other pages one by one and press Import Motion or Check again on each.",
     });
   }
   return issues;

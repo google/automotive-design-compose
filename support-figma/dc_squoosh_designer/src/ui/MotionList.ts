@@ -253,7 +253,17 @@ export class MotionList extends EventEmitter {
         group.rows.splice(index, 1);
       }
       this.renderToolbar();
-      if (!this.redrawGroup(group)) this.render();
+      if (
+        group.rows.length === 0 &&
+        group.exportCount === 0 &&
+        group.hiddenExportCount === 0
+      ) {
+        // Nothing of this group is left to show.
+        inventory.groups.splice(inventory.groups.indexOf(group), 1);
+        this.render();
+      } else if (!this.redrawGroup(group)) {
+        this.render();
+      }
       return needsRefresh;
     }
     return needsRefresh;

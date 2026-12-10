@@ -578,7 +578,7 @@ describe("Figma Motion audit: unreadable nodes", () => {
         severity: "warning",
         code: "unreadable_nodes",
         message: "1 layer could not be read, so this check may be incomplete",
-        hint: "Press Check Motion again.",
+        hint: "Press Check again.",
       },
     ]);
   });

@@ -244,7 +244,7 @@ export function motionIssuesFromAudit(
       severity: "warning",
       code: "unreadable_nodes",
       message: `${plural(result.unreadableNodes, "layer")} could not be read, so this check may be incomplete`,
-      hint: "Press Check Motion again.",
+      hint: "Press Check again.",
     });
   }
   if (result.truncated) {

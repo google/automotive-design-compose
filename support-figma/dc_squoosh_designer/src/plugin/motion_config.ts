@@ -20,5 +20,9 @@
  * Shows the Entry export mode: a Mode select, and Repeat and Direction selects for it. With
  * Entry mode, Import Motion writes the keyframes of the selection as a `* -> V` transition on the
  * selected variant instead of exporting the whole document.
+ *
+ * Switched off because the DesignCompose runtime does not play the keyframes of a variant
+ * transition yet, so an Entry export has no visible effect. The Entry code path and its tests
+ * stay; setting this to `true` brings the three selects back.
  */
-export const ENTRY_MODE_UI_ENABLED = true;
+export const ENTRY_MODE_UI_ENABLED = false;

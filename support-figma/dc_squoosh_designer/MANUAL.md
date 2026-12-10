@@ -126,19 +126,7 @@ Each animated layer gets one export, saved on the layer. The export holds all an
 *   **The preview frame.** The plugin skips its own preview frame and the copies inside it.
 *   **Loop length.** One loop is as long as the Motion timeline of the frame, not as long as the last keyframe of the layer. A layer whose last keyframe is at 1.5 s on a 2.2 s timeline holds its last value for 0.7 s before the loop starts again.
 
-### Entry mode
-
-The **Mode** select offers a second kind of export, **Entry (\*→V)**. It works on the selection, not on the whole document.
-
-1.  Select a component or a variant.
-2.  Set **Mode** to **Entry (\*→V)**. **Repeat** (Loop or Once) and **Direction** (Normal, Reverse or Alternate) become active. Choose them.
-3.  Press **Import Motion**.
-
-The plugin saves the keyframes on the variant, as a transition from any variant to this variant. DesignCompose stores and imports these keyframes but does not play them yet.
-
-*   **Entry keeps one animated layer per variant.** If a variant contains several animated layers, only the last one is kept. The Motion issues panel lists the others.
-*   **Entry does not replace your own transitions.** If the variant already has a transition from any variant with another name, that transition is kept and the export reports it.
-*   **A transition between two named variants comes first.** A transition from variant A to this variant, from the plugin or from a prototype link, is used before the Entry transition.
+The plugin has no control for the repeat or the direction of a layer.
 
 ### What is exported
 
@@ -213,8 +201,6 @@ The first limit counts the animated layers inside one variant (one component). L
 ### Clear Motion
 
 **Clear Motion** removes the export from the selected layers and from every layer inside them. It does not change the Motion keyframes in Figma. It is the only Motion button that uses the selection.
-
-Clear Motion does not remove Entry exports. An Entry export is a transition named `MotionEntry` on the variant; delete it with **Delete Transition** in the Animation Properties panel.
 
 ## Troubleshooting
 *   **"My Motion change does not show up":** Press **Import Motion** again. The export is a copy and is not updated when you edit Motion.

@@ -180,6 +180,8 @@ Exporting a node again:
 
 ### Entry mode: a `* -> V` row in `squoosh`
 
+The plugin does not offer Entry mode at present: it is switched off by `ENTRY_MODE_UI_ENABLED` in `src/plugin/motion_config.ts`, because DesignCompose imports the keyframes of a transition but does not play them yet. This section describes the data that the mode writes when it is switched on.
+
 Entry mode works on the selection. It does not write `squoosh_ambient`. It adds one transition to the Transition Matrix of the selected variant, in the `squoosh` key described above:
 
 ```json

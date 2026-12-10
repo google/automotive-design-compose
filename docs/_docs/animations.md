@@ -120,12 +120,6 @@ Each animated layer gets one export, saved on the layer. The export holds all an
 
 One loop is as long as the Motion timeline of the frame, not as long as the last keyframe of the layer. A layer whose last keyframe is at 1.5 s on a 2.2 s timeline holds its last value for 0.7 s before the loop starts again.
 
-### Entry mode
-
-The **Mode** select offers a second kind of export, **Entry (\*→V)**. It works on the selection, not on the whole document. Select a component or a variant, choose **Repeat** and **Direction**, and press Import Motion. The plugin saves the keyframes on the variant, as a transition from any variant to this variant.
-
-DesignCompose stores and imports these keyframes but does not play them yet. Entry keeps one animated layer per variant. If the variant already has a plugin transition from any variant, that transition is kept and the export reports it.
-
 ### What is exported
 
 Keyframes on these Motion tracks are exported:

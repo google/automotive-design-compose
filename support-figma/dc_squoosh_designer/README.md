@@ -37,6 +37,10 @@ To provide a live preview of the animations, the plugin uses a dedicated "Previe
 
 This approach allows for a non-destructive preview of the animation without modifying the original components.
 
+### Figma Motion
+
+The plugin also exports animations made with Figma Motion keyframes. DesignCompose cannot read Motion through the Figma REST API, so the **Import Motion** button saves a copy of the keyframes as plugin data. The export must be repeated after every Motion edit. See [Figma Motion](MANUAL.md#figma-motion) in the manual for the steps, the supported tracks and the limits, and [DATA_FORMAT.md](DATA_FORMAT.md#figma-motion-export) for the stored data.
+
 ### Debugging and Comparison
 
 The plugin includes a debugging feature that allows designers to compare the state of the nodes in the Preview Frame with the corresponding nodes in a target variant. This helps in identifying and resolving any discrepancies between the animation's final state and the intended design.

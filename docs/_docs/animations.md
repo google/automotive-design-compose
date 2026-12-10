@@ -6,7 +6,7 @@ nav_order: 13
 
 # Animations
 
-Animations are supported in two different ways: animations from Figma interactions, and animations from programmatically changing variants.
+Animations come from three places: Figma interactions, programmatic variant changes, and Figma Motion. See [Figma animation sources](#figma-animation-sources) for how they relate.
 
 ## Figma interaction animations
 Animations set in Figma as a prototype interaction are supported. These animations run automatically whenever an interaction triggers the animation to begin. After making any changes to an interaction, make sure to run the `Sync Prototype changes` plugin so that the interaction is saved to the plugin data.
@@ -49,3 +49,138 @@ We’re still working on the best way to identify the elements that are being an
 </p>
 </span>
 </div>
+
+## Figma animation sources
+
+DesignCompose takes animations from three places in a Figma file.
+
+| Source | Where you make it | How it reaches DesignCompose |
+|---|---|---|
+| Variant transitions | The DC Squoosh Designer plugin | The plugin saves them on the component. |
+| Smart Animate prototype links | The Figma **Prototype** tab | DesignCompose reads them from the Figma file. |
+| Figma Motion keyframes | The Figma Motion timeline | You export them with the DC Squoosh Designer plugin. |
+
+A `customVariantTransition` set in code (see above) is used before any of them.
+
+### Variant transitions from the plugin
+
+The DC Squoosh Designer plugin edits the transition between two variants of a component set: delay, duration, easing and extra keyframes. A transition can start from one variant or from any variant.
+
+### Smart Animate prototype links
+
+A prototype interaction becomes a transition between two variants when all of this is true:
+
+- The interaction is on a variant, or on a layer inside a variant.
+- Its action is **Change to** and its destination is another variant of the same component set.
+- Its animation is **Smart animate**.
+
+DesignCompose uses the easing and the duration of the interaction. For **While hovering** and **While pressing** interactions it also adds the way back with the same easing and duration, unless you define that transition yourself.
+
+Interactions with another animation, such as Dissolve, Move in, Push or Slide in, and interactions with another action, such as Navigate to, Open overlay or Scroll to, are not turned into variant transitions.
+
+DesignCompose reads interactions from the Figma file directly. For a layer where the file has none, it uses the data saved by **Sync Prototype changes**.
+
+### Which transition wins
+
+When the plugin and a prototype link both define the transition between the same two variants, the plugin transition is used. DesignCompose logs a warning for the prototype link when it fetches the document.
+
+A plugin setting that covers a whole component, such as one custom animation for every change or animations switched off, replaces all prototype links of that component.
+
+Plugin data on an instance is used before plugin data on the variant, and plugin data on the variant before plugin data on the component set.
+
+## Figma Motion
+
+Animations made with keyframes in Figma Motion can play in DesignCompose. You export them with the **Import Motion** button of the DC Squoosh Designer plugin.
+
+### Why Motion must be exported
+
+DesignCompose reads a Figma file through the Figma REST API. The REST API does not return Motion keyframes. The plugin reads the keyframes inside Figma and saves a copy as plugin data, which the REST API does return.
+
+The copy is not live. **Press Import Motion again after every change to the Motion keyframes.** Until you do, DesignCompose keeps playing the old animation.
+
+### Export step by step
+
+1. **Animate in Figma Motion.** Add keyframes to the layer by hand. Do not use animation styles; they are not exported.
+2. **Select what to export.** Select the animated layer. To export many layers at once, select a frame, a component or a component set that contains them. Import Motion exports every animated layer inside the selection.
+3. **Open the plugin.** Run *DC Squoosh designer* from the Figma plugins menu.
+4. **Choose the options** in the **Figma Motion** row: **Mode**, **Repeat** and **Direction**.
+5. **Press Import Motion.**
+6. **Check the result.** Read the status line and the issue indicator next to it.
+7. **Press Import Motion again after every Motion edit.**
+
+Layers outside the selection are not touched. A layer with the same name in another variant keeps its old export until you select and export that variant too.
+
+### Options
+
+| Option | Values | Meaning |
+|---|---|---|
+| **Mode** | **Ambient** | Saves the animation on each animated layer. It starts when the layer becomes visible. |
+| | **Entry (\*→V)** | Saves the animation on a variant, as a transition from any variant to this variant. Select a component or a variant first. |
+| **Repeat** | **Loop** | The animation repeats forever. |
+| | **Once** | The animation plays one time. |
+| **Direction** | **Normal**, **Reverse**, **Alternate** | The playback direction. |
+
+One loop is as long as the Motion timeline of the frame, not as long as the last keyframe of the layer. A layer whose last keyframe is at 1.5 s on a 2.2 s timeline holds its last value for 0.7 s before the loop starts again.
+
+Entry keeps one animated layer per variant. If the variant already has a plugin transition from any variant, that transition is kept and the export reports it.
+
+### What is exported
+
+Keyframes on these Motion tracks are exported:
+
+- Position (X, Y, or both)
+- Rotation
+- Scale (X, Y, or both)
+- Opacity
+- Width and height
+- Corner radius (all corners, or each corner of a rectangle)
+- Stroke weight
+- Solid fill colour and solid stroke colour
+
+The easing of each keyframe is kept, including custom cubic bezier curves, hold and springs.
+
+### What is not exported
+
+- **Animation styles**: presets such as Fade, saved custom styles, and text animation. Recreate the animation with keyframes that you add by hand.
+- **Effects.**
+- **Path trim.**
+- **Auto layout spacing and padding.**
+- **Stroke weight per side.**
+- **3D transforms.**
+- **Fill and stroke keyframes that are not a solid colour.**
+
+Any other Motion track is skipped. The plugin lists every skipped track and every layer that uses animation styles in its Motion issues panel.
+
+### Check that it worked
+
+- **Status line.** After Import Motion the plugin says how many timelines it exported, for example `Imported 3 Motion timelines [ambient]`.
+- **Issue indicator.** The button with the warning triangle in the Figma Motion row shows the number of issues. It is amber with warnings and red with errors. Press it to open the **Motion issues** panel. Each issue names the layer, says what is wrong and says what to do. Press the layer name to select the layer in Figma.
+- **Check Motion.** This button checks every layer on the current page. The plugin also runs the check when it opens and when you switch pages. It reports:
+  - layers that have Motion keyframes but no export;
+  - Ambient exports that are out of date, because the keyframes changed after the export;
+  - layers that use animation styles;
+  - layers with keyframes on tracks that are not exported;
+  - layers over the import limit described below.
+- **The fetched file.** To see which animations reached a `.dcf` file, run this from the repository root:
+
+  ```bash
+  cargo run --features="dcf_info" --bin dcf_info -- <file.dcf> --animations
+  ```
+
+**Clear Motion** removes the Ambient export from the selected layers and from every layer inside them. It does not change the Motion keyframes.
+
+### Limits
+
+DesignCompose imports Ambient animations up to these limits. It logs a warning when it drops something.
+
+| Limit | Value | What is dropped |
+|---|---|---|
+| Animated layers per variant | 64 | Layers after the first 64, in order of node id. |
+| Animated properties per layer | 32 | Properties after the first 32, in sorted order of property name. |
+| Keyframes per property | 128 | Keyframes after the first 128, in order of time. |
+
+The first limit counts the animated layers inside one variant (one component). Layers outside components are counted per top-level frame. Hidden layers do not count. **Check Motion** reports the layers that would be dropped as errors. The fetch log names the variant or frame:
+
+```
+Figma Import: '<name>' (<id>) has 70 nodes with squoosh_ambient (cap 64 per variant or top-level frame); deterministically keeping first 64 by sorted node ID and skipping 6
+```

@@ -1,0 +1,622 @@
+{
+  "schema_version": 1,
+  "tolerance": 0.0001,
+  "easings": [
+    {
+      "name": "Linear",
+      "kind": "linear",
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.1 },
+        { "t": 0.25, "expected": 0.25 },
+        { "t": 0.5, "expected": 0.5 },
+        { "t": 0.75, "expected": 0.75 },
+        { "t": 0.9, "expected": 0.9 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Hold",
+      "kind": "hold",
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.25, "expected": 0.0 },
+        { "t": 0.5, "expected": 0.0 },
+        { "t": 0.999, "expected": 0.0 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "CubicBezier_EaseInOut",
+      "kind": "cubic_bezier",
+      "params": { "p0": 0.42, "p1": 0.0, "p2": 0.58, "p3": 1.0 },
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.0197225 },
+        { "t": 0.25, "expected": 0.1291619 },
+        { "t": 0.5, "expected": 0.5 },
+        { "t": 0.75, "expected": 0.8708381 },
+        { "t": 0.9, "expected": 0.9802775 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "CubicBezier_EaseOutBack",
+      "kind": "cubic_bezier",
+      "params": { "p0": 0.34, "p1": 1.56, "p2": 0.64, "p3": 1.0 },
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.4039331 },
+        { "t": 0.25, "expected": 0.8162891 },
+        { "t": 0.5, "expected": 1.0874007 },
+        { "t": 0.75, "expected": 1.0596469 },
+        { "t": 0.9, "expected": 1.0126156 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_Gentle",
+      "kind": "spring",
+      "params": { "mass": 1.0, "stiffness": 100.0, "damping": 15.0, "initial_velocity": 0.0 },
+      "expected_window_secs": 1.13333333,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.3569373 },
+        { "t": 0.25, "expected": 0.9064248 },
+        { "t": 0.5, "expected": 1.0209396 },
+        { "t": 0.75, "expected": 0.9998410 },
+        { "t": 0.9, "expected": 0.9993329 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_Quick",
+      "kind": "spring",
+      "params": { "mass": 1.0, "stiffness": 300.0, "damping": 20.0, "initial_velocity": 0.0 },
+      "expected_window_secs": 0.85,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.5640368 },
+        { "t": 0.25, "expected": 1.1068412 },
+        { "t": 0.5, "expected": 0.9889805 },
+        { "t": 0.75, "expected": 1.0010837 },
+        { "t": 0.9, "expected": 1.0004151 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_Bouncy",
+      "kind": "spring",
+      "params": { "mass": 1.0, "stiffness": 600.0, "damping": 15.0, "initial_velocity": 0.0 },
+      "expected_window_secs": 1.13333333,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 1.3095637 },
+        { "t": 0.25, "expected": 0.8745513 },
+        { "t": 0.5, "expected": 0.9858551 },
+        { "t": 0.75, "expected": 0.9985862 },
+        { "t": 0.9, "expected": 1.0000441 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_Slow",
+      "kind": "spring",
+      "params": { "mass": 1.0, "stiffness": 80.0, "damping": 20.0, "initial_velocity": 0.0 },
+      "expected_window_secs": 1.53766445,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.3751955 },
+        { "t": 0.25, "expected": 0.8091242 },
+        { "t": 0.5, "expected": 0.9769291 },
+        { "t": 0.75, "expected": 0.9972435 },
+        { "t": 0.9, "expected": 0.9992297 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_Critical",
+      "kind": "spring",
+      "params": { "mass": 1.0, "stiffness": 100.0, "damping": 20.0, "initial_velocity": 0.0 },
+      "expected_window_secs": 1.05,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.2826276 },
+        { "t": 0.25, "expected": 0.7374059 },
+        { "t": 0.5, "expected": 0.9672030 },
+        { "t": 0.75, "expected": 0.9966264 },
+        { "t": 0.9, "expected": 0.9991777 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_Overdamped_4096",
+      "kind": "spring",
+      "params": { "mass": 1.0, "stiffness": 1.0, "damping": 8192.0, "initial_velocity": 0.0 },
+      "expected_window_secs": 10.0,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.0001220 },
+        { "t": 0.25, "expected": 0.0003051 },
+        { "t": 0.5, "expected": 0.0006102 },
+        { "t": 0.75, "expected": 0.0009151 },
+        { "t": 0.9, "expected": 0.0010980 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_Overdamped_4096_Fast",
+      "kind": "spring",
+      "params": { "mass": 1.0, "stiffness": 100.0, "damping": 81920.0, "initial_velocity": 0.0 },
+      "expected_window_secs": 10.0,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.0012199 },
+        { "t": 0.25, "expected": 0.0030471 },
+        { "t": 0.5, "expected": 0.0060849 },
+        { "t": 0.75, "expected": 0.0091135 },
+        { "t": 0.9, "expected": 0.0109262 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_SoftNearUndamped",
+      "kind": "spring",
+      "params": { "mass": 1.0, "stiffness": 4.0, "damping": 0.0, "initial_velocity": 0.0 },
+      "expected_window_secs": 0.78539816,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.0123117 },
+        { "t": 0.25, "expected": 0.0761205 },
+        { "t": 0.5, "expected": 0.2928932 },
+        { "t": 0.75, "expected": 0.6173166 },
+        { "t": 0.9, "expected": 0.8435655 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_StiffNearUndamped_1200",
+      "kind": "spring",
+      "params": { "mass": 1.0, "stiffness": 1200.0, "damping": 0.0, "initial_velocity": 0.0 },
+      "expected_window_secs": 0.04534498,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.0123117 },
+        { "t": 0.25, "expected": 0.0761205 },
+        { "t": 0.5, "expected": 0.2928932 },
+        { "t": 0.75, "expected": 0.6173166 },
+        { "t": 0.9, "expected": 0.8435655 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_NonZeroVel_Underdamped",
+      "kind": "spring",
+      "params": { "mass": 1.0, "stiffness": 200.0, "damping": 15.0, "initial_velocity": 4.0 },
+      "expected_window_secs": 1.13333333,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.7880964 },
+        { "t": 0.25, "expected": 1.1243670 },
+        { "t": 0.5, "expected": 0.9855212 },
+        { "t": 0.75, "expected": 1.0015723 },
+        { "t": 0.9, "expected": 0.9995967 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    },
+    {
+      "name": "Spring_NonZeroVel_Overdamped",
+      "kind": "spring",
+      "params": { "mass": 2.0, "stiffness": 80.0, "damping": 40.0, "initial_velocity": 2.5 },
+      "expected_window_secs": 3.77101792,
+      "samples": [
+        { "t": 0.0, "expected": 0.0 },
+        { "t": 0.1, "expected": 0.5793515 },
+        { "t": 0.25, "expected": 0.8824633 },
+        { "t": 0.5, "expected": 0.9859622 },
+        { "t": 0.75, "expected": 0.9983234 },
+        { "t": 0.9, "expected": 0.9995315 },
+        { "t": 1.0, "expected": 1.0 }
+      ]
+    }
+  ],
+  "hold_keyframe_segments": [
+    {
+      "name": "HoldSegment_ForwardAndReverse",
+      "keyframes": [
+        { "fraction": 0.2, "value": 10.0, "easing": "linear" },
+        { "fraction": 0.6, "value": 50.0, "easing": "hold" },
+        { "fraction": 0.8, "value": 100.0, "easing": "linear" }
+      ],
+      "queries": [
+        { "fraction": 0.0, "is_reverse": false, "expected": 10.0 },
+        { "fraction": 0.2, "is_reverse": false, "expected": 10.0 },
+        { "fraction": 0.4, "is_reverse": false, "expected": 10.0 },
+        { "fraction": 0.599, "is_reverse": false, "expected": 10.0 },
+        { "fraction": 0.6, "is_reverse": false, "expected": 50.0 },
+        { "fraction": 0.7, "is_reverse": false, "expected": 75.0 },
+        { "fraction": 0.8, "is_reverse": false, "expected": 100.0 },
+        { "fraction": 1.0, "is_reverse": true, "expected": 100.0 },
+        { "fraction": 0.8, "is_reverse": true, "expected": 100.0 },
+        { "fraction": 0.7, "is_reverse": true, "expected": 75.0 },
+        { "fraction": 0.6, "is_reverse": true, "expected": 50.0 },
+        { "fraction": 0.4, "is_reverse": true, "expected": 50.0 },
+        { "fraction": 0.201, "is_reverse": true, "expected": 50.0 },
+        { "fraction": 0.2, "is_reverse": true, "expected": 10.0 },
+        { "fraction": 0.0, "is_reverse": true, "expected": 10.0 }
+      ]
+    },
+    {
+      "name": "AdjacentHoldSegments_ForwardAndReverse",
+      "keyframes": [
+        { "fraction": 0.0, "value": 0.0, "easing": "linear" },
+        { "fraction": 0.5, "value": 50.0, "easing": "hold" },
+        { "fraction": 1.0, "value": 100.0, "easing": "hold" }
+      ],
+      "queries": [
+        { "fraction": 0.0, "is_reverse": false, "expected": 0.0 },
+        { "fraction": 0.25, "is_reverse": false, "expected": 0.0 },
+        { "fraction": 0.5, "is_reverse": false, "expected": 50.0 },
+        { "fraction": 0.75, "is_reverse": false, "expected": 50.0 },
+        { "fraction": 1.0, "is_reverse": false, "expected": 100.0 },
+        { "fraction": 1.0, "is_reverse": true, "expected": 100.0 },
+        { "fraction": 0.75, "is_reverse": true, "expected": 100.0 },
+        { "fraction": 0.5, "is_reverse": true, "expected": 50.0 },
+        { "fraction": 0.25, "is_reverse": true, "expected": 50.0 },
+        { "fraction": 0.0, "is_reverse": true, "expected": 0.0 }
+      ]
+    }
+  ],
+  "repeat_clock": [
+    {
+      "name": "NoRepeat_Normal_Mid",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Normal",
+      "elapsed_nanos": 250000000,
+      "expected": { "fraction": 0.25, "is_reverse": false, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "NoRepeat_Normal_End",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Normal",
+      "elapsed_nanos": 1000000000,
+      "expected": { "fraction": 1.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "NoRepeat_Reverse_Start",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Reverse",
+      "elapsed_nanos": 0,
+      "expected": { "fraction": 1.0, "is_reverse": true, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "NoRepeat_Reverse_Mid",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Reverse",
+      "elapsed_nanos": 250000000,
+      "expected": { "fraction": 0.75, "is_reverse": true, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "NoRepeat_Reverse_End",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Reverse",
+      "elapsed_nanos": 1000000000,
+      "expected": { "fraction": 0.0, "is_reverse": true, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "NoRepeat_Alternate_Mid",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Alternate",
+      "elapsed_nanos": 400000000,
+      "expected": { "fraction": 0.4, "is_reverse": false, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "NoRepeat_Alternate_End",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Alternate",
+      "elapsed_nanos": 1000000000,
+      "expected": { "fraction": 1.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat0_Normal",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 0,
+      "direction": "Normal",
+      "elapsed_nanos": 0,
+      "expected": { "fraction": 0.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat0_Reverse",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 0,
+      "direction": "Reverse",
+      "elapsed_nanos": 0,
+      "expected": { "fraction": 1.0, "is_reverse": true, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat0_Alternate_WithDelay",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.5,
+      "repeat_mode": "Repeat",
+      "repeat_count": 0,
+      "direction": "Alternate",
+      "elapsed_nanos": 100000000,
+      "expected": { "fraction": 0.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat1_Normal_End",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 1,
+      "direction": "Normal",
+      "elapsed_nanos": 1000000000,
+      "expected": { "fraction": 1.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat1_Reverse_End",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 1,
+      "direction": "Reverse",
+      "elapsed_nanos": 1000000000,
+      "expected": { "fraction": 0.0, "is_reverse": true, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat1_Alternate_End",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 1,
+      "direction": "Alternate",
+      "elapsed_nanos": 1000000000,
+      "expected": { "fraction": 1.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat2_Normal_Cycle1",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 2,
+      "direction": "Normal",
+      "elapsed_nanos": 1250000000,
+      "expected": { "fraction": 0.25, "is_reverse": false, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat2_Normal_End",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 2,
+      "direction": "Normal",
+      "elapsed_nanos": 2000000000,
+      "expected": { "fraction": 1.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat2_Reverse_Cycle1",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 2,
+      "direction": "Reverse",
+      "elapsed_nanos": 1250000000,
+      "expected": { "fraction": 0.75, "is_reverse": true, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat2_Reverse_End",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 2,
+      "direction": "Reverse",
+      "elapsed_nanos": 2000000000,
+      "expected": { "fraction": 0.0, "is_reverse": true, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat2_Alternate_Turnaround",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 2,
+      "direction": "Alternate",
+      "elapsed_nanos": 1000000000,
+      "expected": { "fraction": 1.0, "is_reverse": true, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat2_Alternate_Cycle1Mid",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 2,
+      "direction": "Alternate",
+      "elapsed_nanos": 1250000000,
+      "expected": { "fraction": 0.75, "is_reverse": true, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat2_Alternate_End",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 2,
+      "direction": "Alternate",
+      "elapsed_nanos": 2000000000,
+      "expected": { "fraction": 0.0, "is_reverse": true, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat3_Alternate_Cycle2Mid",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 3,
+      "direction": "Alternate",
+      "elapsed_nanos": 2250000000,
+      "expected": { "fraction": 0.25, "is_reverse": false, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "Repeat3_Alternate_End",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 3,
+      "direction": "Alternate",
+      "elapsed_nanos": 3000000000,
+      "expected": { "fraction": 1.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "LoopForever_Normal_Wrap",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "LoopForever",
+      "repeat_count": null,
+      "direction": "Normal",
+      "elapsed_nanos": 2250000000,
+      "expected": { "fraction": 0.25, "is_reverse": false, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "LoopForever_Reverse_Wrap",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "LoopForever",
+      "repeat_count": null,
+      "direction": "Reverse",
+      "elapsed_nanos": 2250000000,
+      "expected": { "fraction": 0.75, "is_reverse": true, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "LoopForever_Alternate_OddCycle",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "LoopForever",
+      "repeat_count": null,
+      "direction": "Alternate",
+      "elapsed_nanos": 1250000000,
+      "expected": { "fraction": 0.75, "is_reverse": true, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "LoopForever_Alternate_EvenCycle",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "LoopForever",
+      "repeat_count": null,
+      "direction": "Alternate",
+      "elapsed_nanos": 2250000000,
+      "expected": { "fraction": 0.25, "is_reverse": false, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "LoopForever_Alternate_LongUptime10h",
+      "duration_secs": 0.5,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "LoopForever",
+      "repeat_count": null,
+      "direction": "Alternate",
+      "elapsed_nanos": 36000250000000,
+      "expected": { "fraction": 0.5, "is_reverse": false, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "DelayPending_Normal",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.5,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Normal",
+      "elapsed_nanos": 200000000,
+      "expected": { "fraction": 0.0, "is_reverse": false, "is_active": false, "in_delay": true, "pending_delay_secs": 0.3 }
+    },
+    {
+      "name": "DelayPending_Reverse",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.5,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Reverse",
+      "elapsed_nanos": 200000000,
+      "expected": { "fraction": 1.0, "is_reverse": true, "is_active": false, "in_delay": true, "pending_delay_secs": 0.3 }
+    },
+    {
+      "name": "DelayPending_Alternate",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.5,
+      "repeat_mode": "LoopForever",
+      "repeat_count": null,
+      "direction": "Alternate",
+      "elapsed_nanos": 200000000,
+      "expected": { "fraction": 0.0, "is_reverse": false, "is_active": false, "in_delay": true, "pending_delay_secs": 0.3 }
+    },
+    {
+      "name": "DelayElapsed_ReverseMid",
+      "duration_secs": 1.0,
+      "initial_delay_secs": 0.5,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Reverse",
+      "elapsed_nanos": 750000000,
+      "expected": { "fraction": 0.75, "is_reverse": true, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "ZeroDuration_NoRepeat_Normal",
+      "duration_secs": 0.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Normal",
+      "elapsed_nanos": 0,
+      "expected": { "fraction": 1.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "ZeroDuration_NoRepeat_Reverse",
+      "duration_secs": 0.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Reverse",
+      "elapsed_nanos": 0,
+      "expected": { "fraction": 0.0, "is_reverse": true, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "ZeroDuration_LoopForever_Alternate",
+      "duration_secs": 0.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "LoopForever",
+      "repeat_count": null,
+      "direction": "Alternate",
+      "elapsed_nanos": 0,
+      "expected": { "fraction": 1.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "NegativeDuration_Repeat2_Alternate",
+      "duration_secs": -1.0,
+      "initial_delay_secs": 0.0,
+      "repeat_mode": "Repeat",
+      "repeat_count": 2,
+      "direction": "Alternate",
+      "elapsed_nanos": 100000000,
+      "expected": { "fraction": 0.0, "is_reverse": true, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    }
+  ]
+}

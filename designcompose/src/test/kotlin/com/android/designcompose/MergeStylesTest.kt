@@ -34,6 +34,19 @@ import com.android.designcompose.definition.view.viewStyle
 import com.android.designcompose.utils.mergeStyles
 import com.android.designcompose.utils.mergeStylesWithVariant
 import com.google.common.truth.Truth.assertThat
+import com.google.protobuf.duration
+import com.google.protobuf.empty
+import designcompose.definition.animation.Animationspec
+import designcompose.definition.animation.animationOverride
+import designcompose.definition.animation.animationSpec
+import designcompose.definition.animation.animations
+import designcompose.definition.animation.customKeyframe
+import designcompose.definition.animation.customKeyframeValue
+import designcompose.definition.animation.customTimeline
+import designcompose.definition.animation.easing
+import designcompose.definition.animation.nodeAnimation
+import designcompose.definition.animation.repeatType
+import designcompose.definition.animation.smoothAnimation
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -447,5 +460,126 @@ class MergeStylesTest {
         // they should copy the customized values from instanceStyle.
         assertThat(merged.layoutStyle.left.points).isEqualTo(300f)
         assertThat(merged.layoutStyle.top.points).isEqualTo(150f)
+    }
+
+    @Test
+    fun testMergeStylesAnimationOverrideAndNodeAnimations() {
+        val baseAnimation = nodeAnimation {
+            duration = duration { seconds = 2L }
+            repeatType = repeatType { loopForever = empty {} }
+            direction = Animationspec.PlaybackDirection.PLAYBACK_DIRECTION_ALTERNATE
+            trigger = Animationspec.AnimationTrigger.ANIMATION_TRIGGER_ON_VISIBLE
+            timelines["opacity"] = customTimeline {
+                keyframes += customKeyframe {
+                    fraction = 0f
+                    value = customKeyframeValue { scalar = 0.2f }
+                }
+                keyframes += customKeyframe {
+                    fraction = 1f
+                    value = customKeyframeValue { scalar = 1f }
+                }
+            }
+        }
+        val base = viewStyle {
+            nodeStyle = nodeStyle {
+                animationOverride = animationOverride {
+                    custom = animationSpec {
+                        animation = animations {
+                            smooth = smoothAnimation {
+                                duration = duration { nanos = 300_000_000 }
+                                easing = easing { linear = empty {} }
+                            }
+                        }
+                    }
+                }
+                nodeAnimations += baseAnimation
+            }
+        }
+        val override = viewStyle {
+            nodeStyle = nodeStyle {
+                animationOverride = animationOverride { noOverride = empty {} }
+            }
+        }
+
+        val merged = mergeStyles(base, override)
+        // Field 46: explicit NoOverride from override replaces base Custom.
+        assertThat(merged.nodeStyle.hasAnimationOverride()).isTrue()
+        assertThat(merged.nodeStyle.animationOverride.hasNoOverride()).isTrue()
+        // Field 47: empty nodeAnimations on override preserves base nodeAnimations.
+        assertThat(merged.nodeStyle.nodeAnimationsList).containsExactly(baseAnimation)
+    }
+
+    @Test
+    fun testMergeStylesWithVariantCopiesInstanceAnimationFieldsOverBase() {
+        val variantAnimation = nodeAnimation {
+            duration = duration { seconds = 1L }
+            trigger = Animationspec.AnimationTrigger.ANIMATION_TRIGGER_ON_VISIBLE
+            timelines["opacity"] = customTimeline {
+                keyframes += customKeyframe {
+                    fraction = 0f
+                    value = customKeyframeValue { scalar = 1f }
+                }
+            }
+        }
+        val instanceAnimation = nodeAnimation {
+            duration = duration { seconds = 3L }
+            trigger = Animationspec.AnimationTrigger.ANIMATION_TRIGGER_ON_VISIBLE
+            timelines["rotation"] = customTimeline {
+                keyframes += customKeyframe {
+                    fraction = 0f
+                    value = customKeyframeValue { scalar = 0f }
+                }
+                keyframes += customKeyframe {
+                    fraction = 1f
+                    value = customKeyframeValue { scalar = 360f }
+                }
+            }
+        }
+        val instanceOverride = animationOverride { disableAnimations = empty {} }
+
+        val base = viewStyle { nodeStyle = nodeStyle { nodeAnimations += variantAnimation } }
+        val override = defaultViewStyle()
+        val instanceStyle = viewStyle {
+            nodeStyle = nodeStyle {
+                animationOverride = instanceOverride
+                nodeAnimations += instanceAnimation
+            }
+        }
+        val defaultVariantStyle = viewStyle {
+            nodeStyle = nodeStyle { nodeAnimations += variantAnimation }
+        }
+
+        val merged = mergeStylesWithVariant(base, override, instanceStyle, defaultVariantStyle)
+        assertThat(merged.nodeStyle.hasAnimationOverride()).isTrue()
+        assertThat(merged.nodeStyle.animationOverride.hasDisableAnimations()).isTrue()
+        assertThat(merged.nodeStyle.nodeAnimationsList).containsExactly(instanceAnimation)
+    }
+
+    @Test
+    fun testMergeStylesWithVariantOverrideWinsOverInstanceStyle() {
+        val instanceAnimation = nodeAnimation {
+            duration = duration { seconds = 3L }
+            trigger = Animationspec.AnimationTrigger.ANIMATION_TRIGGER_ON_VISIBLE
+        }
+        val overrideAnimation = nodeAnimation {
+            duration = duration { seconds = 5L }
+            trigger = Animationspec.AnimationTrigger.ANIMATION_TRIGGER_ON_VISIBLE
+        }
+        val instanceStyle = viewStyle {
+            nodeStyle = nodeStyle {
+                animationOverride = animationOverride { disableAnimations = empty {} }
+                nodeAnimations += instanceAnimation
+            }
+        }
+        val override = viewStyle {
+            nodeStyle = nodeStyle {
+                animationOverride = animationOverride { noOverride = empty {} }
+                nodeAnimations += overrideAnimation
+            }
+        }
+        val merged =
+            mergeStylesWithVariant(defaultViewStyle(), override, instanceStyle, defaultViewStyle())
+        assertThat(merged.nodeStyle.animationOverride.hasNoOverride()).isTrue()
+        assertThat(merged.nodeStyle.nodeAnimationsList).containsExactly(overrideAnimation)
     }
 }

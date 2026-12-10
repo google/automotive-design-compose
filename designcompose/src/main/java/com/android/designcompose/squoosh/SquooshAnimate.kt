@@ -69,25 +69,40 @@ import com.android.designcompose.utils.fixedWidth
 
 internal abstract class SquooshAnimatedItem(
     val target: SquooshResolvedNode,
-    transition: AnimationTransition,
+    private val itemTransition: AnimationTransition,
 ) {
     // The animation object that describes the easing and transition of this transition
     var animation: TargetBasedAnimation<Float, AnimationVector1D> =
         TargetBasedAnimation(
-            animationSpec = transition.animationSpec(),
+            animationSpec = itemTransition.animationSpec(),
             typeConverter = Float.VectorConverter,
             initialValue = 0f,
             targetValue = 1f,
         )
     // Number of milliseconds to delay before starting this animation
-    private val delayMillis: Int = transition.delayMillis()
+    private val delayMillis: Int = itemTransition.delayMillis()
     // The next animation frame value to pass to apply()
     var nextFrameValue: Float? = null
+
+    fun overrideInitialValue(initialValue: Float) {
+        animation =
+            TargetBasedAnimation(
+                animationSpec = itemTransition.animationSpec(),
+                typeConverter = Float.VectorConverter,
+                initialValue = initialValue,
+                targetValue = 1f,
+            )
+    }
 
     // Given the current play time, calculate the next animation frame value to pass to apply()
     fun updateValuesFromNanos(playTimeNanos: Long) {
         val myPlayTimeNanos = myPlayTimeNanos(playTimeNanos)
-        if (myPlayTimeNanos > 0) nextFrameValue = animation.getValueFromNanos(myPlayTimeNanos)
+        nextFrameValue =
+            if (myPlayTimeNanos >= 0L) {
+                animation.getValueFromNanos(myPlayTimeNanos)
+            } else {
+                animation.initialValue
+            }
     }
 
     // Return true if this animated item has finished
@@ -468,11 +483,31 @@ internal class SquooshAnimationControl(
     private val items: List<SquooshAnimatedItem>,
     var animation: TargetBasedAnimation<Float, AnimationVector1D>? = null,
     private var nextFrameValue: Float = 0F,
+    var parentDelayMillis: Int = 0,
 ) {
+    /**
+     * Propagates an interrupted starting progress onto [nextFrameValue] and all child
+     * [SquooshAnimatedItem] curves so [StopType] interruption policies and interrupted reversals
+     * take effect during rendering.
+     */
+    fun setInitialValue(initialValue: Float) {
+        nextFrameValue = initialValue
+        for (item in items) {
+            item.overrideInitialValue(initialValue)
+            item.nextFrameValue = initialValue
+        }
+    }
+
     // Given the current play time, calculate the next animation frame value to pass to apply()
     // for all animation items
     fun updateValuesFromNanos(playTimeNanos: Long) {
-        nextFrameValue = animation?.getValueFromNanos(playTimeNanos) ?: 0F
+        val parentPlayTimeNanos = playTimeNanos - parentDelayMillis.toLong() * 1_000_000L
+        nextFrameValue =
+            if (parentPlayTimeNanos >= 0L) {
+                animation?.getValueFromNanos(parentPlayTimeNanos) ?: 0F
+            } else {
+                animation?.initialValue ?: 0F
+            }
         for (item in items) {
             item.updateValuesFromNanos(playTimeNanos)
         }
@@ -480,6 +515,10 @@ internal class SquooshAnimationControl(
 
     // Return true if all animated items have finished
     fun isFinishedFromNanos(playTimeNanos: Long): Boolean {
+        if (items.isEmpty()) {
+            val parentPlayTimeNanos = playTimeNanos - parentDelayMillis.toLong() * 1_000_000L
+            return animation?.isFinishedFromNanos(parentPlayTimeNanos) ?: true
+        }
         for (item in items) {
             if (!item.isFinishedFromNanos(playTimeNanos)) return false
         }
@@ -491,6 +530,14 @@ internal class SquooshAnimationControl(
             val nextValue = item.nextFrameValue ?: value
             item.apply(nextValue)
         }
+    }
+
+    fun targetLayoutIds(): Set<Int> {
+        val ids = HashSet<Int>(items.size)
+        for (item in items) {
+            ids.add(item.target.layoutId)
+        }
+        return ids
     }
 }
 

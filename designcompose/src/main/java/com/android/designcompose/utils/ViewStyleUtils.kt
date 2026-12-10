@@ -46,6 +46,16 @@ import com.android.designcompose.definition.view.nodeSizeOrNull
 import com.android.designcompose.definition.view.strokeOrNull
 import com.android.designcompose.definition.view.viewStyle
 
+// Returns true when an instance overrides an optional NodeStyle proto field over the default
+// variant without being masked by a component-level override.
+private fun <T> isVariantNodeFieldOverridden(
+    instHas: Boolean,
+    instVal: T,
+    overrideHas: Boolean,
+    origHas: Boolean,
+    origVal: T,
+): Boolean = instHas && !overrideHas && (!origHas || instVal != origVal)
+
 // Merge styles, but restore target variant layout style properties if they were not explicitly
 // overridden on the component instance.
 internal fun mergeStylesWithVariant(
@@ -193,8 +203,26 @@ internal fun mergeStylesWithVariant(
         val isVerticalSizingOverridden =
             instNodeStyle.verticalSizing != originalNodeStyle.verticalSizing
         val isNodeSizeOverridden = instNodeStyle.nodeSize != originalNodeStyle.nodeSize
+        val isAnimationOverrideOverridden =
+            isVariantNodeFieldOverridden(
+                instHas = instNodeStyle.hasAnimationOverride(),
+                instVal = instNodeStyle.animationOverride,
+                overrideHas = override.nodeStyle.hasAnimationOverride(),
+                origHas = originalNodeStyle.hasAnimationOverride(),
+                origVal = originalNodeStyle.animationOverride,
+            )
+        val isNodeAnimationsOverridden =
+            instNodeStyle.nodeAnimationsCount > 0 &&
+                override.nodeStyle.nodeAnimationsCount == 0 &&
+                instNodeStyle.nodeAnimationsList != originalNodeStyle.nodeAnimationsList
 
-        if (!isHorizontalSizingOverridden || !isVerticalSizingOverridden || !isNodeSizeOverridden) {
+        if (
+            !isHorizontalSizingOverridden ||
+                !isVerticalSizingOverridden ||
+                !isNodeSizeOverridden ||
+                isAnimationOverrideOverridden ||
+                isNodeAnimationsOverridden
+        ) {
             nodeStyle =
                 nodeStyle.copy {
                     horizontalSizing =
@@ -206,6 +234,13 @@ internal fun mergeStylesWithVariant(
                     nodeSize =
                         if (isNodeSizeOverridden) instNodeStyle.nodeSize
                         else merged.nodeStyle.nodeSize
+                    if (isAnimationOverrideOverridden) {
+                        animationOverride = instNodeStyle.animationOverride
+                    }
+                    if (isNodeAnimationsOverridden) {
+                        nodeAnimations.clear()
+                        nodeAnimations.addAll(instNodeStyle.nodeAnimationsList)
+                    }
                 }
         }
     }
@@ -394,6 +429,12 @@ internal fun mergeStyles(base: ViewStyle, override: ViewStyle): ViewStyle {
 
             if (override.nodeStyle.hasMeterData()) meterData = override.nodeStyle.meterData
             if (override.nodeStyle.hasShaderData()) shaderData = override.nodeStyle.shaderData
+            if (override.nodeStyle.hasAnimationOverride())
+                animationOverride = override.nodeStyle.animationOverride
+            if (override.nodeStyle.nodeAnimationsCount > 0) {
+                nodeAnimations.clear()
+                nodeAnimations.addAll(override.nodeStyle.nodeAnimationsList)
+            }
         }
 
     // Merge any deprecated protobuf values

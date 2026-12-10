@@ -40,7 +40,7 @@ use dc_bundle::animationspec::{
 use dc_bundle::transition::easing::Easing_type;
 use dc_bundle::view::view_data::View_data_type;
 use dc_bundle::view::View;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Protobuf `google.protobuf.Duration` valid range maximum (~10,000 years in seconds).
 const MAX_PROTO_DURATION_SECS: f64 = 315_576_000_000.0;
@@ -49,8 +49,49 @@ const MAX_PROTO_DURATION_SECS: f64 = 315_576_000_000.0;
 pub const MAX_TRACKS_PER_NODE: usize = 32;
 /// Maximum number of keyframes imported per animated property track (sorted chronologically).
 pub const MAX_KEYFRAMES_PER_TRACK: usize = 128;
-/// Maximum number of distinct nodes carrying `node_animations` imported per `.dcf` document.
-pub const MAX_AMBIENT_NODES_PER_DOC: usize = 64;
+/// Maximum number of distinct nodes carrying `node_animations` imported per cap scope.
+///
+/// A cap scope is the nearest enclosing `COMPONENT` (one variant of a component set, or a
+/// standalone component). Layers outside any component are scoped to their top-level frame, the
+/// first node below the page that is not a `SECTION`. Only one variant of a component set is on
+/// screen at a time, so each variant gets its own budget instead of sharing one document budget.
+pub const MAX_AMBIENT_NODES_PER_VARIANT: usize = 64;
+
+/// Returns true when `node` carries a non-empty `squoosh_ambient` export.
+fn has_ambient_plugin_data(node: &figma_schema::Node) -> bool {
+    node.shared_plugin_data
+        .get("designcompose")
+        .and_then(|d| d.get("squoosh_ambient"))
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+/// Records the cap scope of every `squoosh_ambient` source node in the subtree rooted at `node`.
+///
+/// `scope` is the scope inherited from the ancestors: `None` until the walk passes the first
+/// node that is not a `DOCUMENT`, `CANVAS` or `SECTION`. A `COMPONENT` always starts a new scope.
+fn collect_ambient_cap_scopes<'a>(
+    node: &'a figma_schema::Node,
+    scope: Option<&'a figma_schema::Node>,
+    scope_of_source: &mut HashMap<String, String>,
+    scope_names: &mut HashMap<String, String>,
+) {
+    let scope = match node.data {
+        figma_schema::NodeData::Component { .. } => Some(node),
+        figma_schema::NodeData::Document {}
+        | figma_schema::NodeData::Canvas { .. }
+        | figma_schema::NodeData::Section { .. } => None,
+        _ => scope.or(Some(node)),
+    };
+    if has_ambient_plugin_data(node) {
+        let (scope_id, scope_name) =
+            scope.map_or(("", "document"), |s| (s.id.as_str(), s.name.as_str()));
+        scope_of_source.insert(node.id.clone(), scope_id.to_string());
+        scope_names.entry(scope_id.to_string()).or_insert_with(|| scope_name.to_string());
+    }
+    for child in &node.children {
+        collect_ambient_cap_scopes(child, scope, scope_of_source, scope_names);
+    }
+}
 
 /// Converts from the JSON `AnimationOverrideJson` to the protobuf `AnimationOverride`.
 pub struct AnimationOverride(animationspec::AnimationOverride);
@@ -1173,7 +1214,10 @@ pub(crate) struct AnimationOverridePropagator<'a> {
     squoosh_cache: HashMap<String, Option<animationspec::AnimationOverride>>,
     node_animations_cache: HashMap<String, Vec<NodeAnimation>>,
     capped_node_anim_source_ids: HashSet<String>,
-    admitted_node_anim_sources: HashSet<String>,
+    /// Cap scope id (see `MAX_AMBIENT_NODES_PER_VARIANT`) of every `squoosh_ambient` source node.
+    node_anim_source_scopes: HashMap<String, String>,
+    /// Admitted `squoosh_ambient` source node ids, keyed by cap scope id.
+    admitted_node_anim_sources: HashMap<String, HashSet<String>>,
     cs_matrix_cache: HashMap<String, Option<animationspec::AnimationMatrix>>,
     effective_override_cache: HashMap<(String, String), Option<animationspec::AnimationOverride>>,
 }
@@ -1184,30 +1228,49 @@ impl<'a> AnimationOverridePropagator<'a> {
         component_id_index: &'a HashMap<String, &'a figma_schema::Node>,
         hidden_node_policy: HiddenNodePolicy,
     ) -> Self {
-        let mut sorted_anim_source_ids = BTreeSet::new();
+        // Walk every indexed tree from its root so each source node learns its cap scope. Roots
+        // are indexed nodes that are not a child of another indexed node: the document root plus
+        // any separately fetched remote variant trees.
+        let child_ids: HashSet<&str> = id_index
+            .values()
+            .flat_map(|node| node.children.iter().map(|child| child.id.as_str()))
+            .collect();
+        let mut scope_of_source = HashMap::new();
+        let mut scope_names = HashMap::new();
         for (id, node) in id_index {
-            if node
-                .shared_plugin_data
-                .get("designcompose")
-                .and_then(|d| d.get("squoosh_ambient"))
-                .is_some_and(|s| !s.trim().is_empty())
-            {
-                sorted_anim_source_ids.insert(id.clone());
+            if !child_ids.contains(id.as_str()) {
+                collect_ambient_cap_scopes(node, None, &mut scope_of_source, &mut scope_names);
             }
         }
-        let mut capped_node_anim_source_ids = HashSet::new();
-        if sorted_anim_source_ids.len() > MAX_AMBIENT_NODES_PER_DOC {
-            let total = sorted_anim_source_ids.len();
-            log::warn!(
-                "Figma Import: Document has {} nodes with squoosh_ambient (cap {}); deterministically keeping first {} by sorted node ID and skipping {}",
-                total,
-                MAX_AMBIENT_NODES_PER_DOC,
-                MAX_AMBIENT_NODES_PER_DOC,
-                total - MAX_AMBIENT_NODES_PER_DOC
-            );
-            for excess_id in sorted_anim_source_ids.into_iter().skip(MAX_AMBIENT_NODES_PER_DOC) {
-                capped_node_anim_source_ids.insert(excess_id);
+
+        // Only indexed nodes count (hidden nodes are not indexed under `HiddenNodePolicy::Skip`).
+        let mut sorted_ids_by_scope: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut node_anim_source_scopes = HashMap::new();
+        for (id, node) in id_index {
+            if has_ambient_plugin_data(node) {
+                let scope_id = scope_of_source.get(id).cloned().unwrap_or_default();
+                sorted_ids_by_scope.entry(scope_id.clone()).or_default().insert(id.clone());
+                node_anim_source_scopes.insert(id.clone(), scope_id);
             }
+        }
+
+        let mut capped_node_anim_source_ids = HashSet::new();
+        for (scope_id, sorted_ids) in sorted_ids_by_scope {
+            if sorted_ids.len() <= MAX_AMBIENT_NODES_PER_VARIANT {
+                continue;
+            }
+            let total = sorted_ids.len();
+            log::warn!(
+                "Figma Import: '{}' ({}) has {} nodes with squoosh_ambient (cap {} per variant or top-level frame); deterministically keeping first {} by sorted node ID and skipping {}",
+                scope_names.get(&scope_id).map_or("document", String::as_str),
+                scope_id,
+                total,
+                MAX_AMBIENT_NODES_PER_VARIANT,
+                MAX_AMBIENT_NODES_PER_VARIANT,
+                total - MAX_AMBIENT_NODES_PER_VARIANT
+            );
+            capped_node_anim_source_ids
+                .extend(sorted_ids.into_iter().skip(MAX_AMBIENT_NODES_PER_VARIANT));
         }
 
         Self {
@@ -1217,7 +1280,8 @@ impl<'a> AnimationOverridePropagator<'a> {
             squoosh_cache: HashMap::new(),
             node_animations_cache: HashMap::new(),
             capped_node_anim_source_ids,
-            admitted_node_anim_sources: HashSet::new(),
+            node_anim_source_scopes,
+            admitted_node_anim_sources: HashMap::new(),
             cs_matrix_cache: HashMap::new(),
             effective_override_cache: HashMap::new(),
         }
@@ -1458,17 +1522,19 @@ impl<'a> AnimationOverridePropagator<'a> {
         let Some((source_id, anims)) = resolved else {
             return Vec::new();
         };
-        if !self.admitted_node_anim_sources.contains(&source_id) {
-            if self.admitted_node_anim_sources.len() >= MAX_AMBIENT_NODES_PER_DOC {
+        let scope_id = self.node_anim_source_scopes.get(&source_id).cloned().unwrap_or_default();
+        let admitted = self.admitted_node_anim_sources.entry(scope_id).or_default();
+        if !admitted.contains(&source_id) {
+            if admitted.len() >= MAX_AMBIENT_NODES_PER_VARIANT {
                 log::warn!(
-                    "Figma Import: Document exceeded MAX_AMBIENT_NODES_PER_DOC ({}); dropping node_animations on '{}' ({})",
-                    MAX_AMBIENT_NODES_PER_DOC,
+                    "Figma Import: Variant or top-level frame exceeded MAX_AMBIENT_NODES_PER_VARIANT ({}); dropping node_animations on '{}' ({})",
+                    MAX_AMBIENT_NODES_PER_VARIANT,
                     view.name,
                     view.id
                 );
                 return Vec::new();
             }
-            self.admitted_node_anim_sources.insert(source_id);
+            admitted.insert(source_id);
         }
         anims
     }
@@ -3590,37 +3656,89 @@ mod tests {
             Ok(PlaybackDirection::PLAYBACK_DIRECTION_NORMAL)
         );
 
-        // 3. Document-wide MAX_AMBIENT_NODES_PER_DOC (64) deterministic cap by sorted node ID.
-        let mut nodes = Vec::new();
-        for i in 0..(MAX_AMBIENT_NODES_PER_DOC + 6) {
-            let mut n = test_frame(&format!("node_{:03}", i), &format!("N{i}"), vec![]);
-            n.shared_plugin_data.insert(
-                "designcompose".to_string(),
-                HashMap::from([(
-                    "squoosh_ambient".to_string(),
-                    r#"{"duration":{"secs":1,"nanos":0},"timelines":{}}"#.to_string(),
-                )]),
-            );
-            nodes.push(n);
+        // 3. MAX_AMBIENT_NODES_PER_VARIANT (64) deterministic cap by sorted node ID, counted per
+        //    variant component, and per top-level frame for layers outside components.
+        fn ambient_layers(prefix: &str, count: usize) -> Vec<figma_schema::Node> {
+            (0..count)
+                .map(|i| {
+                    let mut n = test_frame(&format!("{prefix}_{i:03}"), &format!("N{i}"), vec![]);
+                    n.shared_plugin_data.insert(
+                        "designcompose".to_string(),
+                        HashMap::from([(
+                            "squoosh_ambient".to_string(),
+                            r#"{"duration":{"secs":1,"nanos":0},"timelines":{}}"#.to_string(),
+                        )]),
+                    );
+                    n
+                })
+                .collect()
         }
-        let id_index: HashMap<String, &figma_schema::Node> =
-            nodes.iter().map(|n| (n.id.clone(), n)).collect();
+        fn index_tree<'a>(
+            node: &'a figma_schema::Node,
+            id_index: &mut HashMap<String, &'a figma_schema::Node>,
+        ) {
+            id_index.insert(node.id.clone(), node);
+            for child in &node.children {
+                index_tree(child, id_index);
+            }
+        }
+
+        let over = MAX_AMBIENT_NODES_PER_VARIANT + 6;
+        let variant_a = test_component("va", "state=A", ambient_layers("a", over));
+        let variant_b = test_component("vb", "state=B", ambient_layers("b", 10));
+        let set = test_component_set("cs", "Dock", vec![variant_a, variant_b]);
+        // A nested frame between the top-level frame and its layers must not start a new scope.
+        let inner = test_frame("inner", "Inner", ambient_layers("f", over));
+        let screen = test_frame("screen", "Screen", vec![inner]);
+        let section = test_node(
+            "sec",
+            "Section",
+            figma_schema::NodeData::Section { section_contents_hidden: false },
+            vec![screen],
+        );
+        let page = test_node(
+            "0:1",
+            "Page",
+            figma_schema::NodeData::Canvas {
+                background_color: None,
+                prototype_start_node_id: None,
+            },
+            vec![set, section],
+        );
+        let mut id_index: HashMap<String, &figma_schema::Node> = HashMap::new();
+        index_tree(&page, &mut id_index);
         let component_id_index = HashMap::new();
         let mut propagator = AnimationOverridePropagator::new(
             &id_index,
             &component_id_index,
             HiddenNodePolicy::Skip,
         );
-        let mut admitted_count = 0usize;
-        for n in &nodes {
+        let mut admitted_ids: Vec<String> = Vec::new();
+        let mut sorted_ids: Vec<&String> = id_index.keys().filter(|id| id.contains('_')).collect();
+        sorted_ids.sort();
+        for id in sorted_ids {
+            let n = id_index[id];
             let mut v = make_test_view(&n.id, &n.name, None, None);
             v.style_mut().node_style_mut().node_animations =
                 parse_squoosh_node_animations_plugin_data(n);
             propagator.propagate(&mut v);
             if !v.style().node_style().node_animations.is_empty() {
-                admitted_count += 1;
+                admitted_ids.push(n.id.clone());
             }
         }
-        assert_eq!(admitted_count, MAX_AMBIENT_NODES_PER_DOC);
+        let admitted_with = |prefix: &str| -> Vec<&String> {
+            admitted_ids.iter().filter(|id| id.starts_with(prefix)).collect()
+        };
+        // Variant A is over the cap on its own: the first 64 by sorted id are kept.
+        let kept_a = admitted_with("a_");
+        assert_eq!(kept_a.len(), MAX_AMBIENT_NODES_PER_VARIANT);
+        assert_eq!(kept_a.first().map(|s| s.as_str()), Some("a_000"));
+        assert_eq!(kept_a.last().map(|s| s.as_str()), Some("a_063"));
+        // Variant B keeps everything even though the document total is far above 64.
+        assert_eq!(admitted_with("b_").len(), 10);
+        // Layers outside components are capped per top-level frame, through sections and frames.
+        let kept_f = admitted_with("f_");
+        assert_eq!(kept_f.len(), MAX_AMBIENT_NODES_PER_VARIANT);
+        assert_eq!(kept_f.last().map(|s| s.as_str()), Some("f_063"));
     }
 }

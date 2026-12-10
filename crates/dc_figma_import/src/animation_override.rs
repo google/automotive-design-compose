@@ -18,12 +18,12 @@
 
 use crate::animation_spec_schema::{
     validate_spring_params, AnimationMatrixJson, AnimationOverrideJson,
-    AnimationSpec as AnimationSpecJson, Animations as AnimationsJson,
+    AnimationSpec as AnimationSpecJson, AnimationTriggerJson, Animations as AnimationsJson,
     BezierCurve as BezierCurveJson, CustomKeyframe as CustomKeyframeJson,
     CustomTimeline as CustomTimelineJson, Duration, Easing as EasingJson, KeyFrame as KeyFrameJson,
-    KeyFrameAnimation as KeyFrameAnimationJson, PlaybackDirectionJson,
-    RepeatType as RepeatTypeJson, SmoothAnimation as SmoothAnimationJson, StopType as StopTypeJson,
-    TransitionSpecJson,
+    KeyFrameAnimation as KeyFrameAnimationJson, NodeAnimationJson, NodeAnimationsJson,
+    PlaybackDirectionJson, RepeatType as RepeatTypeJson, SmoothAnimation as SmoothAnimationJson,
+    StopType as StopTypeJson, TransitionSpecJson,
 };
 use crate::figma_schema;
 use crate::reaction_schema::{
@@ -32,17 +32,25 @@ use crate::reaction_schema::{
 use crate::HiddenNodePolicy;
 use dc_bundle::animationspec;
 use dc_bundle::animationspec::{
-    animation_override, animations, easing, repeat_type, stop_type, AnimationSpec, Animations,
-    BezierCurve, CustomKeyframe, CustomTimeline, Easing, KeyFrame, KeyFrameAnimation,
-    PlaybackDirection, RepeatType, SmoothAnimation, SpringCurve, StopType,
+    animation_override, animations, easing, repeat_type, stop_type, AnimationSpec,
+    AnimationTrigger, Animations, BezierCurve, CustomKeyframe, CustomTimeline, Easing, KeyFrame,
+    KeyFrameAnimation, NodeAnimation, PlaybackDirection, RepeatType, SmoothAnimation, SpringCurve,
+    StopType,
 };
 use dc_bundle::transition::easing::Easing_type;
 use dc_bundle::view::view_data::View_data_type;
 use dc_bundle::view::View;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Protobuf `google.protobuf.Duration` valid range maximum (~10,000 years in seconds).
 const MAX_PROTO_DURATION_SECS: f64 = 315_576_000_000.0;
+
+/// Maximum number of animated property tracks imported per `NodeAnimation` (sorted lexicographically).
+pub const MAX_TRACKS_PER_NODE: usize = 32;
+/// Maximum number of keyframes imported per animated property track (sorted chronologically).
+pub const MAX_KEYFRAMES_PER_TRACK: usize = 128;
+/// Maximum number of distinct nodes carrying `node_animations` imported per `.dcf` document.
+pub const MAX_AMBIENT_NODES_PER_DOC: usize = 64;
 
 /// Converts from the JSON `AnimationOverrideJson` to the protobuf `AnimationOverride`.
 pub struct AnimationOverride(animationspec::AnimationOverride);
@@ -403,7 +411,7 @@ impl From<RepeatTypeJson> for RepeatType {
         let mut repeat_type = RepeatType::new();
         match json {
             RepeatTypeJson::String(s) => {
-                if s == "LoopForever" {
+                if s.eq_ignore_ascii_case("LoopForever") {
                     repeat_type.type_ = Some(repeat_type::Type::LoopForever(
                         ::protobuf::well_known_types::empty::Empty::new(),
                     ));
@@ -541,6 +549,72 @@ impl From<EasingJson> for Easing {
             },
         }
         easing
+    }
+}
+
+impl From<AnimationTriggerJson> for AnimationTrigger {
+    fn from(json: AnimationTriggerJson) -> Self {
+        match json {
+            AnimationTriggerJson::OnVisible => AnimationTrigger::ANIMATION_TRIGGER_ON_VISIBLE,
+            AnimationTriggerJson::Unspecified => AnimationTrigger::ANIMATION_TRIGGER_UNSPECIFIED,
+        }
+    }
+}
+
+/// Converts a validated `NodeAnimationJson` into protobuf `NodeAnimation`, enforcing deterministic
+/// lexicographic property-key truncation (`MAX_TRACKS_PER_NODE`) and chronological keyframe
+/// truncation (`MAX_KEYFRAMES_PER_TRACK`) with loud warnings.
+pub(crate) fn convert_node_animation_json(json: NodeAnimationJson, node_id: &str) -> NodeAnimation {
+    let mut sorted_keys: Vec<String> = json.timelines.keys().cloned().collect();
+    sorted_keys.sort();
+    if sorted_keys.len() > MAX_TRACKS_PER_NODE {
+        log::warn!(
+            "Figma Import: Node '{}' has {} animation tracks (cap {}); deterministically keeping first {} by sorted property key",
+            node_id,
+            sorted_keys.len(),
+            MAX_TRACKS_PER_NODE,
+            MAX_TRACKS_PER_NODE
+        );
+        sorted_keys.truncate(MAX_TRACKS_PER_NODE);
+    }
+
+    let mut raw_timelines = json.timelines;
+    let mut timelines = HashMap::with_capacity(sorted_keys.len());
+    for key in sorted_keys {
+        if let Some(mut tl) = raw_timelines.remove(&key) {
+            tl.keyframes.sort_by(|a, b| a.fraction.total_cmp(&b.fraction));
+            if tl.keyframes.len() > MAX_KEYFRAMES_PER_TRACK {
+                log::warn!(
+                    "Figma Import: Node '{}' track '{}' has {} keyframes (cap {}); deterministically truncating",
+                    node_id,
+                    key,
+                    tl.keyframes.len(),
+                    MAX_KEYFRAMES_PER_TRACK
+                );
+                tl.keyframes.truncate(MAX_KEYFRAMES_PER_TRACK);
+            }
+            timelines.insert(key, tl.into());
+        }
+    }
+
+    NodeAnimation {
+        duration: Some(json.duration.into()).into(),
+        initial_delay: json.initial_delay.map(|d| d.into()).into(),
+        repeat_type: Some(json.repeat_type.into()).into(),
+        timelines,
+        pivot_x: json.pivot.as_ref().map(|p| p.x),
+        pivot_y: json.pivot.as_ref().map(|p| p.y),
+        direction: PlaybackDirection::from(json.direction).into(),
+        trigger: AnimationTrigger::from(json.trigger).into(),
+        source_hash: json.source_hash,
+        source_file_version: json.source_file_version,
+        ..Default::default()
+    }
+}
+
+impl From<NodeAnimationJson> for NodeAnimation {
+    fn from(json: NodeAnimationJson) -> Self {
+        convert_node_animation_json(json, "<anonymous>")
     }
 }
 
@@ -942,6 +1016,64 @@ fn warn_shadowed_rest_transitions(
     }
 }
 
+/// Parses `shared_plugin_data["designcompose"]["squoosh_ambient"]` into validated protobuf
+/// `Vec<NodeAnimation>` entries without touching or colliding with `squoosh`.
+///
+/// Enforces deterministic sorted track/keyframe caps (`MAX_TRACKS_PER_NODE`,
+/// `MAX_KEYFRAMES_PER_TRACK`) and warns + deduplicates if multiple `ON_VISIBLE` entries appear
+/// on the same node (first `ON_VISIBLE` wins).
+pub(crate) fn parse_squoosh_node_animations_plugin_data(
+    node: &figma_schema::Node,
+) -> Vec<NodeAnimation> {
+    let Some(plugin_data) = node.shared_plugin_data.get("designcompose") else {
+        return Vec::new();
+    };
+    let Some(raw_str) = plugin_data.get("squoosh_ambient") else {
+        return Vec::new();
+    };
+    if raw_str.trim().is_empty() {
+        return Vec::new();
+    }
+    let parsed = match serde_json::from_str::<NodeAnimationsJson>(raw_str) {
+        Ok(entries) => entries.into_vec(),
+        Err(e) => {
+            log::error!(
+                "Figma Import: Failed to parse squoosh_ambient plugin data for node {}: {:?}",
+                node.id,
+                e
+            );
+            return Vec::new();
+        }
+    };
+
+    let mut result = Vec::new();
+    let mut seen_on_visible = false;
+    for entry in parsed {
+        if let Err(err) = entry.validate() {
+            log::error!(
+                "Figma Import: Invalid squoosh_ambient plugin data on node {}: {}",
+                node.id,
+                err
+            );
+            continue;
+        }
+        let converted = convert_node_animation_json(entry, &node.id);
+        if converted.trigger.enum_value() == Ok(AnimationTrigger::ANIMATION_TRIGGER_ON_VISIBLE) {
+            if seen_on_visible {
+                log::warn!(
+                    "Figma Import: Node '{}' ({}) defines duplicate ANIMATION_TRIGGER_ON_VISIBLE node_animations; keeping first entry deterministically",
+                    node.name,
+                    node.id
+                );
+                continue;
+            }
+            seen_on_visible = true;
+        }
+        result.push(converted);
+    }
+    result
+}
+
 /// Merges a lower-precedence `AnimationMatrix` into an optional `AnimationOverride` without
 /// overriding explicit `DisableAnimations`, `Custom`, unrecognized variants, existing
 /// `default_spec`, or existing `(source_variant, target_variant, animation_name)` tuples.
@@ -1031,6 +1163,9 @@ pub(crate) struct AnimationOverridePropagator<'a> {
     component_id_index: &'a HashMap<String, &'a figma_schema::Node>,
     hidden_node_policy: HiddenNodePolicy,
     squoosh_cache: HashMap<String, Option<animationspec::AnimationOverride>>,
+    node_animations_cache: HashMap<String, Vec<NodeAnimation>>,
+    capped_node_anim_source_ids: HashSet<String>,
+    admitted_node_anim_sources: HashSet<String>,
     cs_matrix_cache: HashMap<String, Option<animationspec::AnimationMatrix>>,
     effective_override_cache: HashMap<(String, String), Option<animationspec::AnimationOverride>>,
 }
@@ -1041,11 +1176,40 @@ impl<'a> AnimationOverridePropagator<'a> {
         component_id_index: &'a HashMap<String, &'a figma_schema::Node>,
         hidden_node_policy: HiddenNodePolicy,
     ) -> Self {
+        let mut sorted_anim_source_ids = BTreeSet::new();
+        for (id, node) in id_index {
+            if node
+                .shared_plugin_data
+                .get("designcompose")
+                .and_then(|d| d.get("squoosh_ambient"))
+                .is_some_and(|s| !s.trim().is_empty())
+            {
+                sorted_anim_source_ids.insert(id.clone());
+            }
+        }
+        let mut capped_node_anim_source_ids = HashSet::new();
+        if sorted_anim_source_ids.len() > MAX_AMBIENT_NODES_PER_DOC {
+            let total = sorted_anim_source_ids.len();
+            log::warn!(
+                "Figma Import: Document has {} nodes with squoosh_ambient (cap {}); deterministically keeping first {} by sorted node ID and skipping {}",
+                total,
+                MAX_AMBIENT_NODES_PER_DOC,
+                MAX_AMBIENT_NODES_PER_DOC,
+                total - MAX_AMBIENT_NODES_PER_DOC
+            );
+            for excess_id in sorted_anim_source_ids.into_iter().skip(MAX_AMBIENT_NODES_PER_DOC) {
+                capped_node_anim_source_ids.insert(excess_id);
+            }
+        }
+
         Self {
             id_index,
             component_id_index,
             hidden_node_policy,
             squoosh_cache: HashMap::new(),
+            node_animations_cache: HashMap::new(),
+            capped_node_anim_source_ids,
+            admitted_node_anim_sources: HashSet::new(),
             cs_matrix_cache: HashMap::new(),
             effective_override_cache: HashMap::new(),
         }
@@ -1058,6 +1222,16 @@ impl<'a> AnimationOverridePropagator<'a> {
         self.squoosh_cache
             .entry(node.id.clone())
             .or_insert_with(|| parse_squoosh_plugin_override(node))
+            .clone()
+    }
+
+    fn get_parsed_node_animations(&mut self, node: &figma_schema::Node) -> Vec<NodeAnimation> {
+        if self.capped_node_anim_source_ids.contains(&node.id) {
+            return Vec::new();
+        }
+        self.node_animations_cache
+            .entry(node.id.clone())
+            .or_insert_with(|| parse_squoosh_node_animations_plugin_data(node))
             .clone()
     }
 
@@ -1220,7 +1394,79 @@ impl<'a> AnimationOverridePropagator<'a> {
         explicit
     }
 
-    /// Recursively applies effective `AnimationOverride` resolution onto `view` and its subtree.
+    /// Walks the `;`-delimited Figma instance template chain for `node_animations`, returning
+    /// `(source_node_id, animations)`.
+    fn resolve_node_animations_template_chain(
+        &mut self,
+        mut rest: &str,
+    ) -> Option<(String, Vec<NodeAnimation>)> {
+        loop {
+            let candidate_id =
+                if rest.contains(';') { format!("I{rest}") } else { rest.to_string() };
+            let next_rest = rest.split_once(';').map(|(_, tail)| tail);
+            if let Some(node) = self.id_index.get(&candidate_id).copied() {
+                let parsed = self.get_parsed_node_animations(node);
+                if !parsed.is_empty() {
+                    return Some((node.id.clone(), parsed));
+                }
+            }
+            let Some(tail) = next_rest else {
+                return None;
+            };
+            rest = tail;
+        }
+    }
+
+    fn resolve_view_node_animations(&mut self, view: &View) -> Vec<NodeAnimation> {
+        let resolved: Option<(String, Vec<NodeAnimation>)> =
+            if self.capped_node_anim_source_ids.contains(&view.id) {
+                None
+            } else if let Some(direct) = view
+                .style
+                .as_ref()
+                .and_then(|s| s.node_style.as_ref())
+                .map(|ns| ns.node_animations.clone())
+                .filter(|anims| !anims.is_empty())
+            {
+                Some((view.id.clone(), direct))
+            } else if let Some(found) = view
+                .id
+                .strip_prefix('I')
+                .and_then(|s| s.split_once(';'))
+                .and_then(|(_, rest)| self.resolve_node_animations_template_chain(rest))
+            {
+                Some(found)
+            } else if let Some(comp_id) =
+                view.component_info.as_ref().map(|ci| ci.id.as_str()).filter(|id| !id.is_empty())
+            {
+                self.id_index.get(comp_id).copied().and_then(|comp_node| {
+                    let parsed = self.get_parsed_node_animations(comp_node);
+                    (!parsed.is_empty()).then_some((comp_node.id.clone(), parsed))
+                })
+            } else {
+                None
+            };
+
+        let Some((source_id, anims)) = resolved else {
+            return Vec::new();
+        };
+        if !self.admitted_node_anim_sources.contains(&source_id) {
+            if self.admitted_node_anim_sources.len() >= MAX_AMBIENT_NODES_PER_DOC {
+                log::warn!(
+                    "Figma Import: Document exceeded MAX_AMBIENT_NODES_PER_DOC ({}); dropping node_animations on '{}' ({})",
+                    MAX_AMBIENT_NODES_PER_DOC,
+                    view.name,
+                    view.id
+                );
+                return Vec::new();
+            }
+            self.admitted_node_anim_sources.insert(source_id);
+        }
+        anims
+    }
+
+    /// Recursively applies effective `AnimationOverride` and `NodeAnimation` resolution onto
+    /// `view` and its subtree.
     pub(crate) fn propagate(&mut self, view: &mut View) {
         match self.resolve_view_override(view) {
             Some(resolved) => {
@@ -1231,6 +1477,13 @@ impl<'a> AnimationOverridePropagator<'a> {
                     ns.animation_override = None.into();
                 }
             }
+        }
+
+        let resolved_node_animations = self.resolve_view_node_animations(view);
+        if !resolved_node_animations.is_empty() {
+            view.style_mut().node_style_mut().node_animations = resolved_node_animations;
+        } else if let Some(ns) = view.style.as_mut().and_then(|s| s.node_style.as_mut()) {
+            ns.node_animations.clear();
         }
 
         if let Some(View_data_type::Container(container)) =
@@ -1257,7 +1510,7 @@ pub(crate) mod test_support {
             .expect("Default FrameCommon JSON must deserialize")
     });
 
-    fn smooth_json_spec(millis: i64) -> serde_json::Value {
+    pub(crate) fn smooth_json_spec(millis: i64) -> serde_json::Value {
         serde_json::json!({
             "initial_delay": { "secs": 0, "nanos": 0 },
             "animation": {
@@ -3028,7 +3281,6 @@ mod tests {
     fn test_plugin_spring_validation_and_rest_shadowing_detection() {
         use crate::animation_spec_schema::SpringCurveJson;
 
-        // Valid raw and bounce plugin springs convert to SpringCurve; invalid ones fall back to Linear.
         let valid_raw: Easing = EasingJson::Spring {
             spring: SpringCurveJson {
                 mass: 1.0,
@@ -3075,7 +3327,6 @@ mod tests {
         .into();
         assert!(matches!(invalid_bounce.type_, Some(easing::Type::Linear(_))));
 
-        // Shadowing detection: plugin matrix rule covering same (from, to) shadows REST transition.
         let rest_matrix = animationspec::AnimationMatrix {
             transitions: vec![
                 build_smart_animate_transition_spec("S=A", "S=B", &ReactionEasingJson::Linear, 0.2),
@@ -3091,12 +3342,246 @@ mod tests {
         let shadowed = find_shadowed_rest_pairs(&plugin_ovr, &rest_matrix);
         assert_eq!(shadowed, vec![("S=A".to_string(), "S=B".to_string())]);
 
-        // DisableAnimations shadows all REST transitions on the ComponentSet.
         let disable_json: AnimationOverrideJson =
             serde_json::from_str(test_support::SQUOOSH_DISABLE).unwrap();
         let disable_ovr: animationspec::AnimationOverride =
             AnimationOverride::from(&disable_json).into();
         let shadowed_all = find_shadowed_rest_pairs(&disable_ovr, &rest_matrix);
         assert_eq!(shadowed_all.len(), 2);
+    }
+
+    #[test]
+    fn named_plugin_transition_coexists_with_rest_default_and_node_animation_propagates() {
+        let mut plugin_node = test_component_set(
+            "70:0",
+            "ClusterCard",
+            vec![
+                with_interactions(
+                    test_component("70:1", "State=Idle", vec![]),
+                    vec![smart_animate_change_to(TriggerJson::OnPress, "70:2", 0.2)],
+                ),
+                test_component(
+                    "70:2",
+                    "State=Active",
+                    vec![{
+                        let mut band = test_frame("70:21", "ShimmerBand", vec![]);
+                        band.shared_plugin_data.insert(
+                            "designcompose".to_string(),
+                            HashMap::from([(
+                                "squoosh_ambient".to_string(),
+                                r#"{
+                                    "duration": { "secs": 2, "nanos": 0 },
+                                    "repeat_type": "LoopForever",
+                                    "direction": "Alternate",
+                                    "trigger": "OnVisible",
+                                    "source_hash": "fnv1a64:v1:0123456789abcdef",
+                                    "source_file_version": "7",
+                                    "timelines": {
+                                        "translateX": {
+                                            "targetEasing": "Linear",
+                                            "keyframes": [
+                                                { "fraction": 0.0, "value": -50.0, "easing": "Linear" },
+                                                { "fraction": 1.0, "value": 50.0, "easing": "Hold" }
+                                            ]
+                                        }
+                                    }
+                                }"#
+                                .to_string(),
+                            )]),
+                        );
+                        band
+                    }],
+                ),
+            ],
+        );
+        plugin_node.shared_plugin_data.insert(
+            "designcompose".to_string(),
+            HashMap::from([(
+                "squoosh".to_string(),
+                serde_json::json!({
+                    "transitions": [{
+                        "from": "State=Idle",
+                        "to": "State=Active",
+                        "name": "AlertPop",
+                        "spec": smooth_json_spec(450),
+                    }]
+                })
+                .to_string(),
+            )]),
+        );
+
+        let mut id_index = HashMap::new();
+        let mut component_id_index = HashMap::new();
+        fn index_tree<'a>(
+            node: &'a figma_schema::Node,
+            id_index: &mut HashMap<String, &'a figma_schema::Node>,
+        ) {
+            id_index.insert(node.id.clone(), node);
+            for c in &node.children {
+                index_tree(c, id_index);
+            }
+        }
+        index_tree(&plugin_node, &mut id_index);
+        for c in &plugin_node.children {
+            component_id_index.insert(c.id.clone(), &plugin_node);
+        }
+
+        let mut propagator = AnimationOverridePropagator::new(
+            &id_index,
+            &component_id_index,
+            HiddenNodePolicy::Skip,
+        );
+        let mut inst_view = make_test_view(
+            "80:1",
+            "#ClusterCard",
+            Some(dc_bundle::view::ComponentInfo {
+                id: "70:2".to_string(),
+                name: "State=Active".to_string(),
+                component_set_name: "ClusterCard".to_string(),
+                ..Default::default()
+            }),
+            None,
+        );
+        inst_view.add_child(make_test_view("I80:1;70:21", "ShimmerBand", None, None));
+        propagator.propagate(&mut inst_view);
+
+        let Some(animation_override::Animation_override::Matrix(m)) =
+            view_animation_override(&inst_view)
+        else {
+            panic!("Expected Matrix on #ClusterCard");
+        };
+        assert_eq!(
+            m.transitions.len(),
+            3,
+            "Expected AlertPop + REST Default forward + REST Default reverse"
+        );
+        assert!(m.transitions.iter().any(|t| {
+            t.source_variant == "State=Idle"
+                && t.target_variant == "State=Active"
+                && t.animation_name == "AlertPop"
+        }));
+        assert!(m.transitions.iter().any(|t| {
+            t.source_variant == "State=Idle"
+                && t.target_variant == "State=Active"
+                && t.animation_name == "Default"
+        }));
+
+        let Some(View_data_type::Container(c)) =
+            inst_view.data.as_ref().and_then(|d| d.view_data_type.as_ref())
+        else {
+            panic!("Expected Container");
+        };
+        let band = &c.children[0];
+        assert_eq!(band.style().node_style().node_animations.len(), 1);
+        let anim = &band.style().node_style().node_animations[0];
+        assert!(matches!(
+            anim.repeat_type.as_ref().and_then(|r| r.type_.as_ref()),
+            Some(repeat_type::Type::LoopForever(_))
+        ));
+        assert_eq!(
+            anim.direction.enum_value(),
+            Ok(PlaybackDirection::PLAYBACK_DIRECTION_ALTERNATE)
+        );
+        assert_eq!(anim.trigger.enum_value(), Ok(AnimationTrigger::ANIMATION_TRIGGER_ON_VISIBLE));
+        assert_eq!(anim.source_hash.as_deref(), Some("fnv1a64:v1:0123456789abcdef"));
+        assert_eq!(anim.source_file_version.as_deref(), Some("7"));
+        assert!(anim.timelines.contains_key("translateX"));
+    }
+
+    #[test]
+    fn test_deterministic_import_caps_and_duplicate_on_visible_dedup() {
+        // 1. Track cap (MAX_TRACKS_PER_NODE = 32) and keyframe cap (MAX_KEYFRAMES_PER_TRACK = 128).
+        let mut timelines = HashMap::new();
+        for i in 0..(MAX_TRACKS_PER_NODE + 8) {
+            let mut kfs = Vec::new();
+            for j in (0..(MAX_KEYFRAMES_PER_TRACK + 10)).rev() {
+                let frac = (j as f32) / ((MAX_KEYFRAMES_PER_TRACK + 10) as f32);
+                kfs.push(CustomKeyframeJson {
+                    fraction: frac,
+                    value_json: serde_json::json!(j as f32),
+                    easing: EasingJson::String("Linear".to_string()),
+                });
+            }
+            timelines.insert(
+                format!("prop_{:02}", i),
+                CustomTimelineJson {
+                    target_easing: EasingJson::String("Linear".to_string()),
+                    keyframes: kfs,
+                },
+            );
+        }
+        let anim_json = NodeAnimationJson {
+            duration: Duration { secs: 1, nanos: 0.0 },
+            initial_delay: None,
+            repeat_type: RepeatTypeJson::String("LoopForever".to_string()),
+            direction: PlaybackDirectionJson::Normal,
+            trigger: AnimationTriggerJson::OnVisible,
+            timelines,
+            pivot: None,
+            source_hash: None,
+            source_file_version: None,
+        };
+        let converted = convert_node_animation_json(anim_json, "cap-node");
+        assert_eq!(converted.timelines.len(), MAX_TRACKS_PER_NODE);
+        assert!(converted.timelines.contains_key("prop_00"));
+        assert!(converted.timelines.contains_key("prop_31"));
+        assert!(!converted.timelines.contains_key("prop_32"));
+        let first_tl = &converted.timelines["prop_00"];
+        assert_eq!(first_tl.keyframes.len(), MAX_KEYFRAMES_PER_TRACK);
+        assert!(first_tl.keyframes[0].fraction <= first_tl.keyframes[1].fraction);
+
+        // 2. Duplicate ON_VISIBLE entries on one node deduplicate to first entry.
+        let mut dup_node = test_frame("dup:1", "DupNode", vec![]);
+        dup_node.shared_plugin_data.insert(
+            "designcompose".to_string(),
+            HashMap::from([(
+                "squoosh_ambient".to_string(),
+                r#"[
+                    { "duration": { "secs": 1, "nanos": 0 }, "trigger": "OnVisible", "direction": "Normal", "timelines": {} },
+                    { "duration": { "secs": 3, "nanos": 0 }, "trigger": "OnVisible", "direction": "Reverse", "timelines": {} }
+                ]"#
+                .to_string(),
+            )]),
+        );
+        let parsed_dups = parse_squoosh_node_animations_plugin_data(&dup_node);
+        assert_eq!(parsed_dups.len(), 1);
+        assert_eq!(parsed_dups[0].duration.as_ref().unwrap().seconds, 1);
+        assert_eq!(
+            parsed_dups[0].direction.enum_value(),
+            Ok(PlaybackDirection::PLAYBACK_DIRECTION_NORMAL)
+        );
+
+        // 3. Document-wide MAX_AMBIENT_NODES_PER_DOC (64) deterministic cap by sorted node ID.
+        let mut nodes = Vec::new();
+        for i in 0..(MAX_AMBIENT_NODES_PER_DOC + 6) {
+            let mut n = test_frame(&format!("node_{:03}", i), &format!("N{i}"), vec![]);
+            n.shared_plugin_data.insert(
+                "designcompose".to_string(),
+                HashMap::from([(
+                    "squoosh_ambient".to_string(),
+                    r#"{"duration":{"secs":1,"nanos":0},"timelines":{}}"#.to_string(),
+                )]),
+            );
+            nodes.push(n);
+        }
+        let id_index: HashMap<String, &figma_schema::Node> =
+            nodes.iter().map(|n| (n.id.clone(), n)).collect();
+        let component_id_index = HashMap::new();
+        let mut propagator = AnimationOverridePropagator::new(
+            &id_index,
+            &component_id_index,
+            HiddenNodePolicy::Skip,
+        );
+        let mut admitted_count = 0usize;
+        for n in &nodes {
+            let mut v = make_test_view(&n.id, &n.name, None, None);
+            v.style_mut().node_style_mut().node_animations =
+                parse_squoosh_node_animations_plugin_data(n);
+            propagator.propagate(&mut v);
+            if !v.style().node_style().node_animations.is_empty() {
+                admitted_count += 1;
+            }
+        }
+        assert_eq!(admitted_count, MAX_AMBIENT_NODES_PER_DOC);
     }
 }

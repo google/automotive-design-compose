@@ -326,6 +326,7 @@ dependencies = [
  "dc_bundle",
  "log",
  "serde",
+ "serde_json",
  "thiserror 1.0.69",
 ]
 

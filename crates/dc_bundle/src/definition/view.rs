@@ -92,6 +92,7 @@ impl NodeStyle {
             shader_data: None.into(),
             scalable_data: None.into(),
             animation_override: None.into(),
+            node_animations: Vec::new(),
             ..Default::default()
         }
     }
@@ -330,6 +331,9 @@ impl ViewStyle {
         if self.node_style().animation_override != other.node_style().animation_override {
             delta.node_style_mut().animation_override =
                 other.node_style().animation_override.clone();
+        }
+        if self.node_style().node_animations != other.node_style().node_animations {
+            delta.node_style_mut().node_animations = other.node_style().node_animations.clone();
         }
         delta
     }
@@ -669,6 +673,52 @@ mod tests {
             diff4.node_style().animation_override,
             ViewStyle::new_default().node_style().animation_override
         );
+    }
+
+    #[test]
+    fn test_view_style_difference_node_animations_independent_of_override() {
+        use crate::animationspec::{
+            animation_override, repeat_type, AnimationOverride, AnimationTrigger, NodeAnimation,
+            PlaybackDirection, RepeatType,
+        };
+
+        let mut base = ViewStyle::new_default();
+        let mut target = ViewStyle::new_default();
+
+        let anim_override = AnimationOverride {
+            animation_override: Some(animation_override::Animation_override::DisableAnimations(
+                ::protobuf::well_known_types::empty::Empty::new(),
+            )),
+            ..Default::default()
+        };
+        let node_anim = NodeAnimation {
+            duration: Some(::protobuf::well_known_types::duration::Duration {
+                seconds: 2,
+                nanos: 0,
+                ..Default::default()
+            })
+            .into(),
+            repeat_type: Some(RepeatType {
+                type_: Some(repeat_type::Type::LoopForever(
+                    ::protobuf::well_known_types::empty::Empty::new(),
+                )),
+                ..Default::default()
+            })
+            .into(),
+            direction: PlaybackDirection::PLAYBACK_DIRECTION_ALTERNATE.into(),
+            trigger: AnimationTrigger::ANIMATION_TRIGGER_ON_VISIBLE.into(),
+            source_hash: Some("fnv1a64:v1:0123456789abcdef".to_string()),
+            source_file_version: Some("42".to_string()),
+            ..Default::default()
+        };
+
+        base.node_style_mut().animation_override = Some(anim_override.clone()).into();
+        target.node_style_mut().animation_override = Some(anim_override).into();
+        target.node_style_mut().node_animations.push(node_anim.clone());
+
+        let diff = base.difference(&target);
+        assert_eq!(diff.node_style().node_animations, vec![node_anim]);
+        assert!(diff.node_style().animation_override.is_none());
     }
 
     #[test]

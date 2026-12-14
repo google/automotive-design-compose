@@ -16,12 +16,26 @@
 
 package com.android.designcompose.squoosh
 
+import android.content.Context
 import androidx.compose.animation.core.FloatSpringSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.TargetBasedAnimation
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ApplicationProvider
+import com.android.designcompose.CustomizationContext
+import com.android.designcompose.DocContent
+import com.android.designcompose.InteractionState
+import com.android.designcompose.KeyEventTracker
+import com.android.designcompose.VariableState
+import com.android.designcompose.common.DesignDocId
+import com.android.designcompose.common.GenericDocContent
 import com.android.designcompose.common.MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION
+import com.android.designcompose.common.VariantPropertyMap
+import com.android.designcompose.definition.DesignComposeDefinition
+import com.android.designcompose.definition.DesignComposeDefinitionHeader
 import com.android.designcompose.definition.interaction.Action
 import com.android.designcompose.definition.interaction.EasingKt.bezier
 import com.android.designcompose.definition.interaction.Reaction
@@ -30,10 +44,13 @@ import com.android.designcompose.definition.interaction.easing
 import com.android.designcompose.definition.interaction.transition
 import com.android.designcompose.definition.view.View
 import com.android.designcompose.definition.view.componentInfo
+import com.android.designcompose.definition.view.componentOverrides
 import com.android.designcompose.definition.view.nodeStyle
 import com.android.designcompose.definition.view.view
 import com.android.designcompose.definition.view.viewStyle
+import com.android.designcompose.setVariantProperties
 import com.google.common.truth.Truth.assertThat
+import com.google.protobuf.ByteString
 import com.google.protobuf.duration
 import com.google.protobuf.empty
 import designcompose.definition.animation.Animationspec
@@ -95,13 +112,17 @@ class SquooshVariantTransitionMatrixTest {
             )
         assertThat(disabled).isEqualTo(ResolvedVariantTransition.Instant)
 
-        // 3. Explicit NoOverride on instance blocks lower AnimationOverride and falls back to REST
-        //    on legacy (< v29) documents.
+        // 3. Explicit Tier-1 NoOverride in instanceOverrideStyle blocks lower AnimationOverride and
+        //    falls back to REST on legacy (< v29) documents.
         val noOverride =
             VariantTransitionResolver.resolve(
-                instanceView =
-                    instanceViewWithOverride(animationOverride { noOverride = empty {} }),
-                instanceOverrideStyle = null,
+                instanceView = instanceView,
+                instanceOverrideStyle =
+                    viewStyle {
+                        nodeStyle = nodeStyle {
+                            animationOverride = animationOverride { noOverride = empty {} }
+                        }
+                    },
                 fromView = fromView,
                 toView = toView.withOverride(animationOverride { disableAnimations = empty {} }),
                 customVariantTransition = null,
@@ -442,6 +463,269 @@ class SquooshVariantTransitionMatrixTest {
         control.updateValuesFromNanos(125_000_000L)
         control.apply()
         assertThat(targetNode.style.nodeStyle.opacity).isWithin(1e-4f).of(0.875f)
+    }
+
+    @Test
+    fun testPropagatedInstanceStyleDoesNotShadowTargetEntryOrDisableAnimations() {
+        val propagatedDisableInstance =
+            instanceViewWithOverride(animationOverride { disableAnimations = empty {} })
+        val entryMatrix = animationOverride {
+            matrix = animationMatrix {
+                transitions += transitionSpec {
+                    sourceVariant = "*"
+                    targetVariant = "State=B"
+                    spec = delayedLinearSpec(320_000_000L)
+                }
+            }
+        }
+        val fromA =
+            variantView("idA", "State=A")
+                .withOverride(animationOverride { disableAnimations = empty {} })
+        val toBWithEntry = variantView("idB", "State=B").withOverride(entryMatrix)
+
+        // Propagated DisableAnimations on instanceView.style (with instanceOverrideStyle = null)
+        // must NOT shadow toView's Entry (*->V) animation override.
+        val entryResolved =
+            VariantTransitionResolver.resolve(
+                instanceView = propagatedDisableInstance,
+                instanceOverrideStyle = null,
+                fromView = fromA,
+                toView = toBWithEntry,
+                customVariantTransition = null,
+                dcVersion = MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION,
+            )
+        assertThat(entryResolved).isInstanceOf(ResolvedVariantTransition.Animate::class.java)
+        assertThat((entryResolved as ResolvedVariantTransition.Animate).transition.delayMillis())
+            .isEqualTo(320)
+
+        // Propagated Custom override on instanceView.style must NOT shadow DisableAnimations on
+        // toView.style.
+        val propagatedCustomInstance =
+            instanceViewWithOverride(animationOverride { custom = delayedLinearSpec(150_000_000L) })
+        val toBDisabled =
+            variantView("idB", "State=B")
+                .withOverride(animationOverride { disableAnimations = empty {} })
+        val disabledByTarget =
+            VariantTransitionResolver.resolve(
+                instanceView = propagatedCustomInstance,
+                instanceOverrideStyle = null,
+                fromView = variantView("idA", "State=A"),
+                toView = toBDisabled,
+                customVariantTransition = null,
+                dcVersion = MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION,
+            )
+        assertThat(disabledByTarget).isEqualTo(ResolvedVariantTransition.Instant)
+
+        // Tier-1 instanceOverrideStyle DOES take precedence over toView.style.
+        val tier1DisabledStyle = viewStyle {
+            nodeStyle = nodeStyle {
+                animationOverride = animationOverride { disableAnimations = empty {} }
+            }
+        }
+        val disabledByTier1 =
+            VariantTransitionResolver.resolve(
+                instanceView = propagatedCustomInstance,
+                instanceOverrideStyle = tier1DisabledStyle,
+                fromView = fromA,
+                toView = toBWithEntry,
+                customVariantTransition = null,
+                dcVersion = MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION,
+            )
+        assertThat(disabledByTier1).isEqualTo(ResolvedVariantTransition.Instant)
+    }
+
+    @Test
+    fun testSquooshTreeBuilderPropagatedDisableVsEntryAndTier1NameKeyedOverride() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val density = Density(1f)
+        val fontResolver = createFontFamilyResolver(context)
+        val compSetName = "PillSet"
+
+        val variantA = view {
+            uniqueId = 10
+            id = "varA"
+            name = "State=A"
+            componentInfo = componentInfo {
+                id = "varA"
+                name = "State=A"
+                componentSetName = compSetName
+            }
+            style = viewStyle {
+                nodeStyle = nodeStyle {
+                    animationOverride = animationOverride { disableAnimations = empty {} }
+                }
+            }
+        }
+        val variantB = view {
+            uniqueId = 11
+            id = "varB"
+            name = "State=B"
+            componentInfo = componentInfo {
+                id = "varB"
+                name = "State=B"
+                componentSetName = compSetName
+            }
+            style = viewStyle {
+                nodeStyle = nodeStyle {
+                    animationOverride = animationOverride {
+                        matrix = animationMatrix {
+                            transitions += transitionSpec {
+                                sourceVariant = "*"
+                                targetVariant = "State=B"
+                                spec = delayedLinearSpec(275_000_000L)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val variantViewMap =
+            hashMapOf(compSetName to hashMapOf("State=A" to variantA, "State=B" to variantB))
+        val variantPropertyMap =
+            VariantPropertyMap().apply {
+                addProperty(compSetName, "State", "A")
+                addProperty(compSetName, "State", "B")
+            }
+        val header =
+            DesignComposeDefinitionHeader.newBuilder()
+                .setDcVersion(MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION)
+                .build()
+        val doc =
+            DocContent(
+                GenericDocContent(
+                    DesignDocId("dummy"),
+                    header,
+                    DesignComposeDefinition.getDefaultInstance(),
+                    variantViewMap,
+                    variantPropertyMap,
+                    HashMap(),
+                    ByteString.EMPTY,
+                ),
+                null,
+            )
+
+        // Case 1: Placed instance has propagated DisableAnimations from State=A on
+        // viewFromTree.style
+        // and no Tier-1 override in overridesTable. Switching A -> B must still trigger B's Entry
+        // transition instead of being suppressed by viewFromTree.style in selectVariant.
+        val propagatedInstance = view {
+            uniqueId = 12
+            id = "inst1"
+            name = "#Pill"
+            componentInfo = componentInfo {
+                id = "varA"
+                name = "State=A"
+                componentSetName = compSetName
+            }
+            style = viewStyle {
+                nodeStyle = nodeStyle {
+                    animationOverride = animationOverride { disableAnimations = empty {} }
+                }
+            }
+        }
+
+        val vt = SquooshVariantTransition()
+        val customizations = CustomizationContext()
+        customizations.setVariantProperties(hashMapOf("State" to "A"))
+        val interactionState = InteractionState()
+        val keyTracker = KeyEventTracker()
+        val layoutIdAllocator = SquooshLayoutIdAllocator()
+        val textMeasureCache = TextMeasureCache()
+
+        fun runPass(phase: TreeBuildPhase) {
+            vt.treeBuildPhase = phase
+            resolveVariantsRecursively(
+                viewFromTree = propagatedInstance,
+                document = doc,
+                customizations = customizations,
+                variantTransition = vt,
+                interactionState = interactionState,
+                keyTracker = keyTracker,
+                parentComponents = null,
+                density = density,
+                fontResolver = fontResolver,
+                composableList = ComposableList(),
+                layoutIdAllocator = layoutIdAllocator,
+                isRoot = true,
+                variableState = VariableState(),
+                appContext = context,
+                customVariantTransition = null,
+                textMeasureCache = textMeasureCache,
+                textHash = HashSet(),
+            )
+            layoutIdAllocator.removalNodes()
+        }
+
+        runPass(TreeBuildPhase.BasePhase)
+        vt.afterRenderPhases()
+
+        customizations.setVariantProperties(hashMapOf("State" to "B"))
+        runPass(TreeBuildPhase.BasePhase)
+        assertThat(vt.needsTransitionPhase()).isTrue()
+
+        runPass(TreeBuildPhase.TransitionTargetPhase)
+        assertThat(vt.transitions["inst1"]?.transition?.delayMillis()).isEqualTo(275)
+        vt.afterRenderPhases()
+
+        // Case 2: Tier-1 override keyed under componentInfo.name ("State=A", as emitted by
+        // dc_figma_import) is resolved by SquooshTreeBuilder and suppresses B's Entry transition.
+        val tier1DisabledInstance = view {
+            uniqueId = 13
+            id = "inst2"
+            name = "#PillTier1"
+            componentInfo = componentInfo {
+                id = "varA"
+                name = "State=A"
+                componentSetName = compSetName
+                overridesTable.put(
+                    "State=A",
+                    componentOverrides {
+                        style = viewStyle {
+                            nodeStyle = nodeStyle {
+                                animationOverride = animationOverride {
+                                    disableAnimations = empty {}
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+        }
+
+        val vtTier1 = SquooshVariantTransition()
+        val custTier1 = CustomizationContext()
+        custTier1.setVariantProperties(hashMapOf("State" to "A"))
+        fun runTier1Pass(phase: TreeBuildPhase) {
+            vtTier1.treeBuildPhase = phase
+            resolveVariantsRecursively(
+                viewFromTree = tier1DisabledInstance,
+                document = doc,
+                customizations = custTier1,
+                variantTransition = vtTier1,
+                interactionState = interactionState,
+                keyTracker = keyTracker,
+                parentComponents = null,
+                density = density,
+                fontResolver = fontResolver,
+                composableList = ComposableList(),
+                layoutIdAllocator = layoutIdAllocator,
+                isRoot = true,
+                variableState = VariableState(),
+                appContext = context,
+                customVariantTransition = null,
+                textMeasureCache = textMeasureCache,
+                textHash = HashSet(),
+            )
+            layoutIdAllocator.removalNodes()
+        }
+
+        runTier1Pass(TreeBuildPhase.BasePhase)
+        vtTier1.afterRenderPhases()
+
+        custTier1.setVariantProperties(hashMapOf("State" to "B"))
+        runTier1Pass(TreeBuildPhase.BasePhase)
+        assertThat(vtTier1.needsTransitionPhase()).isFalse()
     }
 
     @Test

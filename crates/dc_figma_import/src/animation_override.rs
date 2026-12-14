@@ -602,11 +602,80 @@ impl From<AnimationTriggerJson> for AnimationTrigger {
     }
 }
 
-/// Converts a validated `NodeAnimationJson` into protobuf `NodeAnimation`, enforcing deterministic
-/// lexicographic property-key truncation (`MAX_TRACKS_PER_NODE`) and chronological keyframe
-/// truncation (`MAX_KEYFRAMES_PER_TRACK`) with loud warnings.
+/// Canonicalizes plugin timeline property aliases (`"opacity"`, `"translateX"`, `"fills.0.solid"`,
+/// etc.) onto the proto wire-key contract (`"Opacity"`, `"TranslateX"`, `"FillSolid:0"`, etc.).
+/// Unknown keys are returned unchanged for forward compatibility.
+pub(crate) fn canonicalize_timeline_property_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) =
+        trimmed.strip_prefix("fills.").or_else(|| trimmed.strip_prefix("FillSolid:"))
+    {
+        let idx_str = rest.strip_suffix(".solid").unwrap_or(rest);
+        if let Ok(idx) = idx_str.parse::<usize>() {
+            return format!("FillSolid:{idx}");
+        }
+    }
+    if let Some(rest) =
+        trimmed.strip_prefix("strokes.").or_else(|| trimmed.strip_prefix("StrokeSolid:"))
+    {
+        let idx_str = rest.strip_suffix(".solid").unwrap_or(rest);
+        if let Ok(idx) = idx_str.parse::<usize>() {
+            return format!("StrokeSolid:{idx}");
+        }
+    }
+    match trimmed {
+        "opacity" | "Opacity" => "Opacity".to_string(),
+        "x" | "translateX" | "TranslateX" => "TranslateX".to_string(),
+        "y" | "translateY" | "TranslateY" => "TranslateY".to_string(),
+        "width" | "Width" => "Width".to_string(),
+        "height" | "Height" => "Height".to_string(),
+        "rotation" | "Rotation" => "Rotation".to_string(),
+        "scaleX" | "ScaleX" => "ScaleX".to_string(),
+        "scaleY" | "ScaleY" => "ScaleY".to_string(),
+        "skewX" | "SkewX" => "SkewX".to_string(),
+        "skewY" | "SkewY" => "SkewY".to_string(),
+        "cornerRadius" | "CornerRadius" => "CornerRadius".to_string(),
+        "topLeftRadius" | "TopLeftRadius" => "TopLeftRadius".to_string(),
+        "topRightRadius" | "TopRightRadius" => "TopRightRadius".to_string(),
+        "bottomRightRadius" | "BottomRightRadius" => "BottomRightRadius".to_string(),
+        "bottomLeftRadius" | "BottomLeftRadius" => "BottomLeftRadius".to_string(),
+        "strokeWeight" | "StrokeWeight" => "StrokeWeight".to_string(),
+        "letterSpacing" | "LetterSpacing" => "LetterSpacing".to_string(),
+        "lineHeight" | "LineHeight" => "LineHeight".to_string(),
+        "fontSize" | "FontSize" => "FontSize".to_string(),
+        _ => trimmed.to_string(),
+    }
+}
+
+/// Converts a validated `NodeAnimationJson` into protobuf `NodeAnimation`, canonicalizing
+/// timeline property keys (deduplicating aliases deterministically with a warning), then enforcing
+/// deterministic lexicographic property-key truncation (`MAX_TRACKS_PER_NODE`) and chronological
+/// keyframe truncation (`MAX_KEYFRAMES_PER_TRACK`) with loud warnings.
 pub(crate) fn convert_node_animation_json(json: NodeAnimationJson, node_id: &str) -> NodeAnimation {
-    let mut sorted_keys: Vec<String> = json.timelines.keys().cloned().collect();
+    let mut raw_keys: Vec<String> = json.timelines.keys().cloned().collect();
+    raw_keys.sort();
+    let mut raw_timelines = json.timelines;
+
+    let mut canonical_timelines: HashMap<String, crate::animation_spec_schema::CustomTimeline> =
+        HashMap::with_capacity(raw_keys.len());
+    for raw_key in raw_keys {
+        let Some(tl) = raw_timelines.remove(&raw_key) else {
+            continue;
+        };
+        let canonical_key = canonicalize_timeline_property_key(&raw_key);
+        if canonical_timelines.contains_key(&canonical_key) {
+            log::warn!(
+                "Figma Import: Node '{}' defines colliding timeline aliases for canonical property '{}' (dropping '{}')",
+                node_id,
+                canonical_key,
+                raw_key
+            );
+            continue;
+        }
+        canonical_timelines.insert(canonical_key, tl);
+    }
+
+    let mut sorted_keys: Vec<String> = canonical_timelines.keys().cloned().collect();
     sorted_keys.sort();
     if sorted_keys.len() > MAX_TRACKS_PER_NODE {
         log::warn!(
@@ -619,10 +688,9 @@ pub(crate) fn convert_node_animation_json(json: NodeAnimationJson, node_id: &str
         sorted_keys.truncate(MAX_TRACKS_PER_NODE);
     }
 
-    let mut raw_timelines = json.timelines;
     let mut timelines = HashMap::with_capacity(sorted_keys.len());
     for key in sorted_keys {
-        if let Some(mut tl) = raw_timelines.remove(&key) {
+        if let Some(mut tl) = canonical_timelines.remove(&key) {
             tl.keyframes.sort_by(|a, b| a.fraction.total_cmp(&b.fraction));
             if tl.keyframes.len() > MAX_KEYFRAMES_PER_TRACK {
                 log::warn!(
@@ -3590,7 +3658,7 @@ mod tests {
         assert_eq!(anim.trigger.enum_value(), Ok(AnimationTrigger::ANIMATION_TRIGGER_ON_VISIBLE));
         assert_eq!(anim.source_hash.as_deref(), Some("fnv1a64:v1:0123456789abcdef"));
         assert_eq!(anim.source_file_version.as_deref(), Some("7"));
-        assert!(anim.timelines.contains_key("translateX"));
+        assert!(anim.timelines.contains_key("TranslateX"));
     }
 
     #[test]
@@ -3740,5 +3808,68 @@ mod tests {
         let kept_f = admitted_with("f_");
         assert_eq!(kept_f.len(), MAX_AMBIENT_NODES_PER_VARIANT);
         assert_eq!(kept_f.last().map(|s| s.as_str()), Some("f_063"));
+    }
+
+    #[test]
+    fn node_animation_validates_pivot_duration_canonicalizes_keys_and_falls_back_bad_spring() {
+        // 1. Invalid pivot (outside [0, 1]) is rejected.
+        let mut bad_pivot = test_component("91:1", "BadPivot", vec![]);
+        bad_pivot.shared_plugin_data.insert(
+            "designcompose".to_string(),
+            HashMap::from([(
+                "squoosh_ambient".to_string(),
+                r#"{"duration":{"secs":1,"nanos":0},"repeat_type":"LoopForever","pivot":{"x":1.5,"y":0.5},"timelines":{"opacity":{"target_easing":"Linear","keyframes":[{"fraction":0.0,"value_json":0.0,"easing":"Linear"}]}}}"#.to_string(),
+            )]),
+        );
+        assert!(parse_squoosh_node_animations_plugin_data(&bad_pivot).is_empty());
+
+        // 2. Mixed-sign duration (secs=1, nanos=-500) and nanos >= 1e9 are rejected.
+        let mut bad_dur = test_component("91:2", "BadDur", vec![]);
+        bad_dur.shared_plugin_data.insert(
+            "designcompose".to_string(),
+            HashMap::from([(
+                "squoosh_ambient".to_string(),
+                r#"{"duration":{"secs":1,"nanos":-500},"repeat_type":"LoopForever","timelines":{"opacity":{"target_easing":"Linear","keyframes":[{"fraction":0.0,"value_json":0.0,"easing":"Linear"}]}}}"#.to_string(),
+            )]),
+        );
+        assert!(parse_squoosh_node_animations_plugin_data(&bad_dur).is_empty());
+
+        let mut overflow_dur = test_component("91:3", "OverflowDur", vec![]);
+        overflow_dur.shared_plugin_data.insert(
+            "designcompose".to_string(),
+            HashMap::from([(
+                "squoosh_ambient".to_string(),
+                r#"{"duration":{"secs":0,"nanos":2500000000},"repeat_type":"LoopForever","timelines":{"opacity":{"target_easing":"Linear","keyframes":[{"fraction":0.0,"value_json":0.0,"easing":"Linear"}]}}}"#.to_string(),
+            )]),
+        );
+        assert!(parse_squoosh_node_animations_plugin_data(&overflow_dur).is_empty());
+
+        // 3. Invalid per-keyframe spring (bounce=1.0 -> damping=0) falls back to Linear without
+        // dropping the NodeAnimation, and colliding aliases ("opacity" + "Opacity") canonicalize
+        // and deduplicate cleanly onto "Opacity" and "FillSolid:0".
+        let mut good_with_bad_spring = test_component("91:4", "CanonicalAndFallback", vec![]);
+        good_with_bad_spring.shared_plugin_data.insert(
+            "designcompose".to_string(),
+            HashMap::from([(
+                "squoosh_ambient".to_string(),
+                r#"{"duration":{"secs":1,"nanos":0},"repeat_type":"LoopForever","pivot":{"x":0.25,"y":0.75},"timelines":{"opacity":{"target_easing":"Linear","keyframes":[{"fraction":0.0,"value_json":0.2,"easing":{"Spring":{"bounce":1.0,"duration_secs":0.5}}},{"fraction":1.0,"value_json":1.0,"easing":"Linear"}]},"Opacity":{"target_easing":"Linear","keyframes":[{"fraction":0.0,"value_json":0.5,"easing":"Linear"}]},"fills.0.solid":{"target_easing":"Linear","keyframes":[{"fraction":0.0,"value_json":{"r":1.0,"g":0.0,"b":0.0,"a":1.0},"easing":"Linear"}]}}}"#.to_string(),
+            )]),
+        );
+        let parsed = parse_squoosh_node_animations_plugin_data(&good_with_bad_spring);
+        assert_eq!(parsed.len(), 1);
+        let anim = &parsed[0];
+        assert_eq!(anim.timelines.len(), 2);
+        assert!(anim.timelines.contains_key("Opacity"));
+        assert!(anim.timelines.contains_key("FillSolid:0"));
+        assert!(!anim.timelines.contains_key("opacity"));
+        assert!(!anim.timelines.contains_key("fills.0.solid"));
+        // Verify fallback to Linear on the invalid spring keyframe.
+        let op_tl = &anim.timelines["Opacity"];
+        for kf in &op_tl.keyframes {
+            assert!(matches!(
+                kf.easing.as_ref().and_then(|e| e.type_.as_ref()),
+                Some(easing::Type::Linear(_))
+            ));
+        }
     }
 }

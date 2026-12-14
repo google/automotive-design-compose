@@ -18,11 +18,13 @@ import {
   applyNodeAnimationToNode,
   checkMotionStaleness,
   computeMotionTracksHash,
+  emptyMotionReexportResult,
   extractMotionFromNodeTree,
   hasMotionApi,
   mapMotionEasing,
   mergeMotionEntryIntoSquooshJson,
   MOTION_STALE_STATUS_MESSAGE,
+  reexportMotionNode,
   secondsToDcDuration,
 } from "../../src/plugin/motion_extractor";
 import { MotionCapableNode, MotionEasingType } from "../../src/plugin/motion_types";
@@ -545,5 +547,70 @@ describe("Figma Motion Extractor", () => {
     const status = checkMotionStaleness(node);
     expect(status.isStale).toBe(false);
     expect(status.statusMessage).toBeNull();
+  });
+
+  it("clamps CUSTOM_SPRING bounce >= 1.0 and falls back invalid explicit spring to Linear with warnings", () => {
+    const bounceWarnings: string[] = [];
+    const clamped = mapMotionEasing(
+      { type: "CUSTOM_SPRING", easingFunctionSpring: { bounce: 1.0 } },
+      0.5,
+      (r) => bounceWarnings.push(r),
+    );
+    expect(clamped).toEqual({
+      Spring: { bounce: 0.999, duration_secs: 0.5 },
+    });
+    expect(bounceWarnings).toHaveLength(1);
+
+    const invalidWarnings: string[] = [];
+    const fallback = mapMotionEasing(
+      {
+        type: "CUSTOM_SPRING",
+        easingFunctionSpring: { mass: 1, stiffness: 100, damping: 0 },
+      },
+      0.5,
+      (r) => invalidWarnings.push(r),
+    );
+    expect(fallback).toBe("Linear");
+    expect(invalidWarnings).toHaveLength(1);
+  });
+
+  it("preserves stored pivot, initial_delay, and source_file_version across reexportMotionNode", () => {
+    const node = makeMockPluginNode({
+      id: "1:99",
+      name: "PreservedMeta",
+      manualKeyframeTracks: {
+        OPACITY: {
+          keyframes: [
+            { timelinePosition: 0, value: { type: "FLOAT", value: 0 } },
+            { timelinePosition: 1, value: { type: "FLOAT", value: 1 } },
+          ],
+        },
+      },
+    });
+    node.setSharedPluginData!(
+      "designcompose",
+      "squoosh_ambient",
+      JSON.stringify({
+        duration: { secs: 1, nanos: 0 },
+        initial_delay: { secs: 0, nanos: 250000000 },
+        repeat_type: "LoopForever",
+        direction: "Alternate",
+        trigger: "OnVisible",
+        pivot: { x: 0.25, y: 0.75 },
+        source_file_version: "v42",
+        timelines: {},
+      }),
+    );
+
+    const result = emptyMotionReexportResult();
+    const outcome = reexportMotionNode(node, result);
+    expect(outcome).toBe("updated");
+    const saved = JSON.parse(
+      node.getSharedPluginData!("designcompose", "squoosh_ambient"),
+    );
+    expect(saved.pivot).toEqual({ x: 0.25, y: 0.75 });
+    expect(saved.initial_delay).toEqual({ secs: 0, nanos: 250000000 });
+    expect(saved.source_file_version).toBe("v42");
+    expect(saved.direction).toBe("Alternate");
   });
 });

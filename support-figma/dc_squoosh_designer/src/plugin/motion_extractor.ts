@@ -318,9 +318,13 @@ export function checkMotionStaleness(
   };
 }
 
+const MAX_VALID_SPRING_BOUNCE = 0.999;
+const MIN_VALID_SPRING_DAMPING = 1e-4;
+
 export function mapMotionEasing(
   easing: MotionEasing | undefined,
   segmentDurationSecs: number,
+  onWarning?: (reason: string) => void,
 ): DcEasingJson {
   if (!easing) {
     return "Linear";
@@ -372,6 +376,19 @@ export function mapMotionEasing(
         typeof s.stiffness === "number" &&
         typeof s.damping === "number"
       ) {
+        if (
+          !Number.isFinite(s.mass) ||
+          s.mass <= 0 ||
+          !Number.isFinite(s.stiffness) ||
+          s.stiffness <= 0 ||
+          !Number.isFinite(s.damping) ||
+          s.damping <= MIN_VALID_SPRING_DAMPING
+        ) {
+          onWarning?.(
+            `Custom spring easing (mass=${s.mass}, stiffness=${s.stiffness}, damping=${s.damping}) violates physical invariants (mass > 0, stiffness > 0, damping > ${MIN_VALID_SPRING_DAMPING}); falling back to Linear`,
+          );
+          return "Linear";
+        }
         return {
           Spring: {
             mass: s.mass,
@@ -385,9 +402,22 @@ export function mapMotionEasing(
         Number.isFinite(segmentDurationSecs) && segmentDurationSecs > 0
           ? Math.max(0.05, segmentDurationSecs)
           : 0.5;
+      const rawBounce = s && typeof s.bounce === "number" ? s.bounce : 0.3;
+      let bounce = rawBounce;
+      if (!Number.isFinite(rawBounce)) {
+        bounce = 0.3;
+        onWarning?.(
+          `Custom spring bounce (${rawBounce}) is not finite; clamped to ${bounce}`,
+        );
+      } else if (rawBounce < -1.0 || rawBounce > MAX_VALID_SPRING_BOUNCE) {
+        bounce = Math.max(-1.0, Math.min(MAX_VALID_SPRING_BOUNCE, rawBounce));
+        onWarning?.(
+          `Custom spring bounce (${rawBounce}) is outside [-1.0, ${MAX_VALID_SPRING_BOUNCE}] (derived damping would be non-positive); clamped to ${bounce}`,
+        );
+      }
       return {
         Spring: {
-          bounce: s && typeof s.bounce === "number" ? s.bounce : 0.3,
+          bounce,
           duration_secs: dur,
         },
       };
@@ -588,7 +618,15 @@ function buildScalarTimeline(
         baseVal,
         kf.keyframeOperation,
       ),
-      easing: mapMotionEasing(kf.easing, segSecs),
+      easing: mapMotionEasing(kf.easing, segSecs, (reason) => {
+        warnings.push({
+          nodeId: node.id,
+          nodeName: node.name,
+          property: sourceKey,
+          reason,
+          kind: "bad_keyframe",
+        });
+      }),
     });
   }
 
@@ -627,6 +665,15 @@ function buildVectorTimelines(
     const easing = mapMotionEasing(
       kf.easing,
       segmentDurationAt(sorted, i, durationSecs),
+      (reason) => {
+        warnings.push({
+          nodeId: node.id,
+          nodeName: node.name,
+          property: sourceKey,
+          reason,
+          kind: "bad_keyframe",
+        });
+      },
     );
     kfsX.push({
       fraction,
@@ -688,7 +735,15 @@ function buildColorTimeline(
     outKeyframes.push({
       fraction: clamp01(kf.timelinePosition / durationSecs),
       value_json: color,
-      easing: mapMotionEasing(kf.easing, segSecs),
+      easing: mapMotionEasing(kf.easing, segSecs, (reason) => {
+        warnings.push({
+          nodeId: node.id,
+          nodeName: node.name,
+          property: sourceKey,
+          reason,
+          kind: "bad_keyframe",
+        });
+      }),
     });
   }
 
@@ -710,6 +765,10 @@ export function extractNodeMotion(
   const repeatType: DcRepeatTypeJson = options?.repeatType ?? "LoopForever";
   const direction: DcPlaybackDirectionJson = options?.direction ?? "Normal";
   const pivot: DcPivotJson = options?.pivot ?? DEFAULT_PIVOT;
+  const initialDelay: DcDurationJson = options?.initialDelay ?? {
+    secs: 0,
+    nanos: 0,
+  };
   const sourceFileVersion = options?.sourceFileVersion;
   const warnings: MotionExtractionWarning[] = [];
   const skippedTracks: string[] = [];
@@ -857,7 +916,7 @@ export function extractNodeMotion(
 
   const nodeAnimation: DcNodeAnimationJson = {
     duration: secondsToDcDuration(durationSecs),
-    initial_delay: { secs: 0, nanos: 0 },
+    initial_delay: { secs: initialDelay.secs, nanos: initialDelay.nanos },
     repeat_type: repeatType,
     direction,
     trigger: "OnVisible",
@@ -1370,6 +1429,48 @@ function storedOptionsOf(
       options.invalid.push(`direction ${JSON.stringify(storedDirection)}`);
     }
   }
+  const storedPivot = stored.pivot as Partial<DcPivotJson> | undefined;
+  if (
+    typeof storedPivot === "object" &&
+    storedPivot !== null &&
+    typeof storedPivot.x === "number" &&
+    typeof storedPivot.y === "number" &&
+    Number.isFinite(storedPivot.x) &&
+    Number.isFinite(storedPivot.y) &&
+    storedPivot.x >= 0 &&
+    storedPivot.x <= 1 &&
+    storedPivot.y >= 0 &&
+    storedPivot.y <= 1 &&
+    (storedPivot.x !== DEFAULT_PIVOT.x || storedPivot.y !== DEFAULT_PIVOT.y)
+  ) {
+    options.pivot = { x: storedPivot.x, y: storedPivot.y };
+  }
+  const storedDelay = stored.initial_delay as
+    | Partial<DcDurationJson>
+    | undefined;
+  if (
+    typeof storedDelay === "object" &&
+    storedDelay !== null &&
+    typeof storedDelay.secs === "number" &&
+    typeof storedDelay.nanos === "number" &&
+    Number.isFinite(storedDelay.secs) &&
+    Number.isFinite(storedDelay.nanos) &&
+    storedDelay.secs >= 0 &&
+    storedDelay.nanos >= 0 &&
+    storedDelay.nanos < 1_000_000_000 &&
+    (Math.trunc(storedDelay.secs) !== 0 || Math.trunc(storedDelay.nanos) !== 0)
+  ) {
+    options.initialDelay = {
+      secs: Math.trunc(storedDelay.secs),
+      nanos: Math.trunc(storedDelay.nanos),
+    };
+  }
+  if (
+    typeof stored.source_file_version === "string" &&
+    stored.source_file_version.length > 0
+  ) {
+    options.sourceFileVersion = stored.source_file_version;
+  }
   return options;
 }
 
@@ -1489,6 +1590,9 @@ export function reexportMotionNode(
   const { item, warnings } = extractNodeMotion(node, {
     repeatType: repeatOverride ?? stored.repeatType,
     direction: stored.direction,
+    pivot: stored.pivot,
+    initialDelay: stored.initialDelay,
+    sourceFileVersion: stored.sourceFileVersion,
   });
   result.warnings.push(...warnings);
   if (!item) return "none";

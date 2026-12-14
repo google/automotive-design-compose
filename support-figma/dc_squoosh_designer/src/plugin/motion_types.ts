@@ -212,6 +212,7 @@ export interface MotionExtractOptions {
   repeatType?: DcRepeatTypeJson;
   direction?: DcPlaybackDirectionJson;
   pivot?: DcPivotJson;
+  initialDelay?: DcDurationJson;
   sourceFileVersion?: string;
 }
 
@@ -290,6 +291,12 @@ export interface StoredMotionOptions {
   repeatPlayedOnceName?: string;
   /** The stored direction, or the default when it is missing or not valid. */
   direction: DcPlaybackDirectionJson;
+  /** The stored pivot when valid, preserved across re-exports. */
+  pivot?: DcPivotJson;
+  /** The stored initial_delay when valid, preserved across re-exports. */
+  initialDelay?: DcDurationJson;
+  /** The stored source_file_version when present, preserved across re-exports. */
+  sourceFileVersion?: string;
   /**
    * Stored values that the importer cannot read and that were replaced by the default, as text
    * for a message. Empty when all is well.

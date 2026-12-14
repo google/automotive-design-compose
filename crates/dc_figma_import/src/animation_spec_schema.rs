@@ -480,8 +480,22 @@ impl NodeAnimationsJson {
 }
 
 impl NodeAnimationJson {
-    /// Validates duration, delay, keyframe fractions, and spring easing parameters.
+    /// Validates duration, delay, pivot, and keyframe fractions.
+    ///
+    /// Invalid per-keyframe spring easings are intentionally handled during conversion
+    /// (`From<EasingJson> for Easing`), which logs a warning and falls back to `Linear` instead of
+    /// dropping the entire node animation.
     pub fn validate(&self) -> Result<(), String> {
+        if self.duration.secs < 0
+            || !self.duration.nanos.is_finite()
+            || self.duration.nanos < 0.0
+            || self.duration.nanos >= 1_000_000_000.0
+        {
+            return Err(format!(
+                "NodeAnimation duration must have secs >= 0 and finite nanos in [0, 1e9) (got secs={}, nanos={})",
+                self.duration.secs, self.duration.nanos
+            ));
+        }
         let dur_secs = self.duration.secs as f64 + self.duration.nanos / 1e9;
         if !dur_secs.is_finite() || dur_secs <= 0.0 {
             return Err(format!(
@@ -490,16 +504,30 @@ impl NodeAnimationJson {
             ));
         }
         if let Some(delay) = &self.initial_delay {
-            let delay_secs = delay.secs as f64 + delay.nanos / 1e9;
-            if !delay_secs.is_finite() || delay_secs < 0.0 {
+            if delay.secs < 0
+                || !delay.nanos.is_finite()
+                || delay.nanos < 0.0
+                || delay.nanos >= 1_000_000_000.0
+            {
                 return Err(format!(
-                    "NodeAnimation initial_delay must be non-negative and finite (got {}s)",
-                    delay_secs
+                    "NodeAnimation initial_delay must have secs >= 0 and finite nanos in [0, 1e9) (got secs={}, nanos={})",
+                    delay.secs, delay.nanos
+                ));
+            }
+        }
+        if let Some(pivot) = &self.pivot {
+            if !pivot.x.is_finite()
+                || !(0.0..=1.0).contains(&pivot.x)
+                || !pivot.y.is_finite()
+                || !(0.0..=1.0).contains(&pivot.y)
+            {
+                return Err(format!(
+                    "NodeAnimation pivot ({}, {}) must be finite and within [0.0, 1.0]",
+                    pivot.x, pivot.y
                 ));
             }
         }
         for (prop_name, timeline) in &self.timelines {
-            validate_easing(&timeline.target_easing, prop_name)?;
             for keyframe in &timeline.keyframes {
                 if !keyframe.fraction.is_finite() || !(0.0..=1.0).contains(&keyframe.fraction) {
                     return Err(format!(
@@ -507,7 +535,6 @@ impl NodeAnimationJson {
                         keyframe.fraction, prop_name
                     ));
                 }
-                validate_easing(&keyframe.easing, prop_name)?;
             }
         }
         Ok(())

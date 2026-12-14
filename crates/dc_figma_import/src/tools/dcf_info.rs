@@ -372,25 +372,34 @@ fn normalize_variant_name_for_report(name: &str) -> String {
     parts.join(",")
 }
 
-fn collect_rest_smart_animate_pairs(
-    doc: &DesignComposeDefinition,
-) -> std::collections::HashSet<(String, String)> {
-    use std::collections::{HashMap, HashSet};
+#[derive(Clone, Debug)]
+struct RestSmartAnimateSpec {
+    duration_secs: f32,
+    easing: Option<dc_bundle::transition::Easing>,
+}
 
-    let mut variant_id_to_name: HashMap<String, String> = HashMap::new();
+type RestSmartAnimateMap =
+    std::collections::HashMap<(String, String, String), Vec<RestSmartAnimateSpec>>;
+
+fn collect_rest_smart_animate_pairs(doc: &DesignComposeDefinition) -> RestSmartAnimateMap {
+    use std::collections::HashMap;
+
+    let mut variant_id_to_info: HashMap<String, (String, String)> = HashMap::new();
     for (encoded_query, view) in &doc.views {
-        if let Ok(dc_bundle::definition::NodeQuery::NodeVariant(vname, _)) =
+        if let Ok(dc_bundle::definition::NodeQuery::NodeVariant(vname, parent_name)) =
             dc_bundle::definition::NodeQuery::decode(encoded_query)
         {
-            variant_id_to_name.insert(view.id.clone(), normalize_variant_name_for_report(&vname));
+            variant_id_to_info
+                .insert(view.id.clone(), (parent_name, normalize_variant_name_for_report(&vname)));
         }
     }
 
     fn walk_reactions(
         view: &View,
+        component_set: &str,
         from_variant: &str,
-        variant_id_to_name: &HashMap<String, String>,
-        pairs: &mut HashSet<(String, String)>,
+        variant_id_to_info: &HashMap<String, (String, String)>,
+        pairs: &mut RestSmartAnimateMap,
     ) {
         for r in &view.reactions {
             let is_reversible = matches!(
@@ -400,17 +409,36 @@ fn collect_rest_smart_animate_pairs(
             if let Some(action::Action_type::Node(n)) =
                 r.action.as_ref().and_then(|a| a.action_type.as_ref())
             {
-                if n.navigation.enum_value() == Ok(action::node::Navigation::NAVIGATION_CHANGE_TO)
-                    && matches!(
-                        n.transition.as_ref().and_then(|t| t.transition_type.as_ref()),
-                        Some(Transition_type::SmartAnimate(_))
-                    )
-                {
-                    if let Some(dest_id) = n.destination_id.as_deref() {
-                        if let Some(to_variant) = variant_id_to_name.get(dest_id) {
-                            pairs.insert((from_variant.to_string(), to_variant.clone()));
-                            if is_reversible {
-                                pairs.insert((to_variant.clone(), from_variant.to_string()));
+                if n.navigation.enum_value() == Ok(action::node::Navigation::NAVIGATION_CHANGE_TO) {
+                    if let Some(Transition_type::SmartAnimate(sa)) =
+                        n.transition.as_ref().and_then(|t| t.transition_type.as_ref())
+                    {
+                        if let Some(dest_id) = n.destination_id.as_deref() {
+                            if let Some((dest_set, to_variant)) = variant_id_to_info.get(dest_id) {
+                                if dest_set == component_set {
+                                    let spec = RestSmartAnimateSpec {
+                                        duration_secs: sa.duration,
+                                        easing: sa.easing.as_ref().cloned(),
+                                    };
+                                    pairs
+                                        .entry((
+                                            component_set.to_string(),
+                                            from_variant.to_string(),
+                                            to_variant.clone(),
+                                        ))
+                                        .or_default()
+                                        .push(spec.clone());
+                                    if is_reversible {
+                                        pairs
+                                            .entry((
+                                                component_set.to_string(),
+                                                to_variant.clone(),
+                                                from_variant.to_string(),
+                                            ))
+                                            .or_default()
+                                            .push(spec);
+                                    }
+                                }
                             }
                         }
                     }
@@ -421,32 +449,100 @@ fn collect_rest_smart_animate_pairs(
             view.data.as_ref().and_then(|d| d.view_data_type.as_ref())
         {
             for child in &c.children {
-                walk_reactions(child, from_variant, variant_id_to_name, pairs);
+                walk_reactions(child, component_set, from_variant, variant_id_to_info, pairs);
             }
         }
     }
 
-    let mut pairs = HashSet::new();
+    let mut pairs: RestSmartAnimateMap = HashMap::new();
     for (encoded_query, view) in &doc.views {
-        if let Ok(dc_bundle::definition::NodeQuery::NodeVariant(vname, _)) =
+        if let Ok(dc_bundle::definition::NodeQuery::NodeVariant(vname, parent_name)) =
             dc_bundle::definition::NodeQuery::decode(encoded_query)
         {
             let norm = normalize_variant_name_for_report(&vname);
-            walk_reactions(view, &norm, &variant_id_to_name, &mut pairs);
+            walk_reactions(view, &parent_name, &norm, &variant_id_to_info, &mut pairs);
         }
     }
     pairs
 }
 
+fn anim_easing_matches_reaction_easing(
+    anim: Option<&animationspec::Easing>,
+    reaction: Option<&dc_bundle::transition::Easing>,
+) -> bool {
+    const EPS: f32 = 1e-3;
+    match (anim.and_then(|e| e.type_.as_ref()), reaction.and_then(|e| e.easing_type.as_ref())) {
+        (Some(animationspec::easing::Type::Bezier(ab)), Some(Easing_type::Bezier(rb))) => {
+            (ab.p0 - rb.x1).abs() <= EPS
+                && (ab.p1 - rb.y1).abs() <= EPS
+                && (ab.p2 - rb.x2).abs() <= EPS
+                && (ab.p3 - rb.y2).abs() <= EPS
+        }
+        (Some(animationspec::easing::Type::Spring(aspr)), Some(Easing_type::Spring(rspr))) => {
+            (aspr.mass - rspr.mass).abs() <= EPS
+                && (aspr.stiffness - rspr.stiffness).abs() <= EPS
+                && (aspr.damping - rspr.damping).abs() <= EPS
+                && aspr.initial_velocity.abs() <= EPS
+        }
+        (Some(animationspec::easing::Type::Linear(_)), Some(Easing_type::Bezier(rb))) => {
+            rb.x1.abs() <= EPS
+                && rb.y1.abs() <= EPS
+                && (rb.x2 - 1.0).abs() <= EPS
+                && (rb.y2 - 1.0).abs() <= EPS
+        }
+        (Some(animationspec::easing::Type::Linear(_)) | None, None) => true,
+        _ => false,
+    }
+}
+
+fn transition_spec_matches_rest(
+    t: &animationspec::TransitionSpec,
+    rest_spec: &RestSmartAnimateSpec,
+) -> bool {
+    let Some(spec) = t.spec.as_ref() else {
+        return false;
+    };
+    let Some(animationspec::animations::Type::Smooth(smooth)) =
+        spec.animation.as_ref().and_then(|a| a.type_.as_ref())
+    else {
+        return false;
+    };
+    let repeat_is_default = matches!(
+        smooth.repeat_type.as_ref().and_then(|r| r.type_.as_ref()),
+        None | Some(animationspec::repeat_type::Type::NoRepeat(_))
+    );
+    let direction_is_default = matches!(
+        smooth.direction.enum_value(),
+        Ok(animationspec::PlaybackDirection::PLAYBACK_DIRECTION_UNSPECIFIED)
+            | Ok(animationspec::PlaybackDirection::PLAYBACK_DIRECTION_NORMAL)
+    );
+    if !repeat_is_default || !direction_is_default {
+        return false;
+    }
+    let dur_secs =
+        smooth.duration.as_ref().map(|d| d.seconds as f32 + (d.nanos as f32) / 1e9).unwrap_or(0.0);
+    if (dur_secs - rest_spec.duration_secs).abs() > 1e-3 {
+        return false;
+    }
+    anim_easing_matches_reaction_easing(smooth.easing.as_ref(), rest_spec.easing.as_ref())
+}
+
 fn classify_transition_provenance(
     t: &animationspec::TransitionSpec,
-    rest_pairs: &std::collections::HashSet<(String, String)>,
+    component_set: Option<&str>,
+    rest_pairs: &RestSmartAnimateMap,
 ) -> &'static str {
-    let pair = (
+    let Some(cs_name) = component_set else {
+        return "Plugin Override";
+    };
+    let key = (
+        cs_name.to_string(),
         normalize_variant_name_for_report(&t.source_variant),
         normalize_variant_name_for_report(&t.target_variant),
     );
-    let matches_rest_pair = rest_pairs.contains(&pair);
+    let Some(rest_specs) = rest_pairs.get(&key) else {
+        return "Plugin Override";
+    };
     let has_plugin_only_fields = t.animation_name != "Default"
         || !t.timelines.is_empty()
         || t.spec.as_ref().is_some_and(|s| {
@@ -454,21 +550,20 @@ fn classify_transition_provenance(
                 || s.interrupt_type.is_some()
                 || s.initial_delay.as_ref().is_some_and(|d| d.seconds != 0 || d.nanos != 0)
         });
-    if matches_rest_pair && !has_plugin_only_fields {
+    if !has_plugin_only_fields && rest_specs.iter().any(|rs| transition_spec_matches_rest(t, rs)) {
         "REST Smart Animate"
-    } else if matches_rest_pair {
-        "Plugin Override (coexists/shadows REST)"
     } else {
-        "Plugin Override"
+        "Plugin Override (coexists/shadows REST)"
     }
 }
 
 fn print_view_animations(
     view: &View,
     path: &str,
+    component_set: Option<&str>,
     writer: &mut dyn Write,
     tally: &mut AnimationTally,
-    rest_pairs: &std::collections::HashSet<(String, String)>,
+    rest_pairs: &RestSmartAnimateMap,
 ) -> Result<(), ParseError> {
     let ns = view.style.as_ref().and_then(|s| s.node_style.as_ref());
     let anim_override = ns.and_then(|s| s.animation_override.as_ref());
@@ -508,7 +603,7 @@ fn print_view_animations(
                     matrix.transitions.len()
                 )?;
                 for t in &matrix.transitions {
-                    let provenance = classify_transition_provenance(t, rest_pairs);
+                    let provenance = classify_transition_provenance(t, component_set, rest_pairs);
                     let spec_str = t
                         .spec
                         .as_ref()
@@ -568,7 +663,7 @@ fn print_view_animations(
     {
         for child in &c.children {
             let child_path = format!("{path}/{}", child.name);
-            print_view_animations(child, &child_path, writer, tally, rest_pairs)?;
+            print_view_animations(child, &child_path, component_set, writer, tally, rest_pairs)?;
         }
     }
     Ok(())
@@ -586,8 +681,21 @@ pub fn format_animations_report(
     keys.sort();
     for key in keys {
         let view = &doc.views[key];
+        let component_set = match dc_bundle::definition::NodeQuery::decode(key) {
+            Ok(dc_bundle::definition::NodeQuery::NodeVariant(_, parent)) => Some(parent),
+            Ok(dc_bundle::definition::NodeQuery::NodeComponentSet(name)) => Some(name),
+            Ok(dc_bundle::definition::NodeQuery::NodeName(name)) => Some(name),
+            _ => None,
+        };
         let root_path = format!("[{key}] {}", view.name);
-        print_view_animations(view, &root_path, writer, &mut tally, &rest_pairs)?;
+        print_view_animations(
+            view,
+            &root_path,
+            component_set.as_deref(),
+            writer,
+            &mut tally,
+            &rest_pairs,
+        )?;
     }
     writeln!(
         writer,
@@ -595,4 +703,70 @@ pub fn format_animations_report(
         tally.overrides, tally.node_animations, tally.reactions
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dc_bundle::definition::NodeQuery;
+
+    #[test]
+    fn provenance_is_scoped_by_component_set_and_checks_transition_params() {
+        let mut rest_pairs: RestSmartAnimateMap = std::collections::HashMap::new();
+        rest_pairs.insert(
+            ("SetA".to_string(), "State=Off".to_string(), "State=On".to_string()),
+            vec![RestSmartAnimateSpec { duration_secs: 0.3, easing: None }],
+        );
+
+        let mut matching = animationspec::TransitionSpec::new();
+        matching.source_variant = "State=Off".to_string();
+        matching.target_variant = "State=On".to_string();
+        matching.animation_name = "Default".to_string();
+        let mut smooth = animationspec::SmoothAnimation::new();
+        smooth.duration =
+            protobuf::MessageField::some(protobuf::well_known_types::duration::Duration {
+                seconds: 0,
+                nanos: 300_000_000,
+                ..Default::default()
+            });
+        let mut anims = animationspec::Animations::new();
+        anims.type_ = Some(animationspec::animations::Type::Smooth(smooth));
+        let mut spec = animationspec::AnimationSpec::new();
+        spec.animation = protobuf::MessageField::some(anims);
+        matching.spec = protobuf::MessageField::some(spec);
+
+        // Same ComponentSet + matching duration/easing -> REST Smart Animate.
+        assert_eq!(
+            classify_transition_provenance(&matching, Some("SetA"), &rest_pairs),
+            "REST Smart Animate"
+        );
+        // Different ComponentSet with identical variant names -> Plugin Override.
+        assert_eq!(
+            classify_transition_provenance(&matching, Some("SetB"), &rest_pairs),
+            "Plugin Override"
+        );
+
+        // Same ComponentSet + different duration -> Plugin Override (coexists/shadows REST).
+        let mut overridden = matching.clone();
+        if let Some(animationspec::animations::Type::Smooth(s)) = overridden
+            .spec
+            .as_mut()
+            .and_then(|sp| sp.animation.as_mut())
+            .and_then(|a| a.type_.as_mut())
+        {
+            s.duration =
+                protobuf::MessageField::some(protobuf::well_known_types::duration::Duration {
+                    seconds: 0,
+                    nanos: 800_000_000,
+                    ..Default::default()
+                });
+        }
+        assert_eq!(
+            classify_transition_provenance(&overridden, Some("SetA"), &rest_pairs),
+            "Plugin Override (coexists/shadows REST)"
+        );
+
+        // Ensure NodeQuery decode path for ComponentSet compiles cleanly.
+        let _ = NodeQuery::NodeVariant("State=Off".to_string(), "SetA".to_string()).encode();
+    }
 }

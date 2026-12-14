@@ -895,12 +895,294 @@
       .issues-item-hint {
         color: var(--figma-color-text-secondary);
       }
-      #keyframe-select {
+      /* Overflow menu for secondary and developer actions. */
+      .more-menu-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+      }
+      #more-actions-button {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        justify-content: center;
+        font-size: 14px;
+        letter-spacing: 1px;
+        line-height: 1;
+      }
+      #more-actions-button[aria-expanded="true"] {
+        background-color: var(
+          --figma-color-bg-pressed,
+          var(--figma-color-bg-hover)
+        );
+      }
+      .more-menu {
+        position: absolute;
+        top: calc(100% + 4px);
+        right: 0;
+        min-width: 168px;
+        padding: 4px;
+        z-index: 950;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        background-color: var(--figma-color-bg);
+        border: 1px solid var(--figma-color-border);
+        border-radius: 8px;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+      }
+      #controls .more-menu button {
+        width: 100%;
         height: 26px;
         padding: 0 8px;
+        justify-content: flex-start;
+        background: transparent;
+        border-color: transparent;
+        border-radius: 4px;
+        font-weight: 400;
+      }
+      #controls .more-menu button:hover:not(:disabled) {
+        background-color: var(--figma-color-bg-hover);
+      }
+      #controls .more-menu button.more-menu-danger {
+        color: var(--figma-color-text-danger, #dc3412);
+      }
+      .more-menu-divider {
+        height: 1px;
+        margin: 3px 4px;
+        background-color: var(--figma-color-border);
+      }
+      /* Unified manual save group in top toolbar. */
+      .save-actions-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+      }
+      .unsaved-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 24px;
+        padding: 0 8px;
+        border-radius: 12px;
+        font-size: 10px;
+        font-weight: 600;
+        white-space: nowrap;
+        color: var(--figma-color-text-warning, #b86200);
+        background-color: var(
+          --figma-color-bg-warning-tertiary,
+          rgba(255, 205, 41, 0.14)
+        );
+        border: 1px solid
+          var(--figma-color-border-warning, rgba(245, 158, 11, 0.45));
+      }
+      .unsaved-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background-color: var(--figma-color-icon-warning, #f59e0b);
+        flex: 0 0 auto;
+      }
+      /* Focused From -> To transition route bar. */
+      .transition-route-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        padding: 6px 8px;
+        background-color: var(--figma-color-bg-secondary);
+        border: 1px solid var(--figma-color-border);
+        border-radius: 6px;
+        min-width: 0;
+      }
+      .route-pair-group,
+      .route-rule-group {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .route-pair-group {
+        flex: 1 1 280px;
+      }
+      .route-rule-group {
+        flex: 1 1 240px;
+      }
+      .route-label {
+        flex: 0 0 auto;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        color: var(--figma-color-text-secondary);
+        white-space: nowrap;
+      }
+      .route-arrow {
+        flex: 0 0 auto;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--figma-color-text-secondary);
+      }
+      .transition-route-bar select.route-select {
+        flex: 1 1 110px;
+        min-width: 96px;
+        max-width: 240px;
+        height: 26px;
+        padding: 0 6px;
         font-family: inherit;
         font-size: 11px;
+        background-color: var(--figma-color-bg);
+        border: 1px solid var(--figma-color-border);
+        border-radius: 5px;
+      }
+      .transition-route-bar select.route-rule-select {
+        min-width: 120px;
+        max-width: 260px;
+      }
+      #controls .transition-route-bar button {
+        height: 26px;
+        padding: 0 8px;
+      }
+      /* Wildcard origin preview selector shown only when From = * (Any Origin). */
+      .wildcard-preview-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        padding: 5px 8px;
+        background-color: var(
+          --figma-color-bg-selected-secondary,
+          var(--figma-color-bg-secondary)
+        );
+        border: 1px dashed var(--figma-color-border-selected, var(--figma-color-border));
         border-radius: 6px;
+      }
+      .wildcard-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        font-family: monospace;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--figma-color-text-brand, #0d99ff);
+        background-color: var(--figma-color-bg);
+        border: 1px solid var(--figma-color-border);
+        flex: 0 0 auto;
+      }
+      .wildcard-preview-row select.route-preview-select {
+        flex: 0 1 200px;
+        min-width: 120px;
+        height: 24px;
+        padding: 0 6px;
+        font-family: inherit;
+        font-size: 11px;
+        background-color: var(--figma-color-bg);
+      }
+      .wildcard-note {
+        font-size: 10px;
+        line-height: 14px;
+        color: var(--figma-color-text-secondary);
+      }
+      /* Inline guard banner before discarding unsaved edits on route/rule switch. */
+      .unsaved-guard {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        padding: 6px 8px;
+        background-color: var(
+          --figma-color-bg-warning-tertiary,
+          var(--figma-color-bg-secondary)
+        );
+        border: 1px solid
+          var(--figma-color-border-warning, rgba(245, 158, 11, 0.5));
+        border-radius: 6px;
+      }
+      .unsaved-guard-text {
+        flex: 1 1 200px;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--figma-color-text);
+      }
+      .unsaved-guard-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #controls .unsaved-guard button {
+        height: 24px;
+        padding: 0 8px;
+      }
+      .route-pill {
+        display: inline-flex;
+        align-items: center;
+        max-width: 240px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        padding: 1px 7px;
+        border-radius: 10px;
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--figma-color-text-brand, #0d99ff);
+        background-color: var(
+          --figma-color-bg-selected,
+          rgba(13, 153, 255, 0.12)
+        );
+        border: 1px solid
+          var(--figma-color-border-selected, rgba(13, 153, 255, 0.3));
+      }
+      .panel-footer-note {
+        padding: 5px 10px;
+        font-size: 10px;
+        line-height: 14px;
+        color: var(--figma-color-text-secondary);
+        background-color: var(--figma-color-bg-secondary);
+        border-top: 1px solid var(--figma-color-border);
+      }
+      .empty-inspector-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: 4px;
+        padding: 20px 14px;
+        color: var(--figma-color-text-secondary);
+      }
+      .empty-inspector-icon {
+        width: 20px;
+        height: 20px;
+        color: var(--figma-color-text-tertiary);
+        margin-bottom: 2px;
+      }
+      .empty-inspector-title {
+        margin: 0;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--figma-color-text);
+      }
+      .empty-inspector-tip {
+        margin: 0;
+        font-size: 10px;
+        line-height: 14px;
+        color: var(--figma-color-text-secondary);
+      }
+      @media (max-width: 720px) {
+        .transition-route-bar .toolbar-separator {
+          display: none;
+        }
+      }
+      @media (max-width: 639px) {
+        .more-menu {
+          left: 0;
+          right: auto;
+        }
       }
       #timeline-container {
         padding: 0;
@@ -971,12 +1253,6 @@
         color: var(--figma-color-text);
         white-space: nowrap;
       }
-      .panel-hint {
-        margin: 0;
-        font-size: 10px;
-        line-height: 14px;
-        color: var(--figma-color-text-secondary);
-      }
       .form-grid {
         display: grid;
         grid-template-columns: 74px minmax(0, 1fr) 68px minmax(0, 1fr);
@@ -1014,9 +1290,6 @@
         padding: 6px 10px;
         background-color: var(--figma-color-bg-secondary);
         border-top: 1px solid var(--figma-color-border);
-      }
-      .editor-actions-spacer {
-        flex: 1 1 0;
       }
       #multi-keyframes-list {
         padding: 8px 10px;
@@ -1093,7 +1366,8 @@
         border: 1px solid var(--figma-color-border);
         border-radius: 6px;
       }
-      #keyframe-select:disabled,
+      .transition-route-bar select:disabled,
+      .wildcard-preview-row select:disabled,
       #editor input:disabled,
       #editor select:disabled,
       #editor button:disabled {
@@ -1153,7 +1427,7 @@
       <div
         class="toolbar-row"
         role="toolbar"
-        aria-label="Preview and transitions"
+        aria-label="Preview and save controls"
       >
         <div class="toolbar-group">
           <button id="play-button" title="Play or pause the preview (Space)">
@@ -1161,36 +1435,9 @@
           </button>
           <button
             id="select-preview-frame-button"
-            title="Choose the frame that shows the preview"
+            title="Choose the frame that shows the live preview"
           >
             Select Preview Frame
-          </button>
-          <button
-            id="clear-preview-button"
-            title="Remove the preview layers from the preview frame"
-          >
-            Clear Preview
-          </button>
-        </div>
-        <span class="toolbar-separator" aria-hidden="true"></span>
-        <div class="toolbar-group">
-          <button id="export-button" title="Export the animation data as JSON">
-            Export
-          </button>
-          <button id="import-button" title="Import animation data from JSON">
-            Import
-          </button>
-          <input
-            type="file"
-            id="import-file-input"
-            accept=".json,application/json"
-            style="display: none;"
-          />
-          <button
-            id="reset-button"
-            title="Reset the animation data of this component to the default"
-          >
-            Reset
           </button>
         </div>
         <span class="toolbar-separator" aria-hidden="true"></span>
@@ -1204,27 +1451,171 @@
             Throttle
           </label>
         </div>
-        <span class="toolbar-spacer" aria-hidden="true"></span>
-        <span id="playhead-time-display">Time: 0.00s / 0.00s</span>
-        <div class="toolbar-group" aria-label="Developer tools">
+        <span id="playhead-time-display">0.00s / 0.00s</span>
+        <div class="more-menu-wrap">
           <button
-            id="ping-button"
-            class="btn-quiet"
-            title="Developer tool: ping the plugin main thread"
+            id="more-actions-button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="more-actions-menu"
+            title="More actions: Export, Import, Clear Preview, Reset, Developer tools"
+            aria-label="More actions"
           >
-            Ping Main Thread
+            ⋯
+          </button>
+          <div id="more-actions-menu" class="more-menu" role="menu" hidden>
+            <button
+              id="export-button"
+              role="menuitem"
+              title="Export the component's transition data as JSON"
+            >
+              Export JSON
+            </button>
+            <button
+              id="import-button"
+              role="menuitem"
+              title="Import transition data from JSON"
+            >
+              Import JSON
+            </button>
+            <input
+              type="file"
+              id="import-file-input"
+              accept=".json,application/json"
+              style="display: none;"
+            />
+            <button
+              id="clear-preview-button"
+              role="menuitem"
+              title="Remove preview layers from the preview frame"
+            >
+              Clear Preview
+            </button>
+            <button
+              id="reset-button"
+              class="more-menu-danger"
+              role="menuitem"
+              title="Reset all transition data on this component to defaults"
+            >
+              Reset Component
+            </button>
+            <div class="more-menu-divider" role="separator"></div>
+            <button
+              id="ping-button"
+              role="menuitem"
+              title="Developer tool: ping the plugin main thread"
+            >
+              Ping Main Thread
+            </button>
+            <button
+              id="run-tests-button"
+              role="menuitem"
+              title="Developer tool: run the plugin's UI tests"
+            >
+              Run Tests
+            </button>
+          </div>
+        </div>
+        <span class="toolbar-spacer" aria-hidden="true"></span>
+        <div class="save-actions-group" aria-label="Save changes">
+          <span id="unsaved-indicator" class="unsaved-pill" role="status" hidden>
+            <span class="unsaved-dot" aria-hidden="true"></span>
+            Unsaved changes
+          </span>
+          <button
+            id="discard-button"
+            title="Discard unsaved transition settings and custom keyframe edits"
+          >
+            Discard
           </button>
           <button
-            id="run-tests-button"
-            class="btn-quiet"
-            title="Developer tool: run the plugin's UI tests"
+            id="save-button"
+            class="btn-primary"
+            title="Save transition settings and custom keyframes to Figma"
           >
-            Run Tests
+            Save
           </button>
         </div>
       </div>
+
+      <div
+        class="transition-route-bar"
+        role="group"
+        aria-label="Transition route"
+      >
+        <div class="route-pair-group">
+          <label for="from-variant" class="route-label">From</label>
+          <select
+            id="from-variant"
+            class="route-select"
+            title="Origin state for this transition rule (* applies from any origin)"
+          >
+            <option value="*">* (Any Origin)</option>
+          </select>
+          <span class="route-arrow" aria-hidden="true">→</span>
+          <label for="keyframe-select" class="route-label">To</label>
+          <select
+            id="keyframe-select"
+            class="route-select"
+            title="Target state that this transition leads into"
+          ></select>
+        </div>
+        <span class="toolbar-separator" aria-hidden="true"></span>
+        <div class="route-rule-group">
+          <label for="transition-select" class="route-label">Rule</label>
+          <select
+            id="transition-select"
+            class="route-select route-rule-select"
+            title="Select an existing transition rule for the To state"
+          >
+            <option value="0">Default</option>
+          </select>
+          <button
+            id="new-rule-button"
+            title="Create a new transition rule for this target state"
+          >
+            + New Rule
+          </button>
+          <button
+            id="delete-transition-button"
+            class="btn-danger-outline"
+            title="Delete the active transition rule"
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+
+      <div id="wildcard-preview-row" class="wildcard-preview-row" hidden>
+        <span class="wildcard-badge" aria-hidden="true">*</span>
+        <label for="preview-from-variant" class="route-label"
+          >Preview 0% from</label
+        >
+        <select
+          id="preview-from-variant"
+          class="route-select route-preview-select"
+          title="Select which variant provides the 0% start pose on the timeline while editing a wildcard (*) rule"
+        ></select>
+        <span class="wildcard-note"
+          >Rule applies from any origin; timeline previews this start
+          variant.</span
+        >
+      </div>
+
+      <div id="unsaved-guard" class="unsaved-guard" role="alert" hidden>
+        <span id="unsaved-guard-text" class="unsaved-guard-text"></span>
+        <div class="unsaved-guard-actions">
+          <button id="guard-save-button" class="btn-primary">
+            Save &amp; Switch
+          </button>
+          <button id="guard-discard-button" class="btn-danger-outline">
+            Discard &amp; Switch
+          </button>
+          <button id="guard-cancel-button">Cancel</button>
+        </div>
+      </div>
+
       <div id="transition-hint" class="transition-hint" role="status" hidden></div>
-      <select id="keyframe-select"></select>
     </div>
     <div id="main-scroll-container">
     <div
@@ -1257,30 +1648,10 @@
       <div id="editor-content">
         <div class="panel" id="animation-properties">
           <div class="panel-header">
-            <h3>Animation Properties</h3>
-            <p class="panel-hint">
-              Applies to the transition leading into this state.
-            </p>
+            <h3>Transition Settings</h3>
+            <span id="transition-route-badge" class="route-pill"></span>
           </div>
           <div class="form-grid">
-            <label for="transition-select" class="figma-label"
-              >Transition</label
-            >
-            <select id="transition-select" class="editor-span-full">
-              <option value="0">Default</option>
-            </select>
-
-            <label for="from-variant" class="figma-label">From State</label>
-            <select id="from-variant" class="editor-span-full">
-              <option value="*">* (Any Origin)</option>
-            </select>
-
-            <label class="figma-label">To State</label>
-            <span
-              id="variant-name-display"
-              class="editor-static-value editor-span-full"
-            ></span>
-
             <label for="animation-name" class="figma-label">Name</label>
             <input
               type="text"
@@ -1291,10 +1662,22 @@
             />
 
             <label for="initial-delay" class="figma-label">Delay (s)</label>
-            <input type="number" id="initial-delay" step="0.1" value="0" />
+            <input
+              type="number"
+              id="initial-delay"
+              step="0.05"
+              min="0"
+              value="0"
+            />
 
             <label for="duration" class="figma-label">Duration (s)</label>
-            <input type="number" id="duration" step="0.1" value="0.3" />
+            <input
+              type="number"
+              id="duration"
+              step="0.05"
+              min="0"
+              value="0.3"
+            />
 
             <!-- Hidden until other animation types are supported -->
             <div style="display: none">
@@ -1324,20 +1707,37 @@
               <option value="Stop">Stop</option>
             </select>
           </div>
-          <div class="editor-actions">
-            <button id="save-button" class="btn-primary">Save Properties</button>
-            <button id="discard-button">Discard Changes</button>
-            <span class="editor-actions-spacer" aria-hidden="true"></span>
-            <button id="delete-transition-button" class="btn-danger-outline">
-              Delete Transition
-            </button>
+          <div class="panel-footer-note">
+            Changes preview immediately. Click <strong>Save</strong> above to
+            write to Figma.
           </div>
         </div>
         <div class="panel" id="keyframe-properties">
           <div class="panel-header">
-            <h3 id="keyframe-panel-title">Keyframe Properties</h3>
+            <h3 id="keyframe-panel-title">Keyframe / Segment</h3>
           </div>
-          <div id="single-keyframe-properties">
+          <div id="keyframe-empty-state" class="empty-inspector-state">
+            <svg
+              class="empty-inspector-icon"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 10h14M10 4l4 6-4 6-4-6 4-6Z"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <p class="empty-inspector-title">No keyframe or segment selected</p>
+            <p class="empty-inspector-tip">
+              Click a keyframe dot or track segment above to inspect or
+              customize it. Double-click a track to add an intermediate
+              keyframe.
+            </p>
+          </div>
+          <div id="single-keyframe-properties" hidden>
             <div class="form-grid">
               <label for="keyframe-node-name" class="figma-label">Node</label>
               <span
@@ -1446,13 +1846,13 @@
               </button>
             </div>
           </div>
-          <div id="multi-keyframes-list" style="display: none">
+          <div id="multi-keyframes-list" hidden>
             <!-- Keyframe list will be populated here -->
           </div>
           <button
             id="remove-all-keyframes-button"
             class="btn-danger-outline"
-            style="display: none"
+            hidden
           >
             Remove All
           </button>
@@ -1460,7 +1860,7 @@
         <div
           class="panel"
           id="animation-section-properties"
-          style="display: none"
+          hidden
         >
           <div class="panel-header">
             <h3>Animation Section Properties</h3>

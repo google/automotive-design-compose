@@ -24,7 +24,6 @@ import {
   Node,
   Timeline,
   KeyframeTime,
-  Variant,
   SerializedNode,
   AnimationNode,
 } from "../timeline/types";
@@ -37,20 +36,14 @@ export class TimelineManager {
   public editor: TimelineEditor;
   private playbackController: PlaybackController;
   private propertiesPanel: PropertiesPanel | null;
-  private getCurrentVariants: () => Variant[];
-  private getCurrentSerializedVariants: () => SerializedNode[];
 
   constructor(
     container: HTMLElement,
     playbackController: PlaybackController,
     propertiesPanel: PropertiesPanel | null,
-    getCurrentVariants: () => Variant[],
-    getCurrentSerializedVariants: () => SerializedNode[],
   ) {
     this.playbackController = playbackController;
     this.propertiesPanel = propertiesPanel;
-    this.getCurrentVariants = getCurrentVariants;
-    this.getCurrentSerializedVariants = getCurrentSerializedVariants;
 
     this.editor = new TimelineEditor(container, this.playbackController);
     this.setupEventListeners();
@@ -64,20 +57,12 @@ export class TimelineManager {
     this.propertiesPanel = propertiesPanel;
   }
 
-  /**
-   * Updates the displayed name of the root node in the tree.
-   * @param name The new root node name.
-   */
-  public updateRootNodeName(name: string) {
-    this.editor.updateRootNodeName(name);
-  }
-
   private getValueFromVariant(
     variantIndex: number,
     nodeId: string,
     propertyName: string,
   ): any {
-    const serializedVariants = this.getCurrentSerializedVariants();
+    const serializedVariants = this.playbackController.getSerializedVariants();
     const variantRoot = serializedVariants[variantIndex];
     if (!variantRoot) return undefined;
 
@@ -104,7 +89,7 @@ export class TimelineManager {
     variantIndex: number,
     nodeId: string,
   ): boolean {
-    const serializedVariants = this.getCurrentSerializedVariants();
+    const serializedVariants = this.playbackController.getSerializedVariants();
     const variantRoot = serializedVariants[variantIndex];
     if (!variantRoot) return true;
 
@@ -124,9 +109,10 @@ export class TimelineManager {
   }
   private setupEventListeners() {
     this.editor.on("playhead:set", (position: number) => {
-      const { totalTime } = DataMapper.calculateKeyframeData(
-        this.getCurrentVariants(),
-      );
+      const totalTime =
+        this.playbackController.getTotalTime() ||
+        this.editor.getData()?.duration ||
+        1;
       const time = position * totalTime;
       this.playbackController.seek(time);
     });
@@ -185,7 +171,7 @@ export class TimelineManager {
         if (findResult) {
           findResult.keyframe.position = finalPosition;
           this.editor.setData(data);
-          this.propertiesPanel?.saveCustomKeyframeData(
+          this.propertiesPanel?.stageCustomKeyframeDraft(
             findResult.timeline.id,
             keyframeId,
           );
@@ -273,22 +259,21 @@ export class TimelineManager {
         }
 
         this.editor.setData(data);
+        this.propertiesPanel?.stageCustomKeyframeDraft(timeline.id);
       }
     });
 
     this.editor.on(
       "keyframe:saved",
       (timelineId: string, keyframeId: string) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        this.propertiesPanel?.saveCustomKeyframeData(timelineId, keyframeId);
+        this.propertiesPanel?.stageCustomKeyframeDraft(timelineId, keyframeId);
       },
     );
 
     this.editor.on(
       "keyframe:save-on-remove",
       (timelineId: string, keyframePosition: number) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        this.propertiesPanel?.saveCustomKeyframeData(
+        this.propertiesPanel?.stageCustomKeyframeDraft(
           timelineId,
           undefined,
           keyframePosition,
@@ -314,8 +299,7 @@ export class TimelineManager {
 
       if (remove(data.nodes)) {
         this.editor.setData(data);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (this.propertiesPanel as any)?.deleteCustomTimeline(timelineId);
+        this.propertiesPanel?.stageCustomTimelineDeletion(timelineId);
       }
     });
   }
@@ -325,11 +309,17 @@ export class TimelineManager {
     parentNode: Node,
     newName: string,
   ) {
-    const { keyframeTimes, totalTime } = DataMapper.calculateKeyframeData(
-      this.getCurrentVariants(),
-    );
+    const variants = this.playbackController.getVariants();
+    const controllerKeyframeTimes = this.playbackController.getKeyframeTimes();
+    const fallbackData =
+      controllerKeyframeTimes.length > 0
+        ? {
+            keyframeTimes: controllerKeyframeTimes,
+            totalTime: this.playbackController.getTotalTime() || 1,
+          }
+        : DataMapper.calculateKeyframeData(variants);
+    const { keyframeTimes, totalTime } = fallbackData;
     const keyframesToAdd: Keyframe[] = [];
-    const variants = this.getCurrentVariants();
 
     // Helper to find next valid value for a property
     const findNextValidValue = (startIndex: number, prop: string): any => {

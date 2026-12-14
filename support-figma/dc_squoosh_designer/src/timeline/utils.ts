@@ -43,6 +43,22 @@ interface KeyframeTime {
   isLoop?: boolean;
 }
 
+/** Converts a `{ secs, nanos }` duration object to seconds. */
+export function durationToSeconds(
+  duration?: { secs?: number; nanos?: number } | null,
+): number {
+  if (!duration) return 0;
+  return (duration.secs || 0) + (duration.nanos || 0) / 1e9;
+}
+
+/** Resolves the active Smooth animation duration (in seconds) for a variant. */
+export function resolveVariantActiveDuration(
+  variant: Variant | undefined,
+): number {
+  const spec = resolveVariantSpec(variant?.animation, variant?.name);
+  return durationToSeconds(spec?.animation?.Smooth?.duration);
+}
+
 /**
  * Finds the animation segment for a given position in the timeline.
  *
@@ -95,21 +111,12 @@ export function getAnimationSegment(
   const animSourceVariantIndex = keyframeTimes[segmentEndIndex].index;
   const animSourceVariant = variants[animSourceVariantIndex];
 
-  let delay = 0;
-  let duration = 0;
   const spec = resolveVariantSpec(
     animSourceVariant?.animation,
     animSourceVariant?.name,
   );
-  if (spec?.initial_delay) {
-    const d = spec.initial_delay;
-    delay = (d.secs || 0) + (d.nanos || 0) / 1e9;
-  }
-
-  if (spec?.animation?.Smooth) {
-    const d = spec.animation.Smooth.duration;
-    duration = (d.secs || 0) + (d.nanos || 0) / 1e9;
-  }
+  const delay = durationToSeconds(spec?.initial_delay);
+  const duration = durationToSeconds(spec?.animation?.Smooth?.duration);
 
   const delayProportion = delay / totalDuration;
   const delayEndPos = segmentStartPos + delayProportion;
@@ -277,7 +284,7 @@ export function resolveVariantCustomKeyframeData(
             t.customKeyframeData,
         ) || anim.transitions[0];
     }
-    if (matchingTrans && matchingTrans.customKeyframeData) {
+    if (matchingTrans && matchingTrans.customKeyframeData !== undefined) {
       return matchingTrans.customKeyframeData;
     }
   }

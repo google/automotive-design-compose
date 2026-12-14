@@ -16,29 +16,30 @@
 
 import { EventEmitter } from "../timeline/EventEmitter";
 import { PlaybackController } from "../timeline/PlaybackController";
-import { Variant, KeyframeTime } from "../timeline/types";
-import { DataMapper } from "../services/DataMapper";
+import { Variant, TransitionSpec } from "../timeline/types";
 import { ENTRY_MODE_UI_ENABLED } from "../plugin/motion_config";
 import {
   transitionSelectionHint,
   TransitionSelectionState,
 } from "../plugin/transition_selection";
+import {
+  areSettingsEqual,
+  DEFAULT_TRANSITION_SETTINGS,
+  extractSettingsFromTransition,
+  formatTransitionRuleLabel,
+  normalizeVariantTransitions,
+  resolvePreviewFromIndex,
+  TransitionRuleSettings,
+} from "../plugin/transition_pair";
 
 /**
  * Settings for the animation configuration.
  */
-export interface AnimationSettings {
-  fromVariant: string;
-  animationName: string;
-  initialDelay: number;
-  duration: number;
-  easing: string;
-  interruptType: string;
-}
+export type AnimationSettings = TransitionRuleSettings;
 
 /**
- * Manages the main control panel UI, including playback controls, settings inputs, and action buttons.
- * It handles user interactions for configuring animation properties and controlling the timeline.
+ * Manages the main control panel UI, including playback controls, focused From -> To route bar,
+ * unified manual Save/Discard controls, settings inputs, and overflow action menu.
  */
 export class ControlPanel extends EventEmitter {
   private playbackController: PlaybackController;
@@ -71,21 +72,40 @@ export class ControlPanel extends EventEmitter {
   private throttleUpdatesCheckbox: HTMLInputElement;
   private transitionSelect?: HTMLSelectElement;
   private deleteTransitionButton?: HTMLButtonElement;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private currentTransitions: any[] = [];
+  private newRuleButton: HTMLButtonElement | null;
+  private moreActionsButton: HTMLButtonElement | null;
+  private moreActionsMenu: HTMLElement | null;
+  private unsavedIndicator: HTMLElement | null;
+  private wildcardPreviewRow: HTMLElement | null;
+  private previewFromSelect: HTMLSelectElement | null;
+  private transitionRouteBadge: HTMLElement | null;
+  private unsavedGuard: HTMLElement | null;
+  private unsavedGuardText: HTMLElement | null;
+  private guardSaveButton: HTMLButtonElement | null;
+  private guardDiscardButton: HTMLButtonElement | null;
+  private guardCancelButton: HTMLButtonElement | null;
+
+  private currentTransitions: TransitionSpec[] = [];
+  private allVariants: Variant[] = [];
+  private currentVariantName: string = "";
   private selectedTransitionIndex: number = 0;
-  private variantNameDisplay: HTMLElement;
   private transitionHint: HTMLElement | null;
+  private listeners = new AbortController();
   /** True while one component or variant is selected, so that there is something to edit. */
   private transitionsAvailable = true;
+  /** True when custom keyframes, section easings, or custom timelines differ from saved data. */
+  private timelineDirty = false;
+  /** True when either form settings, new-rule state, or timeline edits are unsaved. */
+  private dirty = false;
+
+  private guardCallbacks: {
+    onSave: () => void;
+    onDiscard: () => void;
+    onCancel?: () => void;
+  } | null = null;
 
   private initialSettings: AnimationSettings = {
-    fromVariant: "*",
-    animationName: "Default",
-    initialDelay: 0,
-    duration: 0.3,
-    easing: "Linear",
-    interruptType: "None",
+    ...DEFAULT_TRANSITION_SETTINGS,
   };
 
   constructor(playbackController: PlaybackController) {
@@ -166,9 +186,6 @@ export class ControlPanel extends EventEmitter {
     this.throttleUpdatesCheckbox = document.getElementById(
       "throttle-updates-checkbox",
     ) as HTMLInputElement;
-    this.variantNameDisplay = document.getElementById(
-      "variant-name-display",
-    ) as HTMLElement;
     this.transitionSelect =
       (document.getElementById("transition-select") as HTMLSelectElement) ||
       undefined;
@@ -176,10 +193,38 @@ export class ControlPanel extends EventEmitter {
       (document.getElementById(
         "delete-transition-button",
       ) as HTMLButtonElement) || undefined;
+    this.newRuleButton = document.getElementById(
+      "new-rule-button",
+    ) as HTMLButtonElement | null;
+    this.moreActionsButton = document.getElementById(
+      "more-actions-button",
+    ) as HTMLButtonElement | null;
+    this.moreActionsMenu = document.getElementById("more-actions-menu");
+    this.unsavedIndicator = document.getElementById("unsaved-indicator");
+    this.wildcardPreviewRow = document.getElementById("wildcard-preview-row");
+    this.previewFromSelect = document.getElementById(
+      "preview-from-variant",
+    ) as HTMLSelectElement | null;
+    this.transitionRouteBadge = document.getElementById(
+      "transition-route-badge",
+    );
+    this.unsavedGuard = document.getElementById("unsaved-guard");
+    this.unsavedGuardText = document.getElementById("unsaved-guard-text");
+    this.guardSaveButton = document.getElementById(
+      "guard-save-button",
+    ) as HTMLButtonElement | null;
+    this.guardDiscardButton = document.getElementById(
+      "guard-discard-button",
+    ) as HTMLButtonElement | null;
+    this.guardCancelButton = document.getElementById(
+      "guard-cancel-button",
+    ) as HTMLButtonElement | null;
 
     this.transitionHint = document.getElementById("transition-hint");
 
     this.setupEventListeners();
+    this.setupOverflowMenu();
+    this.setupGuardButtons();
     this.setupPlaybackListeners();
 
     // Initialize controller state
@@ -187,6 +232,113 @@ export class ControlPanel extends EventEmitter {
     this.playbackController.setThrottleUpdates(
       this.throttleUpdatesCheckbox.checked,
     );
+  }
+
+  private setupOverflowMenu() {
+    if (!this.moreActionsButton || !this.moreActionsMenu) return;
+
+    this.moreActionsButton.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = this.moreActionsMenu!.hidden;
+      this.setOverflowMenuOpen(willOpen);
+    });
+
+    this.moreActionsMenu.addEventListener("click", (e) => {
+      const target = e.target as HTMLElement;
+      if (target && target.closest("button")) {
+        this.setOverflowMenuOpen(false);
+      }
+    });
+
+    document.addEventListener(
+      "click",
+      (e) => {
+        if (this.moreActionsMenu?.hidden) return;
+        const target = e.target as HTMLElement;
+        if (
+          target &&
+          !this.moreActionsMenu?.contains(target) &&
+          !this.moreActionsButton?.contains(target)
+        ) {
+          this.setOverflowMenuOpen(false);
+        }
+      },
+      { signal: this.listeners.signal },
+    );
+
+    window.addEventListener(
+      "keydown",
+      (e: KeyboardEvent) => {
+        if (
+          e.key === "Escape" &&
+          this.moreActionsMenu &&
+          !this.moreActionsMenu.hidden
+        ) {
+          this.setOverflowMenuOpen(false);
+          this.moreActionsButton?.focus();
+        }
+      },
+      { signal: this.listeners.signal },
+    );
+  }
+
+  /** Detaches global document/window listeners registered by this panel. */
+  public dispose(): void {
+    this.listeners.abort();
+  }
+
+  public setOverflowMenuOpen(open: boolean) {
+    if (!this.moreActionsMenu || !this.moreActionsButton) return;
+    this.moreActionsMenu.hidden = !open;
+    this.moreActionsButton.setAttribute("aria-expanded", String(open));
+  }
+
+  private setupGuardButtons() {
+    if (this.guardSaveButton) {
+      this.guardSaveButton.addEventListener("click", () => {
+        const cb = this.guardCallbacks;
+        this.hideUnsavedGuard();
+        cb?.onSave();
+      });
+    }
+    if (this.guardDiscardButton) {
+      this.guardDiscardButton.addEventListener("click", () => {
+        const cb = this.guardCallbacks;
+        this.hideUnsavedGuard();
+        cb?.onDiscard();
+      });
+    }
+    if (this.guardCancelButton) {
+      this.guardCancelButton.addEventListener("click", () => {
+        const cb = this.guardCallbacks;
+        this.hideUnsavedGuard();
+        cb?.onCancel?.();
+      });
+    }
+  }
+
+  /** Shows the inline unsaved-changes confirmation bar. */
+  public showUnsavedGuard(
+    message: string,
+    onSave: () => void,
+    onDiscard: () => void,
+    onCancel?: () => void,
+  ) {
+    this.guardCallbacks = { onSave, onDiscard, onCancel };
+    if (this.unsavedGuardText) {
+      this.unsavedGuardText.textContent = message;
+    }
+    if (this.unsavedGuard) {
+      this.unsavedGuard.hidden = false;
+    }
+  }
+
+  /** Hides the inline unsaved-changes confirmation bar. */
+  public hideUnsavedGuard() {
+    this.guardCallbacks = null;
+    if (this.unsavedGuard) {
+      this.unsavedGuard.hidden = true;
+    }
   }
 
   private setupEventListeners() {
@@ -198,38 +350,42 @@ export class ControlPanel extends EventEmitter {
       }
     };
 
-    window.addEventListener("keydown", (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      if (e.code === "Space" || e.key === " ") {
-        // Space plays the transition preview only while the Transitions tab is shown, and never
-        // when it is pressed on a tab, where it selects that tab.
+    window.addEventListener(
+      "keydown",
+      (e: KeyboardEvent) => {
+        const target = e.target as HTMLElement;
         if (
-          document.getElementById("panel-transitions")?.hidden ||
-          (target &&
-            typeof target.closest === "function" &&
-            target.closest('[role="tablist"]'))
+          target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
         ) {
           return;
         }
-        // Like the Play button, the shortcut needs something to play.
-        if (!this.transitionsAvailable) return;
-        e.preventDefault();
-        if (this.playbackController.isPlaying) {
-          this.playbackController.pause();
-        } else {
-          this.playbackController.play();
+        if (e.code === "Space" || e.key === " ") {
+          // Space plays the transition preview only while the Transitions tab is shown, and never
+          // when it is pressed on a tab, where it selects that tab.
+          if (
+            document.getElementById("panel-transitions")?.hidden ||
+            (target &&
+              typeof target.closest === "function" &&
+              target.closest('[role="tablist"]'))
+          ) {
+            return;
+          }
+          // Like the Play button, the shortcut needs something to play.
+          if (!this.transitionsAvailable) return;
+          e.preventDefault();
+          if (this.playbackController.isPlaying) {
+            this.playbackController.pause();
+          } else {
+            this.playbackController.play();
+          }
         }
-      }
-    });
+      },
+      { signal: this.listeners.signal },
+    );
 
     this.continueCheckbox.onchange = () => {
       this.playbackController.setContinue(this.continueCheckbox.checked);
@@ -247,6 +403,12 @@ export class ControlPanel extends EventEmitter {
     if (this.deleteTransitionButton) {
       this.deleteTransitionButton.onclick = () =>
         this.emit("delete-transition", this.selectedTransitionIndex);
+    }
+    if (this.newRuleButton) {
+      this.newRuleButton.onclick = () => {
+        if (!this.transitionsAvailable) return;
+        this.emit("new-transition");
+      };
     }
     this.exportButton.onclick = () => this.emit("export");
     this.importButton.onclick = () => {
@@ -297,13 +459,26 @@ export class ControlPanel extends EventEmitter {
       this.emit("frame-changed", parseInt(this.keyframeSelect.value, 10));
     });
 
-    const checkChange = () => this.checkPropertiesChanged();
-    this.fromVariantSelect.addEventListener("change", checkChange);
-    this.animationNameInput.addEventListener("input", checkChange);
-    this.initialDelayInput.addEventListener("input", checkChange);
-    this.durationInput.addEventListener("input", checkChange);
-    this.easingSelect.addEventListener("change", checkChange);
-    this.interruptTypeSelect.addEventListener("change", checkChange);
+    if (this.previewFromSelect) {
+      this.previewFromSelect.addEventListener("change", () => {
+        this.emit("preview-from-changed", this.previewFromSelect!.value);
+      });
+    }
+
+    this.fromVariantSelect.addEventListener("change", () => {
+      this.checkPropertiesChanged();
+      this.emit("from-variant-changed", this.fromVariantSelect.value);
+    });
+
+    const onSettingEdited = () => {
+      this.checkPropertiesChanged();
+      this.emit("settings-draft-changed", this.getCurrentSettings());
+    };
+    this.animationNameInput.addEventListener("input", onSettingEdited);
+    this.initialDelayInput.addEventListener("input", onSettingEdited);
+    this.durationInput.addEventListener("input", onSettingEdited);
+    this.easingSelect.addEventListener("change", onSettingEdited);
+    this.interruptTypeSelect.addEventListener("change", onSettingEdited);
   }
 
   private setupPlaybackListeners() {
@@ -318,9 +493,8 @@ export class ControlPanel extends EventEmitter {
     this.playbackController.on("stop", (...args: unknown[]) => {
       const stopIndex = args[0] as number | undefined;
       this.setPlayButtonState(false);
-      if (stopIndex !== undefined) {
+      if (stopIndex !== undefined && !this.playbackController.isPairMode?.()) {
         this.keyframeSelect.value = String(stopIndex);
-        // We might want to update UI but usually stop comes with frame update which handles it
         this.emit("playback-stopped", stopIndex);
       }
     });
@@ -328,20 +502,23 @@ export class ControlPanel extends EventEmitter {
 
   /**
    * Updates the panel with the settings from the selected variant.
-   * Disables save/discard buttons initially.
-   * @param variant The variant to display settings for.
+   * Disables save/discard buttons initially (unless starting a new-rule draft).
    */
   public setVariant(
     variant: Variant | undefined,
     allVariants: Variant[] = [],
     selectedTransitionIndex: number | string = 0,
+    preferredPreviewFrom?: string,
   ) {
-    this.variantNameDisplay.textContent = variant ? variant.name : "N/A";
+    this.allVariants = allVariants;
+    this.currentVariantName = variant ? variant.name : "";
+    this.timelineDirty = false;
+    this.hideUnsavedGuard();
 
     this.fromVariantSelect.innerHTML =
       '<option value="*">* (Any Origin)</option>';
     allVariants.forEach((v) => {
-      if (v.name !== (variant ? variant.name : "")) {
+      if (v.name !== this.currentVariantName) {
         const option = document.createElement("option");
         option.value = v.name;
         option.textContent = v.name;
@@ -349,52 +526,28 @@ export class ControlPanel extends EventEmitter {
       }
     });
 
-    if (
-      !variant ||
-      !variant.animation ||
-      (!variant.animation.spec &&
-        !variant.animation.default_spec &&
-        (!variant.animation.transitions ||
-          variant.animation.transitions.length === 0))
-    ) {
+    this.populatePreviewFromSelect(variant, allVariants, preferredPreviewFrom);
+
+    if (!variant) {
       this.currentTransitions = [];
+      this.selectedTransitionIndex = 0;
       if (this.transitionSelect) {
         this.transitionSelect.innerHTML = "";
       }
-      if (this.deleteTransitionButton) {
-        this.deleteTransitionButton.disabled = true;
-      }
-      this.initialSettings = {
-        fromVariant: "*",
-        animationName: "Default",
-        initialDelay: 0,
-        duration: 0.3,
-        easing: "Linear",
-        interruptType: "None",
-      };
+      this.initialSettings = { ...DEFAULT_TRANSITION_SETTINGS };
       this.updateInputs(this.initialSettings);
+      this.dirty = false;
       this.saveButton.disabled = true;
       this.discardButton.disabled = true;
+      if (this.unsavedIndicator) this.unsavedIndicator.hidden = true;
+      this.updateDeleteButtonState();
+      this.updateRouteBadge();
+      this.updateWildcardPreviewRow();
       this.enforceTransitionAvailability();
       return;
     }
 
-    if (
-      variant.animation.transitions &&
-      variant.animation.transitions.length > 0
-    ) {
-      this.currentTransitions = variant.animation.transitions;
-    } else {
-      this.currentTransitions = [
-        {
-          from: "*",
-          to: variant.name,
-          name: "Default",
-          spec: variant.animation.spec || variant.animation.default_spec,
-          timelines: {},
-        },
-      ];
-    }
+    this.currentTransitions = normalizeVariantTransitions(variant);
 
     const transitionSelect = this.transitionSelect;
     if (transitionSelect) {
@@ -402,115 +555,151 @@ export class ControlPanel extends EventEmitter {
       this.currentTransitions.forEach((t, idx) => {
         const option = document.createElement("option");
         option.value = String(idx);
-        const fromStr = t.from || "*";
-        const nameStr = t.name || "Default";
-        option.textContent = `${fromStr} → ${variant.name} : ${nameStr}`;
+        option.textContent = formatTransitionRuleLabel(t, variant.name);
         transitionSelect.appendChild(option);
       });
       const newOption = document.createElement("option");
       newOption.value = "NEW";
-      newOption.textContent = "+ Create New Transition...";
+      newOption.textContent = "+ New Rule...";
       transitionSelect.appendChild(newOption);
-
-      let targetIdx = 0;
-      if (typeof selectedTransitionIndex === "number") {
-        if (
-          selectedTransitionIndex >= 0 &&
-          selectedTransitionIndex < this.currentTransitions.length
-        ) {
-          targetIdx = selectedTransitionIndex;
-        }
-        this.selectedTransitionIndex = targetIdx;
-        transitionSelect.value = String(targetIdx);
-        this.loadTransitionAtIndex(targetIdx);
-      } else if (selectedTransitionIndex === "NEW") {
-        transitionSelect.value = "NEW";
-        this.handleTransitionSelectChange();
-      }
-    } else {
-      this.loadTransitionAtIndex(
-        typeof selectedTransitionIndex === "number" &&
-          selectedTransitionIndex >= 0 &&
-          selectedTransitionIndex < this.currentTransitions.length
-          ? selectedTransitionIndex
-          : 0,
-      );
     }
+
+    if (selectedTransitionIndex === "NEW") {
+      this.startNewTransitionDraft();
+      return;
+    }
+
+    const targetIdx =
+      typeof selectedTransitionIndex === "number" &&
+      selectedTransitionIndex >= 0 &&
+      selectedTransitionIndex < this.currentTransitions.length
+        ? selectedTransitionIndex
+        : 0;
+    this.selectedTransitionIndex = targetIdx;
+    if (transitionSelect) {
+      transitionSelect.value = String(targetIdx);
+    }
+    this.loadTransitionAtIndex(targetIdx);
+  }
+
+  private populatePreviewFromSelect(
+    variant: Variant | undefined,
+    allVariants: Variant[],
+    preferredPreviewFrom?: string,
+  ) {
+    if (!this.previewFromSelect) return;
+    this.previewFromSelect.innerHTML = "";
+    const toName = variant ? variant.name : "";
+    const otherVariants = allVariants.filter((v) => v.name !== toName);
+    otherVariants.forEach((v) => {
+      const opt = document.createElement("option");
+      opt.value = v.name;
+      opt.textContent = v.name;
+      this.previewFromSelect!.appendChild(opt);
+    });
+    if (otherVariants.length > 0) {
+      const toIndex = allVariants.findIndex((v) => v.name === toName);
+      const resolvedIdx = resolvePreviewFromIndex(
+        allVariants,
+        toIndex >= 0 ? toIndex : 0,
+        "*",
+        preferredPreviewFrom,
+      );
+      const resolvedName = allVariants[resolvedIdx]?.name;
+      if (resolvedName && otherVariants.some((v) => v.name === resolvedName)) {
+        this.previewFromSelect.value = resolvedName;
+      } else {
+        this.previewFromSelect.value = otherVariants[0].name;
+      }
+    }
+  }
+
+  /** Sets the active preview start variant for wildcard (`*`) rules. */
+  public setPreviewFromVariant(variantName: string) {
+    if (!this.previewFromSelect) return;
+    const exists = Array.from(this.previewFromSelect.options).some(
+      (opt) => opt.value === variantName,
+    );
+    if (exists) {
+      this.previewFromSelect.value = variantName;
+    }
+  }
+
+  /** Returns the selected preview start variant for wildcard (`*`) rules. */
+  public getPreviewFromVariant(): string {
+    return this.previewFromSelect?.value || "";
+  }
+
+  /** Enters draft mode for creating a new transition rule on the active To variant. */
+  public startNewTransitionDraft(defaultFrom?: string, defaultName?: string) {
+    this.selectedTransitionIndex = -1;
+    if (this.transitionSelect) {
+      this.transitionSelect.value = "NEW";
+    }
+    const chosenFrom =
+      defaultFrom &&
+      Array.from(this.fromVariantSelect.options).some(
+        (opt) => opt.value === defaultFrom,
+      )
+        ? defaultFrom
+        : "*";
+    const chosenName = defaultName || "NewTransition";
+    this.initialSettings = {
+      fromVariant: chosenFrom,
+      animationName: chosenName,
+      initialDelay: 0,
+      duration: 0.3,
+      easing: "Linear",
+      interruptType: "None",
+    };
+    this.updateInputs(this.initialSettings);
+    this.dirty = true;
+    this.saveButton.disabled = false;
+    this.discardButton.disabled = false;
+    if (this.unsavedIndicator) {
+      this.unsavedIndicator.hidden = !this.transitionsAvailable;
+    }
+    this.updateDeleteButtonState();
+    this.updateRouteBadge();
+    this.updateWildcardPreviewRow();
+    this.enforceTransitionAvailability();
   }
 
   private loadTransitionAtIndex(idx: number) {
     const matchingTrans = this.currentTransitions[idx];
-    let fromVariant = "*";
-    let animationName = "Default";
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let specToUse: any = undefined;
-
-    if (matchingTrans) {
-      fromVariant = matchingTrans.from || "*";
-      animationName = matchingTrans.name || "Default";
-      specToUse = matchingTrans.spec;
-    }
-
-    let delay = 0;
-    let duration = 0;
-    let easing = "Linear";
-    let interruptType = "None";
-
-    if (specToUse) {
-      delay =
-        (specToUse.initial_delay?.secs || 0) +
-        (specToUse.initial_delay?.nanos || 0) / 1e9;
-      if (specToUse.animation && specToUse.animation.Smooth) {
-        const d = specToUse.animation.Smooth.duration;
-        duration = (d.secs || 0) + (d.nanos || 0) / 1e9;
-        easing = specToUse.animation.Smooth.easing;
-      }
-      interruptType = specToUse.interrupt_type || "None";
-    }
-
-    this.initialSettings = {
-      fromVariant: fromVariant,
-      animationName: animationName,
-      initialDelay: delay,
-      duration: duration,
-      easing: easing,
-      interruptType: interruptType,
-    };
+    this.initialSettings = extractSettingsFromTransition(matchingTrans);
 
     this.updateInputs(this.initialSettings);
+    this.timelineDirty = false;
+    this.dirty = false;
     this.saveButton.disabled = true;
     this.discardButton.disabled = true;
-    if (this.deleteTransitionButton) {
-      this.deleteTransitionButton.disabled =
-        this.currentTransitions.length <= 1;
+    if (this.unsavedIndicator) {
+      this.unsavedIndicator.hidden = true;
     }
+    this.updateDeleteButtonState();
+    this.updateRouteBadge();
+    this.updateWildcardPreviewRow();
     this.enforceTransitionAvailability();
   }
 
   private handleTransitionSelectChange() {
     if (!this.transitionSelect) return;
     if (this.transitionSelect.value === "NEW") {
-      this.selectedTransitionIndex = -1;
-      this.initialSettings = {
-        fromVariant: "*",
-        animationName: "NewTransition",
-        initialDelay: 0,
-        duration: 0.3,
-        easing: "Linear",
-        interruptType: "None",
-      };
-      this.updateInputs(this.initialSettings);
-      this.saveButton.disabled = false;
-      this.discardButton.disabled = false;
-      if (this.deleteTransitionButton) {
-        this.deleteTransitionButton.disabled = true;
-      }
-      this.enforceTransitionAvailability();
-    } else {
-      const idx = parseInt(this.transitionSelect.value, 10);
-      this.selectedTransitionIndex = idx;
-      this.loadTransitionAtIndex(idx);
+      this.emit("new-transition");
+      return;
+    }
+    const idx = parseInt(this.transitionSelect.value, 10);
+    if (!Number.isNaN(idx)) {
       this.emit("transition-selected", idx);
+    }
+  }
+
+  /** Restores the Rule dropdown visually (used when an unsaved guard cancels a switch). */
+  public syncSelectedTransitionUI(index: number) {
+    this.selectedTransitionIndex = index;
+    if (this.transitionSelect) {
+      this.transitionSelect.value = index < 0 ? "NEW" : String(index);
     }
   }
 
@@ -518,11 +707,33 @@ export class ControlPanel extends EventEmitter {
     return this.selectedTransitionIndex;
   }
 
+  /** Marks whether timeline/keyframe edits are dirty relative to the saved rule. */
+  public setTimelineDirty(dirty: boolean) {
+    this.timelineDirty = dirty;
+    this.checkPropertiesChanged();
+  }
+
+  /** Returns whether there are unsaved changes across settings or custom keyframes. */
+  public hasUnsavedChanges(): boolean {
+    return this.dirty;
+  }
+
   /**
    * Updates the input fields with the provided settings.
    * @param settings The animation settings to display.
    */
   public updateInputs(settings: AnimationSettings) {
+    if (
+      settings.fromVariant &&
+      !Array.from(this.fromVariantSelect.options).some(
+        (opt) => opt.value === settings.fromVariant,
+      )
+    ) {
+      const missingOpt = document.createElement("option");
+      missingOpt.value = settings.fromVariant;
+      missingOpt.textContent = `${settings.fromVariant} (missing)`;
+      this.fromVariantSelect.appendChild(missingOpt);
+    }
     this.fromVariantSelect.value = settings.fromVariant;
     this.animationNameInput.value = settings.animationName;
     this.initialDelayInput.value = settings.initialDelay.toFixed(2);
@@ -547,38 +758,86 @@ export class ControlPanel extends EventEmitter {
   }
 
   /**
-   * Checks if the current settings differ from the saved settings and updates button states.
+   * Checks if the current settings or timeline keyframes differ from saved state and updates
+   * the unified Save/Discard controls and unsaved-changes pill.
    */
   public checkPropertiesChanged() {
     const current = this.getCurrentSettings();
     const initial = this.initialSettings;
 
-    const changed =
-      current.fromVariant !== initial.fromVariant ||
-      current.animationName !== initial.animationName ||
-      Math.abs(current.initialDelay - initial.initialDelay) > 0.0001 ||
-      Math.abs(current.duration - initial.duration) > 0.0001 ||
-      current.easing !== initial.easing ||
-      current.interruptType !== initial.interruptType;
+    const currentDelay = Number.isFinite(current.initialDelay)
+      ? current.initialDelay
+      : initial.initialDelay;
+    const currentDuration = Number.isFinite(current.duration)
+      ? current.duration
+      : initial.duration;
 
-    this.saveButton.disabled = !changed;
-    this.discardButton.disabled = !changed;
+    const formChanged = !areSettingsEqual(
+      {
+        ...current,
+        initialDelay: currentDelay,
+        duration: currentDuration,
+      },
+      initial,
+    );
+
+    const isDirty =
+      formChanged || this.timelineDirty || this.selectedTransitionIndex < 0;
+    this.dirty = isDirty;
+
+    this.saveButton.disabled = !isDirty;
+    this.discardButton.disabled = !isDirty;
+    if (this.unsavedIndicator) {
+      this.unsavedIndicator.hidden = !isDirty || !this.transitionsAvailable;
+    }
+    this.updateRouteBadge();
+    this.updateWildcardPreviewRow();
     this.enforceTransitionAvailability();
   }
 
+  private updateRouteBadge() {
+    if (!this.transitionRouteBadge) return;
+    const fromVal = this.fromVariantSelect.value || "*";
+    const toVal = this.currentVariantName || "—";
+    this.transitionRouteBadge.textContent = `${fromVal} → ${toVal}`;
+    this.transitionRouteBadge.title = `Transition rule: ${fromVal} → ${toVal}`;
+  }
+
+  private updateWildcardPreviewRow() {
+    if (!this.wildcardPreviewRow) return;
+    const isWildcard = this.fromVariantSelect.value === "*";
+    const hasAlternatives = this.allVariants.length > 1;
+    this.wildcardPreviewRow.hidden =
+      !isWildcard || !hasAlternatives || !this.transitionsAvailable;
+  }
+
+  private updateDeleteButtonState() {
+    if (!this.deleteTransitionButton) return;
+    const isNew = this.selectedTransitionIndex < 0;
+    const isLastRule = this.currentTransitions.length <= 1;
+    this.deleteTransitionButton.disabled = isNew || isLastRule;
+    if (isNew) {
+      this.deleteTransitionButton.title =
+        "Unsaved rule — click Discard to cancel creating it.";
+    } else if (isLastRule) {
+      this.deleteTransitionButton.title =
+        "Each variant keeps at least one transition rule.";
+    } else {
+      this.deleteTransitionButton.title = "Delete this transition rule";
+    }
+  }
+
   /**
-   * Updates the keyframe selection dropdown.
+   * Updates the target ("To") variant selector dropdown.
    * @param variants The list of available variants.
    * @param currentIndex The index of the currently selected variant.
    */
   public updateKeyframeSelector(variants: Variant[], currentIndex: number) {
-    const { keyframeTimes } = DataMapper.calculateKeyframeData(variants);
     this.keyframeSelect.innerHTML = "";
-    keyframeTimes.forEach((keyframe: KeyframeTime) => {
-      if (keyframe.isLoop) return;
+    variants.forEach((variant, index) => {
       const option = document.createElement("option");
-      option.value = String(keyframe.index);
-      option.textContent = keyframe.name;
+      option.value = String(index);
+      option.textContent = variant.name;
       this.keyframeSelect.appendChild(option);
     });
     this.keyframeSelect.value = String(currentIndex);
@@ -651,18 +910,19 @@ export class ControlPanel extends EventEmitter {
 
   /**
    * Tells the panel whether the selection on the canvas is one that the transition editor can
-   * work on: exactly one layer that belongs to a component or a component set.
-   *
-   * When it is not, every control that needs such a selection is switched off, and a hint says
-   * what to select. Switched off: Play (and its Space shortcut), Export, Import, Reset, the
-   * variant selector, the Animation Properties fields with Save, Discard and Delete, and, as
-   * blocks, the timeline and the keyframe and section panels. Controls that do not depend on the
-   * selection stay on: the preview frame buttons, Continue, Throttle and the developer tools.
+   * work on: exactly one layer that belongs to a component or a component set. Controls that need
+   * a component are disabled and the timeline/properties blocks are marked `inert` while invalid;
+   * the Motion tab stays untouched.
    */
-  public setTransitionSelection(state: TransitionSelectionState) {
+  public setTransitionSelection(
+    state: TransitionSelectionState,
+    customHint?: string,
+  ) {
     this.transitionsAvailable = state.valid;
     if (this.transitionHint) {
-      this.transitionHint.textContent = transitionSelectionHint(state);
+      this.transitionHint.textContent = state.valid
+        ? ""
+        : customHint || transitionSelectionHint(state);
       this.transitionHint.hidden = state.valid;
     }
     for (const id of [
@@ -684,12 +944,15 @@ export class ControlPanel extends EventEmitter {
       }
       // The buttons of the properties form follow the form again.
       this.checkPropertiesChanged();
-      if (this.deleteTransitionButton) {
-        this.deleteTransitionButton.disabled =
-          this.selectedTransitionIndex < 0 ||
-          this.currentTransitions.length <= 1;
-      }
+      this.updateDeleteButtonState();
     } else {
+      this.hideUnsavedGuard();
+      if (this.unsavedIndicator) {
+        this.unsavedIndicator.hidden = true;
+      }
+      if (this.wildcardPreviewRow) {
+        this.wildcardPreviewRow.hidden = true;
+      }
       this.enforceTransitionAvailability();
     }
   }
@@ -699,7 +962,11 @@ export class ControlPanel extends EventEmitter {
     HTMLButtonElement | HTMLInputElement | HTMLSelectElement
   > {
     const controls: Array<
-      HTMLButtonElement | HTMLInputElement | HTMLSelectElement | undefined
+      | HTMLButtonElement
+      | HTMLInputElement
+      | HTMLSelectElement
+      | null
+      | undefined
     > = [
       this.playButton,
       this.exportButton,
@@ -708,6 +975,8 @@ export class ControlPanel extends EventEmitter {
       this.keyframeSelect,
       this.transitionSelect,
       this.fromVariantSelect,
+      this.previewFromSelect,
+      this.newRuleButton,
       this.animationNameInput,
       this.initialDelayInput,
       this.durationInput,

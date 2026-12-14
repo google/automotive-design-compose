@@ -46,7 +46,7 @@ describe("ControlPanel", () => {
       easing: document.createElement("select"),
       "interrupt-type": document.createElement("select"),
       "continue-checkbox": document.createElement("input"),
-      "variant-name-display": document.createElement("div"),
+      "transition-route-badge": document.createElement("span"),
       "throttle-updates-checkbox": document.createElement("input"),
       "transition-select": document.createElement("select"),
       "delete-transition-button": document.createElement("button"),
@@ -91,6 +91,7 @@ describe("ControlPanel", () => {
   });
 
   afterEach(() => {
+    controlPanel.dispose();
     jest.clearAllMocks();
   });
 
@@ -171,8 +172,8 @@ describe("ControlPanel", () => {
     expect((mockElements["interrupt-type"] as HTMLSelectElement).value).toBe(
       "Finish",
     );
-    expect(mockElements["variant-name-display"].textContent).toBe(
-      "Test Variant",
+    expect(mockElements["transition-route-badge"].textContent).toBe(
+      "* → Test Variant",
     );
   });
 
@@ -401,6 +402,7 @@ describe("ControlPanel", () => {
     panel.on("check-motion", checkSpy);
 
     mockElements["check-motion-button"].click();
+    panel.dispose();
 
     expect(checkSpy).toHaveBeenCalledTimes(1);
   });
@@ -419,8 +421,30 @@ describe("ControlPanel", () => {
     );
 
     panel.setMotionStatus("");
+    panel.dispose();
     expect(mockElements["motion-status"].textContent).toBe("");
     expect(mockElements["motion-status"].title).toBe("");
+  });
+
+  it("should emit only from-variant-changed when From changes without double-emitting settings-draft-changed", () => {
+    const variants = [
+      { name: "Gear=P", animation: null },
+      { name: "Gear=D", animation: null },
+    ];
+    controlPanel.setVariant(variants[1], variants, 0);
+
+    const fromSpy = jest.fn();
+    const draftSpy = jest.fn();
+    controlPanel.on("from-variant-changed", fromSpy);
+    controlPanel.on("settings-draft-changed", draftSpy);
+
+    const fromSelect = mockElements["from-variant"] as HTMLSelectElement;
+    fromSelect.value = "Gear=P";
+    fromSelect.dispatchEvent(new Event("change"));
+
+    expect(fromSpy).toHaveBeenCalledTimes(1);
+    expect(fromSpy).toHaveBeenCalledWith("Gear=P");
+    expect(draftSpy).not.toHaveBeenCalled();
   });
 
   it("should mark the play button while playing, for its icon", () => {

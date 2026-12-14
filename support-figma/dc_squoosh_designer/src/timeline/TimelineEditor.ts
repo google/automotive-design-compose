@@ -18,7 +18,7 @@ import "./styles.css";
 import { AnimationData, Node, Timeline, Keyframe } from "./types";
 import { NodeTreeView } from "./NodeTreeView";
 import { TimelineGridView } from "./TimelineGridView";
-import { getAnimationSegment } from "./utils";
+import { getAnimationSegment, resolveVariantActiveDuration } from "./utils";
 import { TimelineHeaderView } from "./TimelineHeaderView";
 import { EventEmitter } from "./EventEmitter";
 import { PlaybackController } from "./PlaybackController";
@@ -583,19 +583,9 @@ export class TimelineEditor {
                     const segmentStart = keyframeTimes[i];
                     const segmentEnd = keyframeTimes[i + 1];
 
-                    const anim = this.playbackController.getVariant(
-                      segmentEnd.index,
-                    ).animation;
-                    let duration = 0;
-                    if (
-                      anim &&
-                      anim.spec &&
-                      anim.spec.animation &&
-                      anim.spec.animation.Smooth
-                    ) {
-                      const d = anim.spec.animation.Smooth.duration;
-                      duration = (d.secs || 0) + (d.nanos || 0) / 1e9;
-                    }
+                    const duration = resolveVariantActiveDuration(
+                      this.playbackController.getVariant(segmentEnd.index),
+                    );
 
                     const delayDuration =
                       segmentEnd.time - segmentStart.time - duration;
@@ -751,7 +741,7 @@ export class TimelineEditor {
     this.container.innerHTML = `
       <div class="timeline-editor">
         <div class="node-tree-container">
-          <div class="node-tree-header"></div>
+          <div class="node-tree-header">Layers &amp; Properties</div>
           <div class="node-tree"></div>
         </div>
         <div class="timeline-content">

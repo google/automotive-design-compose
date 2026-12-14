@@ -119,6 +119,8 @@ export function registerUITests(
 
     runner.it('should update input fields when updateInputs is called', () => {
         const settings = {
+            fromVariant: '*',
+            animationName: 'Default',
             initialDelay: 2.5,
             duration: 1.2,
             easing: 'EaseIn',
@@ -138,7 +140,7 @@ export function registerUITests(
 
     runner.it('should enable save button when input changes', () => {
          // Reset state
-         controlPanel.updateInputs({ initialDelay: 0, duration: 0, easing: 'Linear', interruptType: 'None' });
+         controlPanel.updateInputs({ fromVariant: '*', animationName: 'Default', initialDelay: 0, duration: 0, easing: 'Linear', interruptType: 'None' });
          // eslint-disable-next-line @typescript-eslint/no-explicit-any
          controlPanel.setVariant({ name: 'Test', animation: { spec: {} } } as any);
 
@@ -240,7 +242,7 @@ export function registerUITests(
                               propertiesPanel.updateAnimationSectionProperties(timeline.id, startKf.position, endKf.position);
 
                               const panel = document.getElementById("animation-section-properties");
-                              if (!panel || panel.style.display === "none") {
+                              if (!panel || panel.hidden || panel.style.display === "none") {
                                    throw new Error(`Section panel not visible for ${node.name}.${timeline.property} segment ${i}`);
                               }
 

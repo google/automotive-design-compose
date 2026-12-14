@@ -16,7 +16,7 @@
 
 import { AnimationData, Node, Keyframe } from "./types";
 import { EventEmitter } from "./EventEmitter";
-import { getAnimationSegment } from "./utils";
+import { getAnimationSegment, resolveVariantActiveDuration } from "./utils";
 
 /**
  * Renders the timeline grid, including keyframes, tracks, and current time indicator.
@@ -237,18 +237,9 @@ export class TimelineGridView {
         const segmentEndTime = endKeyframe.time;
         const segmentDuration = segmentEndTime - segmentStartTime;
 
-        const toIndex = endKeyframe.index;
-        const anim = this.playbackController.getVariant(toIndex).animation;
-        let duration = 0;
-        if (
-          anim &&
-          anim.spec &&
-          anim.spec.animation &&
-          anim.spec.animation.Smooth
-        ) {
-          const d = anim.spec.animation.Smooth.duration;
-          duration = (d.secs || 0) + (d.nanos || 0) / 1e9;
-        }
+        const duration = resolveVariantActiveDuration(
+          this.playbackController.getVariant(endKeyframe.index),
+        );
 
         const segmentDelay = segmentDuration - duration;
 
@@ -495,19 +486,9 @@ export class TimelineGridView {
         const segmentStart = keyframeTimes[i];
         const segmentEnd = keyframeTimes[i + 1];
 
-        const anim = this.playbackController.getVariant(
-          segmentEnd.index,
-        ).animation;
-        let duration = 0;
-        if (
-          anim &&
-          anim.spec &&
-          anim.spec.animation &&
-          anim.spec.animation.Smooth
-        ) {
-          const d = anim.spec.animation.Smooth.duration;
-          duration = (d.secs || 0) + (d.nanos || 0) / 1e9;
-        }
+        const duration = resolveVariantActiveDuration(
+          this.playbackController.getVariant(segmentEnd.index),
+        );
 
         const delayDuration = segmentEnd.time - segmentStart.time - duration;
 
@@ -632,19 +613,9 @@ export class TimelineGridView {
                   const segmentEndTime = endKeyframe.time;
                   const segmentDuration = segmentEndTime - segmentStartTime;
 
-                  const toIndex = endKeyframe.index;
-                  const anim =
-                    this.playbackController.getVariant(toIndex).animation;
-                  let duration = 0;
-                  if (
-                    anim &&
-                    anim.spec &&
-                    anim.spec.animation &&
-                    anim.spec.animation.Smooth
-                  ) {
-                    const d = anim.spec.animation.Smooth.duration;
-                    duration = (d.secs || 0) + (d.nanos || 0) / 1e9;
-                  }
+                  const duration = resolveVariantActiveDuration(
+                    this.playbackController.getVariant(endKeyframe.index),
+                  );
 
                   const segmentDelay = segmentDuration - duration;
 

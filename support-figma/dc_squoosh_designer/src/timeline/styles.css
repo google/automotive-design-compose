@@ -42,6 +42,14 @@
 
 .node-tree-header {
   height: 28px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--figma-color-text-secondary, #666);
   background-color: var(--figma-color-bg-secondary, #f5f5f5);
   border-bottom: 1px solid var(--figma-color-border, #e5e5e5);
   flex-shrink: 0;

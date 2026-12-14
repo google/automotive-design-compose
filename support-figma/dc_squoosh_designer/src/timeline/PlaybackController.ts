@@ -36,6 +36,7 @@ interface PlaybackControllerOptions {
   animationData: AnimationData;
   serializedVariants: SerializedNode[];
   variants: Variant[];
+  pairMode?: boolean;
 }
 
 /**
@@ -61,12 +62,14 @@ export class PlaybackController extends EventEmitter {
   private serializedVariants: SerializedNode[];
   private variants: Variant[];
   private keyframeTimes: KeyframeTime[] = [];
+  private pairMode: boolean = false;
 
   constructor(options: PlaybackControllerOptions) {
     super();
     this.animationData = options.animationData;
     this.serializedVariants = options.serializedVariants;
     this.variants = options.variants;
+    this.pairMode = options.pairMode === true;
     this.calculateKeyframeData();
   }
 
@@ -105,6 +108,9 @@ export class PlaybackController extends EventEmitter {
    */
   public play() {
     if (this.isPlaying) return;
+    if (this.pairMode && this.currentTime >= this.totalTime - 0.0005) {
+      this.currentTime = 0;
+    }
     this.isPlaying = true;
     this.lastTimestamp = null; // Reset for deltaTime calculation
     this.emit("play");
@@ -152,6 +158,9 @@ export class PlaybackController extends EventEmitter {
     this.animationData = options.animationData;
     this.serializedVariants = options.serializedVariants;
     this.variants = options.variants;
+    if (options.pairMode !== undefined) {
+      this.pairMode = options.pairMode;
+    }
     this.calculateKeyframeData();
   }
 
@@ -176,6 +185,27 @@ export class PlaybackController extends EventEmitter {
    */
   public getVariants() {
     return this.variants;
+  }
+
+  /**
+   * Returns all current serialized variants.
+   */
+  public getSerializedVariants() {
+    return this.serializedVariants;
+  }
+
+  /**
+   * Returns total duration in seconds of the active timeline.
+   */
+  public getTotalTime() {
+    return this.totalTime;
+  }
+
+  /**
+   * Returns whether this controller is operating in focused single-pair mode.
+   */
+  public isPairMode() {
+    return this.pairMode;
   }
 
   /**
@@ -220,7 +250,7 @@ export class PlaybackController extends EventEmitter {
 
       // If we've passed the stop time on this tick, stop exactly at it.
       if (this.currentTime >= stopTime) {
-        if (stopTime === this.totalTime) {
+        if (stopTime === this.totalTime && !this.pairMode) {
           this.currentTime = 0; // Reset to beginning
         } else {
           this.currentTime = stopTime;
@@ -248,9 +278,9 @@ export class PlaybackController extends EventEmitter {
   }
 
   private calculateKeyframeData() {
-    const { keyframeTimes, totalTime } = DataMapper.calculateKeyframeData(
-      this.variants,
-    );
+    const { keyframeTimes, totalTime } = this.pairMode
+      ? DataMapper.calculatePairKeyframeData(this.variants)
+      : DataMapper.calculateKeyframeData(this.variants);
     this.keyframeTimes = keyframeTimes;
     this.totalTime = totalTime;
   }
@@ -390,6 +420,18 @@ export class PlaybackController extends EventEmitter {
           break;
         case "EaseInOut":
           nodeEasing = Easing.easeInOutQuad;
+          break;
+        case "EaseInCubic":
+          nodeEasing = Easing.easeInCubic;
+          break;
+        case "EaseOutCubic":
+          nodeEasing = Easing.easeOutCubic;
+          break;
+        case "EaseInOutCubic":
+          nodeEasing = Easing.easeInOutCubic;
+          break;
+        case "Instant":
+          nodeEasing = (t: number) => (t >= 1 ? 1 : 0);
           break;
       }
     }

@@ -15,7 +15,7 @@
  */
 
 import { Node, Timeline, Keyframe, Variant, KeyframeTime, SerializedNode, AnimationNode } from "../timeline/types";
-import { getAnimationSegment } from "../timeline/utils";
+import { getAnimationSegment, resolveVariantSpec } from "../timeline/utils";
 import { rgbToHex, interpolateColor, decomposeMatrix } from "./common";
 
 // Easing functions
@@ -179,8 +179,9 @@ export class InterpolationService {
             const variantIndex = keyframeTimes[segment.endIndex].index;
             if (variantIndex < variants.length) {
                 const targetVariant = variants[variantIndex];
-                if (targetVariant?.animation?.spec?.animation?.Smooth?.easing) {
-                    easingToUse = targetVariant.animation.spec.animation.Smooth.easing as EasingType;
+                const resolvedSpec = resolveVariantSpec(targetVariant?.animation, targetVariant?.name);
+                if (resolvedSpec?.animation?.Smooth?.easing) {
+                    easingToUse = resolvedSpec.animation.Smooth.easing as EasingType;
                 }
             }
         }

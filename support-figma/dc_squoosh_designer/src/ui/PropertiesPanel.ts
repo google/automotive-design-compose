@@ -17,9 +17,8 @@
 import { TimelineEditor } from "../timeline/TimelineEditor";
 import { PlaybackController } from "../timeline/PlaybackController";
 import { Keyframe, Timeline, Node, Variant } from "../timeline/types";
-import { getAnimationSegment } from "../timeline/utils";
+import { getAnimationSegment, resolveVariantSpec } from "../timeline/utils";
 import { interpolateColor } from "../utils/common";
-import { DataMapper } from "../services/DataMapper";
 import { serializeKeyframes } from "../timeline/serialization";
 import { PropertyElementBuilder, applyEasing } from "./properties/PropertyElementBuilder";
 
@@ -31,6 +30,9 @@ export class PropertiesPanel {
   private timelineEditor: TimelineEditor;
   private playbackController: PlaybackController;
   private currentVariants: Variant[] = [];
+  private onDraftKeyframesChanged:
+    | ((timelineId: string, serialized: string | null) => void)
+    | null = null;
   
   // Elements
   private removeKeyframeButton: HTMLButtonElement;
@@ -55,9 +57,17 @@ export class PropertiesPanel {
     end: number;
   } | null = null;
 
-  constructor(timelineEditor: TimelineEditor, playbackController: PlaybackController) {
+  constructor(
+    timelineEditor: TimelineEditor,
+    playbackController: PlaybackController,
+    onDraftKeyframesChanged?: (
+      timelineId: string,
+      serialized: string | null,
+    ) => void,
+  ) {
     this.timelineEditor = timelineEditor;
     this.playbackController = playbackController;
+    this.onDraftKeyframesChanged = onDraftKeyframesChanged ?? null;
 
     this.removeKeyframeButton = document.getElementById(
       "remove-keyframe-button",
@@ -74,8 +84,9 @@ export class PropertiesPanel {
     this.sectionEasingSelect = document.getElementById(
       "section-easing",
     ) as HTMLSelectElement;
-    
+
     this.setupEventListeners();
+    this.resetKeyframePropertiesPanel();
   }
 
   /**
@@ -96,7 +107,7 @@ export class PropertiesPanel {
         this.selectedKeyframeInfo.keyframeId,
       );
       if (findResult) {
-        this.saveCustomKeyframeData(
+        this.stageCustomKeyframeDraft(
           findResult.timeline.id,
           findResult.keyframe.id,
         );
@@ -127,10 +138,8 @@ export class PropertiesPanel {
           const { timeline, keyframe } = findResult;
           const keyframePosition = keyframe.position; // Capture position before removal
           this.timelineEditor.emit("keyframe:remove", selectedKeyframeId);
-          // Hide the panel after removing the keyframe
-          document.getElementById("single-keyframe-properties")!.style.display =
-            "none";
-          this.saveCustomKeyframeData(timeline.id, undefined, keyframePosition); // Pass position
+          this.resetKeyframePropertiesPanel();
+          this.stageCustomKeyframeDraft(timeline.id, undefined, keyframePosition); // Pass position
         }
       }
     };
@@ -152,7 +161,7 @@ export class PropertiesPanel {
             if (keyframe.locked) return; // Skip locked keyframes
             const keyframePosition = keyframe.position; // Capture position before removal
             this.timelineEditor.emit("keyframe:remove", keyframe.id);
-            this.saveCustomKeyframeData(
+            this.stageCustomKeyframeDraft(
               timeline.id,
               undefined,
               keyframePosition,
@@ -160,8 +169,7 @@ export class PropertiesPanel {
           }
         });
 
-        // Hide the panel after removing the keyframes
-        document.getElementById("multi-keyframes-list")!.style.display = "none";
+        this.resetKeyframePropertiesPanel();
       }
     };
 
@@ -183,7 +191,7 @@ export class PropertiesPanel {
         const { keyframe, timeline } = findResult;
         keyframe.value = parseFloat(keyframeValueInput.value);
         this.timelineEditor.setData(data);
-        this.saveCustomKeyframeData(timeline.id, keyframe.id);
+        this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
         this.playbackController.seek(this.playbackController.currentTime);
       }
     });
@@ -206,7 +214,7 @@ export class PropertiesPanel {
         const { keyframe, timeline } = findResult;
         keyframe.value = keyframeColorInput.value;
         this.timelineEditor.setData(data);
-        this.saveCustomKeyframeData(timeline.id, keyframe.id);
+        this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
         this.playbackController.seek(this.playbackController.currentTime);
       }
     });
@@ -231,7 +239,7 @@ export class PropertiesPanel {
             ? "Inherit"
             : this.sectionEasingSelect.value;
         this.timelineEditor.setData(data);
-        this.saveCustomKeyframeData(timelineData.id);
+        this.stageCustomKeyframeDraft(timelineData.id);
         this.timelineEditor.setData(data);
         // Re-run the update to refresh the UI, including the gradient preview
         this.updateAnimationSectionProperties(
@@ -281,7 +289,7 @@ export class PropertiesPanel {
             }
             keyframe.value = JSON.stringify(stops);
             this.timelineEditor.setData(data);
-            this.saveCustomKeyframeData(timeline.id, keyframe.id);
+            this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
             PropertyElementBuilder.buildGradientEditor(gradientEditor, keyframe); // Rebuild UI to update preview
             this.playbackController.seek(this.playbackController.currentTime);
           }
@@ -312,7 +320,7 @@ export class PropertiesPanel {
           );
           keyframe.value = JSON.stringify(stops);
           this.timelineEditor.setData(data);
-          this.saveCustomKeyframeData(timeline.id, keyframe.id);
+          this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
           PropertyElementBuilder.buildGradientEditor(gradientEditor, keyframe); // Rebuild UI
           this.playbackController.seek(this.playbackController.currentTime);
         }
@@ -345,7 +353,7 @@ export class PropertiesPanel {
             stops.splice(index, 1);
             keyframe.value = JSON.stringify(stops);
             this.timelineEditor.setData(data);
-            this.saveCustomKeyframeData(timeline.id, keyframe.id);
+            this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
             PropertyElementBuilder.buildGradientEditor(gradientEditor, keyframe); // Rebuild UI
             this.playbackController.seek(this.playbackController.currentTime);
           }
@@ -398,7 +406,7 @@ export class PropertiesPanel {
             innerRadius,
           });
           this.timelineEditor.setData(data);
-          this.saveCustomKeyframeData(timeline.id, keyframe.id);
+          this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
           this.playbackController.seek(this.playbackController.currentTime);
         }
       }
@@ -452,7 +460,7 @@ export class PropertiesPanel {
           );
           keyframe.value = [tl, tr, br, bl];
           this.timelineEditor.setData(data);
-          this.saveCustomKeyframeData(timeline.id, keyframe.id);
+          this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
           this.playbackController.seek(this.playbackController.currentTime);
         }
       }
@@ -542,15 +550,29 @@ export class PropertiesPanel {
   }
 
   /**
-   * Hides the keyframe properties panel.
+   * Resets the right inspector card to its calm empty state when nothing is selected on the timeline.
    */
   public resetKeyframePropertiesPanel() {
-    document.getElementById("single-keyframe-properties")!.style.display =
-      "none";
-    document.getElementById("multi-keyframes-list")!.style.display = "none";
-    document.getElementById("animation-section-properties")!.style.display =
-      "none";
-    this.removeKeyframeButton.disabled = true;
+    this.selectedKeyframeInfo = null;
+    this.selectedSectionInfo = null;
+    const kfPanel = document.getElementById("keyframe-properties");
+    if (kfPanel) kfPanel.hidden = false;
+    const title = document.getElementById("keyframe-panel-title");
+    if (title) title.textContent = "Keyframe / Segment";
+    const emptyState = document.getElementById("keyframe-empty-state");
+    if (emptyState) emptyState.hidden = false;
+    const single = document.getElementById("single-keyframe-properties");
+    if (single) single.hidden = true;
+    const multi = document.getElementById("multi-keyframes-list");
+    if (multi) multi.hidden = true;
+    const section = document.getElementById("animation-section-properties");
+    if (section) section.hidden = true;
+    if (this.removeAllKeyframesButton) {
+      this.removeAllKeyframesButton.hidden = true;
+    }
+    if (this.removeKeyframeButton) {
+      this.removeKeyframeButton.disabled = true;
+    }
   }
 
   /**
@@ -565,9 +587,8 @@ export class PropertiesPanel {
     end: number,
   ) {
     this.selectedSectionInfo = { timelineId, start, end };
-    document.getElementById("keyframe-properties")!.style.display = "none";
-    document.getElementById("animation-section-properties")!.style.display =
-      "block";
+    document.getElementById("keyframe-properties")!.hidden = true;
+    document.getElementById("animation-section-properties")!.hidden = false;
 
     const data = this.timelineEditor.getData();
     if (!data) return;
@@ -772,22 +793,26 @@ export class PropertiesPanel {
       if (segment) {
         const animSourceVariantIndex = keyframeTimes[segment.endIndex].index;
         const animSourceVariant = this.currentVariants[animSourceVariantIndex];
+        const resolvedSpec = resolveVariantSpec(
+          animSourceVariant?.animation,
+          animSourceVariant?.name,
+        );
         const easing =
-          animSourceVariant?.animation?.spec?.animation?.Smooth?.easing ||
-          "Linear";
+          resolvedSpec?.animation?.Smooth?.easing || "Linear";
         this.sectionEasingSelect.value = easing;
       }
       this.sectionEasingSelect.disabled = true;
     } else {
-      // For property timelines, use the existing logic
+      // For property timelines, use the active controller's keyframe times and duration.
       const timelineData = this.findTimelineData(timelineId);
       if (timelineData) {
-        const { keyframeTimes, totalTime } = DataMapper.calculateKeyframeData(this.currentVariants);
+        const activeKeyframeTimes = this.playbackController.getKeyframeTimes();
+        const totalTime = data.duration || this.playbackController.getTotalTime() || 1;
 
-        const isStartAVariantKeyframeBoundary = keyframeTimes.some(
+        const isStartAVariantKeyframeBoundary = activeKeyframeTimes.some(
           (kt) => Math.abs(kt.time / totalTime - start) < 0.0001,
         );
-        const isEndAVariantKeyframeBoundary = keyframeTimes.some(
+        const isEndAVariantKeyframeBoundary = activeKeyframeTimes.some(
           (kt) => Math.abs(kt.time / totalTime - end) < 0.0001,
         );
 
@@ -837,18 +862,18 @@ export class PropertiesPanel {
    * @param keyframes The list of selected keyframes.
    */
   public updateMultiKeyframeProperties(keyframes: Keyframe[]) {
-    document.getElementById("keyframe-properties")!.style.display = "block";
+    document.getElementById("keyframe-properties")!.hidden = false;
+    const emptyState = document.getElementById("keyframe-empty-state");
+    if (emptyState) emptyState.hidden = true;
     document.getElementById("keyframe-panel-title")!.textContent =
       "Selected Keyframes";
-    document.getElementById("single-keyframe-properties")!.style.display =
-      "none";
-    document.getElementById("animation-section-properties")!.style.display =
-      "none";
+    document.getElementById("single-keyframe-properties")!.hidden = true;
+    document.getElementById("animation-section-properties")!.hidden = true;
     const multiKeyframesList = document.getElementById("multi-keyframes-list")!;
-    multiKeyframesList.style.display = "block";
+    multiKeyframesList.hidden = false;
     multiKeyframesList.innerHTML = "";
     this.removeKeyframeButton.disabled = true; // Disable remove button for multiple selections
-    this.removeAllKeyframesButton.style.display = "block";
+    this.removeAllKeyframesButton.hidden = false;
     const ul = document.createElement("ul");
     ul.style.listStyle = "none";
     ul.style.padding = "0";
@@ -901,14 +926,17 @@ export class PropertiesPanel {
    */
   public updateKeyframeProperties(keyframe: Keyframe) {
     this.selectedSectionInfo = null;
-    document.getElementById("keyframe-properties")!.style.display = "block";
+    document.getElementById("keyframe-properties")!.hidden = false;
+    const emptyState = document.getElementById("keyframe-empty-state");
+    if (emptyState) emptyState.hidden = true;
     document.getElementById("keyframe-panel-title")!.textContent =
       "Keyframe Properties";
-    document.getElementById("single-keyframe-properties")!.style.display =
-      "block";
-    document.getElementById("multi-keyframes-list")!.style.display = "none";
-    document.getElementById("animation-section-properties")!.style.display =
-      "none";
+    document.getElementById("single-keyframe-properties")!.hidden = false;
+    document.getElementById("multi-keyframes-list")!.hidden = true;
+    if (this.removeAllKeyframesButton) {
+      this.removeAllKeyframesButton.hidden = true;
+    }
+    document.getElementById("animation-section-properties")!.hidden = true;
 
     this.selectedKeyframeInfo = null; // Reset
     const data = this.timelineEditor.getData();
@@ -1035,10 +1063,16 @@ export class PropertiesPanel {
           
           checkbox.addEventListener("change", () => {
               const selectedKeyframeId = this.timelineEditor.getSelectedKeyframeId();
-              if (findResult && selectedKeyframeId) {
-                  findResult.keyframe.value = checkbox.checked;
-                  this.timelineEditor.setData(data);
-                  this.saveCustomKeyframeData(findResult.timeline.id, findResult.keyframe.id);
+              const currentData = this.timelineEditor.getData();
+              if (!selectedKeyframeId || !currentData) return;
+              const currentResult = this.playbackController.findKeyframeAndTimelineData(
+                  currentData.nodes,
+                  selectedKeyframeId,
+              );
+              if (currentResult) {
+                  currentResult.keyframe.value = checkbox.checked;
+                  this.timelineEditor.setData(currentData);
+                  this.stageCustomKeyframeDraft(currentResult.timeline.id, currentResult.keyframe.id);
                   this.playbackController.seek(this.playbackController.currentTime);
               }
           });
@@ -1398,12 +1432,13 @@ export class PropertiesPanel {
   }
 
   /**
-   * Saves changes to a custom keyframe back to the Figma variant data.
+   * Stages changes to a custom keyframe or section easing into the active in-memory draft.
+   * Nothing is written to Figma until the user explicitly clicks Save.
    * @param timelineId The ID of the timeline.
    * @param changedKeyframeId Optional ID of the changed keyframe.
    * @param removedKeyframePosition Optional position of a removed keyframe.
    */
-  public saveCustomKeyframeData(
+  public stageCustomKeyframeDraft(
     timelineId: string,
     changedKeyframeId?: string,
     removedKeyframePosition?: number,
@@ -1429,7 +1464,7 @@ export class PropertiesPanel {
     } else if (this.selectedSectionInfo) {
       targetPosition = this.selectedSectionInfo.start;
     } else {
-      return; // No specific keyframe or section selected/changed
+      targetPosition = 0.5;
     }
 
     const segment = getAnimationSegment(
@@ -1443,16 +1478,18 @@ export class PropertiesPanel {
       return;
     }
 
-    const endingVariantKeyframe = timelineData.keyframes.find(
-      (kf) => kf.locked && Math.abs(kf.position - segment.endPos) < 0.001,
-    );
+    const endingVariantKeyframe =
+      timelineData.keyframes.find(
+        (kf) => kf.locked && Math.abs(kf.position - segment.endPos) < 0.001,
+      ) ||
+      timelineData.keyframes.find(
+        (kf) => Math.abs(kf.position - segment.endPos) < 0.001,
+      );
 
     if (!endingVariantKeyframe) {
       console.warn("Ending variant keyframe not found in timeline data.");
       return;
     }
-
-    const endingVariantName = keyframeTimes[segment.endIndex].name;
 
     // Collect all *unlocked* keyframes within this segment
     const customKeyframesInSegment = timelineData.keyframes
@@ -1482,63 +1519,21 @@ export class PropertiesPanel {
       targetEasing,
     );
 
-    // Update the local state of currentVariants immediately.
-    const endingVariantIndex = this.currentVariants.findIndex(
-      (v) => v.name === endingVariantName,
-    );
-    if (endingVariantIndex !== -1) {
-      const targetVariant = this.currentVariants[endingVariantIndex];
-      if (!targetVariant.animation) {
-        targetVariant.animation = { customKeyframeData: {} };
-      }
-      if (!targetVariant.animation.customKeyframeData) {
-        targetVariant.animation.customKeyframeData = {};
-      }
-      targetVariant.animation.customKeyframeData[timelineId] =
-        serializedCustomKeyframes;
-    } else {
-      console.error("Could not find ending variant in currentVariants");
-    }
-
-    // Update the data field of the ending variant keyframe
+    // Update the in-memory data field on the ending variant keyframe for immediate preview scrubbing
     if (!endingVariantKeyframe.data) {
       endingVariantKeyframe.data = {};
     }
-    endingVariantKeyframe.data.keyframes = serializedCustomKeyframes; // Store as string
-    // Send message to backend to save this data
-    parent.postMessage(
-      {
-        pluginMessage: {
-          type: "save-custom-keyframes",
-          timelineId: timelineId,
-          endingVariantName: endingVariantName,
-          serializedKeyframes: serializedCustomKeyframes,
-        },
-      },
-      "*",
-    );
+    endingVariantKeyframe.data.keyframes = serializedCustomKeyframes;
+
+    this.onDraftKeyframesChanged?.(timelineId, serializedCustomKeyframes);
   }
 
   /**
-   * Deletes a custom timeline and its keyframes from the variant data.
+   * Stages deletion of a custom timeline into the active in-memory draft.
+   * Persists to Figma strictly when the user clicks Save.
    * @param timelineId The ID of the timeline to delete.
    */
-  public deleteCustomTimeline(timelineId: string) {
-      // Remove from currentVariants locally to keep state consistent
-      this.currentVariants.forEach(variant => {
-          if (variant.animation && variant.animation.customKeyframeData) {
-              delete variant.animation.customKeyframeData[timelineId];
-          }
-      });
-      // Send message to backend
-      parent.postMessage(
-          {
-            pluginMessage: {
-              type: "delete-custom-timeline",
-              timelineId: timelineId,
-            },
-          },
-          "*",
-      );
+  public stageCustomTimelineDeletion(timelineId: string) {
+    this.onDraftKeyframesChanged?.(timelineId, null);
   }
 }

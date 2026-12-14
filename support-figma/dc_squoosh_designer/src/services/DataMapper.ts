@@ -31,11 +31,11 @@ import {
   AnimatedNode,
 } from "../timeline/types";
 import {
-  rgbToHex,
   decomposeMatrix,
   invertMatrix,
   multiplyMatrix,
 } from "../utils/common";
+import { getNodePropertyValue } from "../utils/nodeProperty";
 import { deserializeKeyframes } from "../timeline/serialization";
 import {
   durationToSeconds,
@@ -57,6 +57,19 @@ const ANIMATABLE_NODE_PROPS = [
   "bottomRightRadius",
   "arcData",
   "strokeWeight",
+  "strokeTopWeight",
+  "strokeRightWeight",
+  "strokeBottomWeight",
+  "strokeLeftWeight",
+  "strokeWeights",
+  "textColor",
+  "fontSize",
+  "fontWeight",
+  "letterSpacing",
+  "boxShadow",
+  "textShadow",
+  "shaderFallbackColor",
+  "meterData",
 ] as const;
 
 function valuesDiffer(a: unknown, b: unknown): boolean {
@@ -206,21 +219,19 @@ export class DataMapper {
         }
       }
 
-      if (value !== undefined) {
-        const keyframeId = kt.isLoop
-          ? `${nodeId}-${propName}-loop`
-          : `${nodeId}-${propName}-${vIndex}`;
-        const keyframe: Keyframe = {
-          id: keyframeId,
-          position: kt.time / totalTime,
-          value: value,
-          locked: true,
-          isMissing: isMissing,
-          easing: "Inherit",
-        };
+      const keyframeId = kt.isLoop
+        ? `${nodeId}-${propName}-loop`
+        : `${nodeId}-${propName}-${vIndex}`;
+      const keyframe: Keyframe = {
+        id: keyframeId,
+        position: kt.time / totalTime,
+        value: value,
+        locked: true,
+        isMissing: isMissing,
+        easing: "Inherit",
+      };
 
-        timeline.keyframes.push(keyframe);
-      }
+      timeline.keyframes.push(keyframe);
     });
   }
 
@@ -345,12 +356,13 @@ export class DataMapper {
 
     const allNodes = flattenNodes([rootNode]);
     const isPairMode = options.pairCustomKeyframes !== undefined;
+    const variantCount = serializedVariants.length;
 
     allNodes.forEach((node) => {
       const properties: {
         [key: string]: (number | string | boolean | undefined)[];
       } = {};
-      const nodePresence: boolean[] = [];
+      const nodePresence: boolean[] = new Array(variantCount).fill(false);
 
       serializedVariants.forEach((variant: SerializedNode, vIndex) => {
         const variantNodesMap = new Map();
@@ -365,9 +377,32 @@ export class DataMapper {
         if (figmaNode) {
           nodePresence[vIndex] = true;
           ANIMATABLE_NODE_PROPS.forEach((p) => {
-            if (!properties[p]) properties[p] = [];
-            properties[p][vIndex] = this.getNodePropertyValue(figmaNode, p);
+            const val = this.getNodePropertyValue(figmaNode, p);
+            if (val !== undefined) {
+              if (!properties[p]) {
+                properties[p] = new Array(variantCount).fill(undefined);
+              }
+              properties[p][vIndex] = val;
+            }
           });
+
+          if (
+            figmaNode.shaderUniforms &&
+            typeof figmaNode.shaderUniforms === "object"
+          ) {
+            for (const uniformName of Object.keys(
+              figmaNode.shaderUniforms as Record<string, unknown>,
+            )) {
+              const p = `shaderUniform.${uniformName}`;
+              const val = this.getNodePropertyValue(figmaNode, p);
+              if (val !== undefined) {
+                if (!properties[p]) {
+                  properties[p] = new Array(variantCount).fill(undefined);
+                }
+                properties[p][vIndex] = val;
+              }
+            }
+          }
 
           if (figmaNode.fills && Array.isArray(figmaNode.fills)) {
             (figmaNode.fills as any[]).forEach((_fill: unknown, i: number) => {
@@ -377,13 +412,16 @@ export class DataMapper {
                 `fills.${i}.gradient.positions`,
                 `fills.${i}.gradient.stops`,
                 `fills.${i}.gradient.opacity`,
+                `fills.${i}.imageTransform`,
                 `fills.${i}.opacity`,
                 `fills.${i}.arc`,
               ];
               fillProps.forEach((p) => {
                 const val = this.getNodePropertyValue(figmaNode, p);
                 if (val !== 0 && val !== undefined) {
-                  if (!properties[p]) properties[p] = [];
+                  if (!properties[p]) {
+                    properties[p] = new Array(variantCount).fill(undefined);
+                  }
                   properties[p][vIndex] = val;
                 }
               });
@@ -396,12 +434,16 @@ export class DataMapper {
                 const strokeProps = [
                   `strokes.${i}.solid`,
                   `strokes.${i}.opacity`,
+                  `strokes.${i}.gradient.stops`,
+                  `strokes.${i}.gradient.positions`,
                   `strokes.${i}.arc`,
                 ];
                 strokeProps.forEach((p) => {
                   const val = this.getNodePropertyValue(figmaNode, p);
                   if (val !== 0 && val !== undefined) {
-                    if (!properties[p]) properties[p] = [];
+                    if (!properties[p]) {
+                      properties[p] = new Array(variantCount).fill(undefined);
+                    }
                     properties[p][vIndex] = val;
                   }
                 });
@@ -678,121 +720,7 @@ export class DataMapper {
     propertyName: string,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ): any {
-    if (!node) return 0;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = node as any;
-    switch (propertyName) {
-      case "x":
-        return n.relativeLeft;
-      case "y":
-        return n.relativeTop;
-      case "rotation":
-        return n.decomposedTransform.angle;
-      case "width":
-        return node.width;
-      case "height":
-        return node.height;
-      case "opacity":
-        return node.opacity !== undefined ? node.opacity : 1;
-      case "topLeftRadius":
-        return node.topLeftRadius !== undefined
-          ? node.topLeftRadius
-          : typeof node.cornerRadius === "number"
-            ? node.cornerRadius
-            : 0;
-      case "topRightRadius":
-        return node.topRightRadius !== undefined
-          ? node.topRightRadius
-          : typeof node.cornerRadius === "number"
-            ? node.cornerRadius
-            : 0;
-      case "bottomLeftRadius":
-        return node.bottomLeftRadius !== undefined
-          ? node.bottomLeftRadius
-          : typeof node.cornerRadius === "number"
-            ? node.cornerRadius
-            : 0;
-      case "bottomRightRadius":
-        return node.bottomRightRadius !== undefined
-          ? node.bottomRightRadius
-          : typeof node.cornerRadius === "number"
-            ? node.cornerRadius
-            : 0;
-      case "arcData":
-        return node.arcData ? node.arcData : undefined;
-      default: {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const nodeAny = node as any;
-        if (propertyName.startsWith("fills.")) {
-          const parts = propertyName.split(".");
-          const index = parseInt(parts[1], 10);
-          const fill = nodeAny.fills && nodeAny.fills[index];
-          if (fill) {
-            const fillProp = parts.slice(2).join(".");
-            if (fillProp === "solid") {
-              if (fill.color) {
-                return rgbToHex(
-                  Math.round(fill.color.r * 255),
-                  Math.round(fill.color.g * 255),
-                  Math.round(fill.color.b * 255),
-                );
-              }
-              return undefined;
-            } else if (fillProp === "solid.opacity") {
-              return fill.opacity !== undefined ? fill.opacity : 1;
-            } else if (fillProp === "gradient.positions") {
-              return fill.gradientHandlePositions;
-            } else if (fillProp === "gradient.stops") {
-              return fill.gradientStops && Array.isArray(fill.gradientStops)
-                ? (fill.gradientStops.map(
-                    (stop: {
-                      position: number;
-                      color: { r: number; g: number; b: number };
-                    }) => {
-                      if (stop.color) {
-                        return {
-                          position: stop.position,
-                          color: rgbToHex(
-                            Math.round(stop.color.r * 255),
-                            Math.round(stop.color.g * 255),
-                            Math.round(stop.color.b * 255),
-                          ),
-                        };
-                      }
-                      return stop;
-                    },
-                  ) as unknown)
-                : undefined;
-            } else if (fillProp === "gradient.opacity") {
-              return fill.opacity !== undefined ? fill.opacity : 1;
-            } else if (fillProp === "arc") {
-              return fill.arcData;
-            }
-          }
-        }
-        if (propertyName.startsWith("strokes.")) {
-          const parts = propertyName.split(".");
-          const index = parseInt(parts[1], 10);
-          const stroke = nodeAny.strokes && nodeAny.strokes[index];
-          if (stroke) {
-            const strokeProp = parts.slice(2).join(".");
-            if (strokeProp === "solid") {
-              if (stroke.color) {
-                return rgbToHex(
-                  Math.round(stroke.color.r * 255),
-                  Math.round(stroke.color.g * 255),
-                  Math.round(stroke.color.b * 255),
-                );
-              }
-              return undefined;
-            } else if (strokeProp === "opacity") {
-              return stroke.opacity !== undefined ? stroke.opacity : 1;
-            }
-          }
-        }
-        return 0;
-      }
-    }
+    return getNodePropertyValue(node, propertyName);
   }
 
   /**

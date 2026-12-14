@@ -645,7 +645,12 @@ export class PlaybackController extends EventEmitter {
           const currentRot =
             props.rotation !== undefined
               ? props.rotation
-              : startRot + (endRot - startRot) * easedValue;
+              : (InterpolationService.interpolate(
+                  startRot,
+                  endRot,
+                  easedValue,
+                  "rotation",
+                ) as number);
 
           // Calculate New TopLeft from Interpolated Center
           const currentRotRad = degreesToRadians(-currentRot);

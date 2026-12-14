@@ -15,8 +15,27 @@
  */
 
 import { serializeKeyframes, deserializeKeyframes } from '../../src/timeline/serialization';
+import { serializeNode } from '../../src/plugin/serialize';
+import { updateFigmaPreview } from '../../src/plugin/preview';
 
 describe('serialization', () => {
+    const globalWithFigma = global as unknown as { figma?: unknown };
+    let originalFigma: unknown;
+    let hadFigma = false;
+
+    beforeEach(() => {
+        hadFigma = 'figma' in globalWithFigma;
+        originalFigma = globalWithFigma.figma;
+    });
+
+    afterEach(() => {
+        if (hadFigma) {
+            globalWithFigma.figma = originalFigma;
+        } else {
+            delete globalWithFigma.figma;
+        }
+    });
+
     it('serializes and deserializes keyframes correctly', () => {
         const keyframes = [
             { fraction: 0, value: 100, easing: 'Linear' as const },
@@ -45,5 +64,152 @@ describe('serialization', () => {
         expect(deserialized.keyframes[0].value).toBe(100);
         expect(deserialized.keyframes[1].value).toEqual({x: 10, y: 20});
         expect(deserialized.keyframes[2].value).toBe('test');
+    });
+
+    it('serializes and deserializes new parity keyframe types (strokeWeights, shadows, transform, meterData)', () => {
+        const keyframes = [
+            { fraction: 0, value: { top: 1, right: 2, bottom: 3, left: 4 }, easing: 'Linear' as const },
+            { fraction: 0.5, value: [{ offsetX: 2, offsetY: 4, blurRadius: 6, spreadRadius: 1, color: '#ff000080', inset: false }], easing: 'EaseIn' as const },
+            { fraction: 0.75, value: [[1, 0, 10], [0, 1, 20]], easing: 'EaseOut' as const },
+            { fraction: 1, value: { value: 0.5, startAngle: -150, endAngle: -390, cornerRadius: 4, discrete: false, discreteValue: 20 }, easing: 'Linear' as const },
+        ];
+        const serialized = serializeKeyframes(keyframes, 'Linear');
+        const deserialized = deserializeKeyframes(serialized);
+        expect(deserialized.keyframes).toEqual(keyframes);
+    });
+
+    it('serializeNode extracts individual stroke weights, typography, effects, imageTransform, shader, and meterData', () => {
+        const mixedSymbol = Symbol('mixed');
+        (global as unknown as { figma: unknown }).figma = { mixed: mixedSymbol };
+
+        const pluginData: Record<string, string> = {
+            squoosh_shader_fallback_color: '#11223380',
+            squoosh_shader_uniforms: JSON.stringify({ time: 1.5, tint: '#ff0000' }),
+            squoosh_meter_data: JSON.stringify({
+                value: 0.5,
+                startAngle: 0,
+                endAngle: 180,
+                cornerRadius: 4,
+                discrete: false,
+                discreteValue: 10,
+            }),
+        };
+
+        const mockTextNode = {
+            id: '10:1',
+            name: 'Label',
+            type: 'TEXT',
+            x: 10,
+            y: 20,
+            fontSize: 24,
+            fontWeight: 700,
+            letterSpacing: { value: 1.5, unit: 'PIXELS' },
+            fills: [{ type: 'SOLID', visible: true, color: { r: 1, g: 0, b: 0 }, opacity: 0.5 }],
+            strokes: [],
+            strokeWeight: 2,
+            strokeTopWeight: 1,
+            strokeRightWeight: 2,
+            strokeBottomWeight: 3,
+            strokeLeftWeight: 4,
+            effects: [
+                {
+                    type: 'DROP_SHADOW',
+                    visible: true,
+                    color: { r: 0, g: 0, b: 0, a: 0.5 },
+                    offset: { x: 2, y: 4 },
+                    radius: 8,
+                    spread: 0,
+                },
+            ],
+            getPluginData: (k: string) => pluginData[k] ?? '',
+        };
+
+        const serialized = serializeNode(mockTextNode as unknown as SceneNode);
+        expect(serialized.strokeWeights).toEqual({ top: 1, right: 2, bottom: 3, left: 4 });
+        expect(serialized.fontSize).toBe(24);
+        expect(serialized.fontWeight).toBe(700);
+        expect(serialized.letterSpacing).toEqual({ value: 1.5, unit: 'PIXELS' });
+        expect(serialized.textColor).toBe('#ff000080');
+        expect(serialized.textShadow).toEqual({
+            offsetX: 2,
+            offsetY: 4,
+            blurRadius: 8,
+            spreadRadius: 0,
+            color: '#00000080',
+            inset: false,
+        });
+        expect(serialized.shaderFallbackColor).toBe('#11223380');
+        expect(serialized.shaderUniforms).toEqual({ time: 1.5, tint: '#ff0000' });
+        expect(serialized.meterData?.endAngle).toBe(180);
+    });
+
+    it('updateFigmaPreview preserves gradient stop alpha and applies strokeWeights, imageTransform, and shadows', async () => {
+        const mockChild: Record<string, unknown> = {
+            id: '2:1',
+            name: 'Card',
+            type: 'RECTANGLE',
+            fills: [
+                {
+                    type: 'GRADIENT_LINEAR',
+                    gradientStops: [
+                        { position: 0, color: { r: 0, g: 0, b: 0, a: 1 } },
+                        { position: 1, color: { r: 1, g: 1, b: 1, a: 1 } },
+                    ],
+                },
+                {
+                    type: 'IMAGE',
+                    imageTransform: [[1, 0, 0], [0, 1, 0]],
+                },
+            ],
+            strokes: [],
+            strokeTopWeight: 1,
+            strokeRightWeight: 1,
+            strokeBottomWeight: 1,
+            strokeLeftWeight: 1,
+            effects: [],
+        };
+        const mockRoot = {
+            id: '1:1',
+            name: 'Root',
+            type: 'FRAME',
+            children: [mockChild],
+        };
+        (global as unknown as { figma: unknown }).figma = {
+            getNodeByIdAsync: jest.fn().mockResolvedValue(mockRoot),
+        };
+
+        await updateFigmaPreview('1:1', [
+            {
+                nodeName: 'Card',
+                props: {
+                    'fills.0.gradient.stops': [
+                        { position: 0, color: '#ff000080' },
+                        { position: 1, color: '#0000ff00' },
+                    ],
+                    'fills.1.imageTransform': [[1, 0, 15], [0, 1, 25]],
+                    strokeWeights: { top: 2, right: 4, bottom: 6, left: 8 },
+                    boxShadow: [
+                        { offsetX: 3, offsetY: 5, blurRadius: 10, spreadRadius: 2, color: '#00ff0080', inset: true },
+                    ],
+                },
+            },
+        ]);
+
+        const fills = mockChild.fills as Array<{
+            gradientStops?: Array<{ position: number; color: { r: number; g: number; b: number; a: number } }>;
+            imageTransform?: number[][];
+        }>;
+        expect(fills[0].gradientStops![0].color.a).toBeCloseTo(128 / 255, 3);
+        expect(fills[0].gradientStops![1].color.a).toBeCloseTo(0, 3);
+        expect(fills[1].imageTransform).toEqual([[1, 0, 15], [0, 1, 25]]);
+        expect(mockChild.strokeTopWeight).toBe(2);
+        expect(mockChild.strokeRightWeight).toBe(4);
+        expect(mockChild.strokeBottomWeight).toBe(6);
+        expect(mockChild.strokeLeftWeight).toBe(8);
+        const effects = mockChild.effects as Array<{ type: string; color: { a: number }; radius: number }>;
+        expect(effects).toHaveLength(1);
+        expect(effects[0].type).toBe('INNER_SHADOW');
+        expect(effects[0].radius).toBe(10);
+        expect(effects[0].color.a).toBeCloseTo(128 / 255, 3);
     });
 });

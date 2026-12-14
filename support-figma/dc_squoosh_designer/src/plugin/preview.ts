@@ -14,16 +14,70 @@
  * limitations under the License.
  */
 
-import { AnimatedNode, AnimatedNodeProps, Paint } from "../timeline/types";
-import { EPSILON, hexToRgb } from "../utils/common";
+import {
+  AnimatedNode,
+  AnimatedNodeProps,
+  Paint,
+  ShadowValue,
+  StrokeWeights,
+} from "../timeline/types";
+import { hexToRgb, hexToRgba } from "../utils/common";
+import { toTransformMatrix } from "../utils/propertyInterpolators";
 
-type FigmaPaint = Omit<SolidPaint, "type"> | Omit<GradientPaint, "type"> | Omit<ImagePaint, "type"> | Omit<VideoPaint, "type">;
+type FigmaPaint = SolidPaint | GradientPaint | ImagePaint | VideoPaint;
+
+function toFigmaGradientStops(
+  rawStops: unknown,
+): Array<{
+  position: number;
+  color: { r: number; g: number; b: number; a: number };
+}> | null {
+  const stops = typeof rawStops === "string" ? JSON.parse(rawStops) : rawStops;
+  if (!Array.isArray(stops)) return null;
+  return stops.map(
+    (stop: { color: string; position: number; opacity?: number }) => {
+      const rgba = hexToRgba(stop.color);
+      const stopOpacity =
+        typeof stop.opacity === "number" ? stop.opacity : 1;
+      return {
+        position: typeof stop.position === "number" ? stop.position : 0,
+        color: rgba
+          ? {
+              r: rgba.r / 255,
+              g: rgba.g / 255,
+              b: rgba.b / 255,
+              a: (rgba.a / 255) * stopOpacity,
+            }
+          : { r: 0, g: 0, b: 0, a: stopOpacity },
+      };
+    },
+  );
+}
+
+function shadowToFigmaEffect(shadow: ShadowValue): DropShadowEffect | InnerShadowEffect {
+  const rgba = hexToRgba(shadow.color) ?? { r: 0, g: 0, b: 0, a: 255 };
+  return {
+    type: shadow.inset ? "INNER_SHADOW" : "DROP_SHADOW",
+    color: {
+      r: rgba.r / 255,
+      g: rgba.g / 255,
+      b: rgba.b / 255,
+      a: rgba.a / 255,
+    },
+    offset: { x: shadow.offsetX, y: shadow.offsetY },
+    radius: Math.max(0, shadow.blurRadius),
+    spread: shadow.spreadRadius ?? 0,
+    visible: true,
+    blendMode: "NORMAL",
+  };
+}
 
 export async function cloneChildren(
   original: readonly SceneNode[],
   parent: FrameNode | ComponentNode | InstanceNode,
 ) {
   for (const child of original) {
+    if (!("clone" in child)) continue;
     const newChild = child.clone();
     tagOriginalNodeId(newChild, child);
     if ("appendChild" in parent) {
@@ -195,30 +249,11 @@ export async function updateFigmaPreview(
                   fillsModified = true;
                 } else if (fillProp === "gradient.stops") {
                   try {
-                    const stops =
-                      typeof props[key as keyof AnimatedNodeProps] === "string"
-                        ? JSON.parse(props[key as keyof AnimatedNodeProps] as string)
-                        : props[key as keyof AnimatedNodeProps];
-                    if (Array.isArray(stops)) {
-                      newFills[index].gradientStops = stops.map(
-                        (stop: { color: string; position: number }) => {
-                          const color = hexToRgb(stop.color);
-                          return {
-                            position:
-                              typeof stop.position === "number"
-                                ? stop.position
-                                : 0,
-                            color: color
-                              ? {
-                                r: color.r / 255,
-                                g: color.g / 255,
-                                b: color.b / 255,
-                                a: 1,
-                              }
-                              : { r: 0, g: 0, b: 0, a: 1 }, // Fallback to black
-                          };
-                        },
-                      );
+                    const converted = toFigmaGradientStops(
+                      props[key as keyof AnimatedNodeProps],
+                    );
+                    if (converted) {
+                      newFills[index].gradientStops = converted;
                       fillsModified = true;
                     }
                   } catch (e) {
@@ -226,13 +261,28 @@ export async function updateFigmaPreview(
                   }
                 } else if (fillProp === "gradient.positions") {
                   try {
-                    newFills[index].gradientHandlePositions = JSON.parse(
-                      props[key as keyof AnimatedNodeProps] as string,
-                    );
+                    const rawPos = props[key as keyof AnimatedNodeProps];
+                    newFills[index].gradientHandlePositions =
+                      typeof rawPos === "string" ? JSON.parse(rawPos) : rawPos;
                     fillsModified = true;
                   } catch (e) {
                     console.error(
                       "Error parsing gradient positions from preview",
+                      e,
+                    );
+                  }
+                } else if (fillProp === "imageTransform") {
+                  try {
+                    const matrix = toTransformMatrix(
+                      props[key as keyof AnimatedNodeProps],
+                    );
+                    if (matrix) {
+                      newFills[index].imageTransform = matrix;
+                      fillsModified = true;
+                    }
+                  } catch (e) {
+                    console.error(
+                      "Error parsing imageTransform from preview",
                       e,
                     );
                   }
@@ -267,6 +317,30 @@ export async function updateFigmaPreview(
                 } else if (strokeProp === "opacity") {
                   newStrokes[index].opacity = props[key as keyof AnimatedNodeProps] as number;
                   strokesModified = true;
+                } else if (strokeProp === "gradient.stops") {
+                  try {
+                    const converted = toFigmaGradientStops(
+                      props[key as keyof AnimatedNodeProps],
+                    );
+                    if (converted) {
+                      newStrokes[index].gradientStops = converted;
+                      strokesModified = true;
+                    }
+                  } catch (e) {
+                    console.error("Error parsing stroke gradient stops from preview", e);
+                  }
+                } else if (strokeProp === "gradient.positions") {
+                  try {
+                    const rawPos = props[key as keyof AnimatedNodeProps];
+                    newStrokes[index].gradientHandlePositions =
+                      typeof rawPos === "string" ? JSON.parse(rawPos) : rawPos;
+                    strokesModified = true;
+                  } catch (e) {
+                    console.error(
+                      "Error parsing stroke gradient positions from preview",
+                      e,
+                    );
+                  }
                 }
               }
             }
@@ -278,6 +352,73 @@ export async function updateFigmaPreview(
 
         if (props.strokeWeight !== undefined && "strokeWeight" in node) {
           node.strokeWeight = props.strokeWeight;
+        }
+        if (props.strokeWeights && typeof props.strokeWeights === "object") {
+          const sw = props.strokeWeights as StrokeWeights;
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const n = node as any;
+          if ("strokeTopWeight" in node) n.strokeTopWeight = sw.top;
+          if ("strokeRightWeight" in node) n.strokeRightWeight = sw.right;
+          if ("strokeBottomWeight" in node) n.strokeBottomWeight = sw.bottom;
+          if ("strokeLeftWeight" in node) n.strokeLeftWeight = sw.left;
+        }
+        if (props.strokeTopWeight !== undefined && "strokeTopWeight" in node) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (node as any).strokeTopWeight = props.strokeTopWeight;
+        }
+        if (props.strokeRightWeight !== undefined && "strokeRightWeight" in node) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (node as any).strokeRightWeight = props.strokeRightWeight;
+        }
+        if (props.strokeBottomWeight !== undefined && "strokeBottomWeight" in node) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (node as any).strokeBottomWeight = props.strokeBottomWeight;
+        }
+        if (props.strokeLeftWeight !== undefined && "strokeLeftWeight" in node) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (node as any).strokeLeftWeight = props.strokeLeftWeight;
+        }
+        if (node.type === "TEXT") {
+          if (typeof props.textColor === "string") {
+            const rgba = hexToRgba(props.textColor);
+            if (rgba && Array.isArray(node.fills)) {
+              const newTextFills: Paint[] = JSON.parse(JSON.stringify(node.fills));
+              const solidIdx = newTextFills.findIndex((f) => f.type === "SOLID");
+              if (solidIdx !== -1) {
+                newTextFills[solidIdx].color = {
+                  r: rgba.r / 255,
+                  g: rgba.g / 255,
+                  b: rgba.b / 255,
+                };
+                newTextFills[solidIdx].opacity = rgba.a / 255;
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                node.fills = newTextFills as any;
+              }
+            }
+          }
+          if (typeof props.fontSize === "number" && props.fontSize > 0) {
+            node.fontSize = props.fontSize;
+          }
+          if (typeof props.letterSpacing === "number") {
+            node.letterSpacing = { value: props.letterSpacing, unit: "PIXELS" };
+          }
+        }
+        if ("effects" in node) {
+          if (Array.isArray(props.boxShadow)) {
+            const nonShadowEffects = (node.effects as readonly Effect[]).filter(
+              (ef) => ef.type !== "DROP_SHADOW" && ef.type !== "INNER_SHADOW",
+            );
+            const shadowEffects = props.boxShadow.map(shadowToFigmaEffect);
+            node.effects = [...nonShadowEffects, ...shadowEffects];
+          } else if (props.textShadow && typeof props.textShadow === "object") {
+            const nonShadowEffects = (node.effects as readonly Effect[]).filter(
+              (ef) => ef.type !== "DROP_SHADOW" && ef.type !== "INNER_SHADOW",
+            );
+            node.effects = [
+              ...nonShadowEffects,
+              shadowToFigmaEffect(props.textShadow as ShadowValue),
+            ];
+          }
         }
         if (props.arcData && node.type === "ELLIPSE" && "arcData" in node) {
           node.arcData = Object.assign({}, node.arcData, props.arcData);

@@ -17,7 +17,10 @@
 package com.android.designcompose
 
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphIntrinsics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import com.android.designcompose.definition.element.DimensionProto
 import com.android.designcompose.definition.element.DimensionRect
@@ -43,6 +46,9 @@ internal data class TextMeasureData(
     val maxLines: Int,
     val autoWidth: Boolean,
     val hyperlinkOffsetMap: HashMap<Int, String?>,
+    val annotatedText: AnnotatedString? = null,
+    val baseTextStyle: TextStyle? = null,
+    val fontResolver: FontFamily.Resolver? = null,
 ) {
     override fun hashCode(): Int {
         // Don't hash all of TextLayoutData because it's derived from style, which is

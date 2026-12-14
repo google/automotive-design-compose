@@ -43,6 +43,7 @@ import com.android.designcompose.TextMeasureData
 import com.android.designcompose.VariableState
 import com.android.designcompose.definition.element.LineHeight.LineHeightTypeCase
 import com.android.designcompose.definition.element.TextDecoration
+import com.android.designcompose.definition.modifier.TextShadow
 import com.android.designcompose.definition.view.View
 import com.android.designcompose.definition.view.ViewData
 import com.android.designcompose.definition.view.fontSizeOrNull
@@ -348,6 +349,9 @@ internal fun squooshComputeTextInfo(
             maxLines,
             v.style.isAutoWidthText(),
             hyperlinkOffsetMap,
+            annotatedText = annotatedText,
+            baseTextStyle = textStyle,
+            fontResolver = fontResolver,
         )
 
     textMeasureCache.put(
@@ -365,4 +369,67 @@ internal fun squooshComputeTextInfo(
     textHash.add(annotatedText.text)
 
     return Pair(textMeasureData, textStyle)
+}
+
+internal fun TextStyle.withAnimatedTypography(
+    fontSizeSp: Float?,
+    fontWeight: Int?,
+    letterSpacingSp: Float?,
+    textShadow: TextShadow?,
+    updateShadow: Boolean,
+    density: Float,
+    variableState: VariableState,
+): TextStyle {
+    val updatedShadow =
+        if (updateShadow) {
+            textShadow?.let { ts ->
+                val c = resolveProtoColor(ts.color, variableState)
+                Shadow(
+                    blurRadius = ts.blurRadius * density * blurFudgeFactor + 0.1f,
+                    offset = Offset(ts.offsetX * density, ts.offsetY * density),
+                    color = Color(c.r, c.g, c.b, c.a),
+                )
+            }
+        } else {
+            shadow
+        }
+    return copy(
+        fontSize = fontSizeSp?.sp ?: fontSize,
+        fontWeight = fontWeight?.let { FontWeight(it.coerceIn(1, 1000)) } ?: this.fontWeight,
+        letterSpacing = letterSpacingSp?.sp ?: letterSpacing,
+        shadow = updatedShadow,
+    )
+}
+
+internal fun TextMeasureData.withAnimatedTypography(
+    fontSizeSp: Float?,
+    fontWeight: Int?,
+    letterSpacingSp: Float?,
+    textShadow: TextShadow?,
+    updateShadow: Boolean,
+    variableState: VariableState,
+): TextMeasureData {
+    val baseStyle = baseTextStyle ?: return this
+    val annotated = annotatedText ?: return this
+    val resolver = fontResolver ?: return this
+    val updatedStyle =
+        baseStyle.withAnimatedTypography(
+            fontSizeSp = fontSizeSp,
+            fontWeight = fontWeight,
+            letterSpacingSp = letterSpacingSp,
+            textShadow = textShadow,
+            updateShadow = updateShadow,
+            density = density.density,
+            variableState = variableState,
+        )
+    val newParagraph =
+        ParagraphIntrinsics(
+            annotated.text,
+            updatedStyle,
+            annotated.spanStyles,
+            listOf(),
+            density,
+            resolver,
+        )
+    return copy(paragraph = newParagraph)
 }

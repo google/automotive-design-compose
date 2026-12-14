@@ -129,19 +129,8 @@ class SquooshVariantTransitionMatrixTest {
                 dcVersion = MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION - 1,
             )
         assertThat(noOverride).isInstanceOf(ResolvedVariantTransition.Animate::class.java)
-        val restVectorized =
-            (noOverride as ResolvedVariantTransition.Animate)
-                .transition
-                .animationSpec()
-                .vectorize(Float.VectorConverter)
-        assertThat(
-                restVectorized.getDurationNanos(
-                    Float.VectorConverter.convertToVector(0f),
-                    Float.VectorConverter.convertToVector(1f),
-                    Float.VectorConverter.convertToVector(0f),
-                )
-            )
-            .isEqualTo(700_000_000L)
+        assertThat((noOverride as ResolvedVariantTransition.Animate).transition)
+            .isEqualTo(DEFAULT_TRANSITION)
 
         // 4. Missing override & reaction falls back to DEFAULT_TRANSITION.
         val defaultResolved =
@@ -157,7 +146,7 @@ class SquooshVariantTransitionMatrixTest {
     }
 
     @Test
-    fun testV29SkipsLegacyRestFallbackWhileV28UsesIt() {
+    fun testLegacyAndV29PreserveDefaultTransitionFallbackWithoutOverride() {
         val toView = variantView("toId", "State=B")
         val fromViewWithRest =
             variantView(
@@ -167,8 +156,6 @@ class SquooshVariantTransitionMatrixTest {
             )
         val plainInstance = variantView("inst", "State=A")
 
-        // v29+: runtime skips legacy REST reaction fallback so IVI matches HAR precedence
-        // (App Callback > Importer-Resolved Override > Engine Default).
         val v29Resolved =
             VariantTransitionResolver.resolve(
                 instanceView = plainInstance,
@@ -181,7 +168,6 @@ class SquooshVariantTransitionMatrixTest {
         assertThat((v29Resolved as ResolvedVariantTransition.Animate).transition)
             .isEqualTo(DEFAULT_TRANSITION)
 
-        // Legacy v28: runtime still falls back to REST reaction when no AnimationOverride is set.
         val v28Resolved =
             VariantTransitionResolver.resolve(
                 instanceView = plainInstance,
@@ -191,19 +177,8 @@ class SquooshVariantTransitionMatrixTest {
                 customVariantTransition = null,
                 dcVersion = MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION - 1,
             )
-        val v28Vec =
-            (v28Resolved as ResolvedVariantTransition.Animate)
-                .transition
-                .animationSpec()
-                .vectorize(Float.VectorConverter)
-        assertThat(
-                v28Vec.getDurationNanos(
-                    Float.VectorConverter.convertToVector(0f),
-                    Float.VectorConverter.convertToVector(1f),
-                    Float.VectorConverter.convertToVector(0f),
-                )
-            )
-            .isEqualTo(700_000_000L)
+        assertThat((v28Resolved as ResolvedVariantTransition.Animate).transition)
+            .isEqualTo(DEFAULT_TRANSITION)
     }
 
     @Test
@@ -286,19 +261,8 @@ class SquooshVariantTransitionMatrixTest {
                 null,
                 dcVersion = MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION - 1,
             )
-        val vec =
-            (fallbackToRestLegacy as ResolvedVariantTransition.Animate)
-                .transition
-                .animationSpec()
-                .vectorize(Float.VectorConverter)
-        assertThat(
-                vec.getDurationNanos(
-                    Float.VectorConverter.convertToVector(0f),
-                    Float.VectorConverter.convertToVector(1f),
-                    Float.VectorConverter.convertToVector(0f),
-                )
-            )
-            .isEqualTo(500_000_000L)
+        assertThat((fallbackToRestLegacy as ResolvedVariantTransition.Animate).transition)
+            .isEqualTo(DEFAULT_TRANSITION)
 
         val fallbackV29 =
             VariantTransitionResolver.resolve(

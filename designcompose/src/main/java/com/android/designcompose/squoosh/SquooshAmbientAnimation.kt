@@ -31,6 +31,7 @@ import com.android.designcompose.definition.element.copy
 import com.android.designcompose.definition.element.numOrVar
 import com.android.designcompose.definition.element.strokeWeight
 import com.android.designcompose.definition.element.viewShape
+import com.android.designcompose.definition.view.Display
 import com.android.designcompose.definition.view.NodeStyle
 import com.android.designcompose.definition.view.View
 import com.android.designcompose.definition.view.ViewStyle
@@ -245,11 +246,12 @@ internal fun sampleTimelineClockNanos(
     )
 }
 
-/** Convert a protobuf [Duration] to non-negative nanoseconds. */
+/** Convert a protobuf [Duration] to non-negative nanoseconds, saturating on overflow. */
 internal fun Duration.toNonNegativeNanos(): Long {
     if (seconds < 0L || (seconds == 0L && nanos < 0)) return 0L
     val secNanos = seconds.coerceAtMost(Long.MAX_VALUE / NANOS_PER_SECOND) * NANOS_PER_SECOND
-    return (secNanos + nanos.toLong().coerceAtLeast(0L)).coerceAtLeast(0L)
+    val extraNanos = nanos.toLong().coerceAtLeast(0L)
+    return if (extraNanos > Long.MAX_VALUE - secNanos) Long.MAX_VALUE else secNanos + extraNanos
 }
 
 /**
@@ -376,8 +378,11 @@ internal object ProtoEasingEvaluator {
     }
 
     private fun evalCubicBezier(x1: Float, y1: Float, x2: Float, y2: Float, t: Float): Float {
-        if (t <= 0f) return 0f
+        if (!t.isFinite() || t <= 0f) return 0f
         if (t >= 1f) return 1f
+        if (!x1.isFinite() || !y1.isFinite() || !x2.isFinite() || !y2.isFinite()) {
+            return t.coerceIn(0f, 1f)
+        }
         val targetX = t.toDouble()
         var low = 0.0
         var high = 1.0
@@ -501,8 +506,18 @@ internal object NodeAnimationEvaluator {
         return if (evaluated.isEmpty()) {
             null
         } else {
-            val pivotX = if (animation.hasPivotX()) animation.pivotX else 0.5f
-            val pivotY = if (animation.hasPivotY()) animation.pivotY else 0.5f
+            val pivotX =
+                if (animation.hasPivotX() && animation.pivotX.isFinite()) {
+                    animation.pivotX.coerceIn(0f, 1f)
+                } else {
+                    0.5f
+                }
+            val pivotY =
+                if (animation.hasPivotY() && animation.pivotY.isFinite()) {
+                    animation.pivotY.coerceIn(0f, 1f)
+                } else {
+                    0.5f
+                }
             EvaluatedAmbientFrame(evaluated, pivotX, pivotY)
         }
     }
@@ -663,8 +678,11 @@ internal object NodeAnimationEvaluator {
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
-    private fun lerpChannel(a: Int, b: Int, t: Float): Int =
-        (a + (b - a) * t).roundToInt().coerceIn(0, 255)
+    private fun lerpChannel(a: Int, b: Int, t: Float): Int {
+        if (!t.isFinite()) return a.coerceIn(0, 255)
+        val blended = a + (b - a) * t
+        return if (blended.isFinite()) blended.roundToInt().coerceIn(0, 255) else a.coerceIn(0, 255)
+    }
 }
 
 /** Immutable snapshot of node fields mutated during ambient draw, restored via `finally`. */
@@ -691,6 +709,7 @@ internal class SquooshAmbientController {
         var animation: Animationspec.NodeAnimation,
         var isInfinite: Boolean,
         var startTimeNanos: Long? = null,
+        var pausedAtNanos: Long? = null,
         var active: Boolean = true,
     )
 
@@ -725,6 +744,7 @@ internal class SquooshAmbientController {
                 entry.animation = newAnim
                 entry.isInfinite = isInfiniteNodeAnimation(newAnim)
                 entry.startTimeNanos = null
+                entry.pausedAtNanos = null
                 entry.active = newAnim.timelinesCount > 0
                 latestFrames.remove(layoutId)
             } else {
@@ -748,6 +768,7 @@ internal class SquooshAmbientController {
             for ((layoutId, entry) in entries) {
                 entry.active = false
                 entry.startTimeNanos = null
+                entry.pausedAtNanos = null
                 if (entry.isInfinite) {
                     latestFrames.remove(layoutId)
                 } else {
@@ -766,6 +787,7 @@ internal class SquooshAmbientController {
             // Re-enable animations cleanly when Remove Animations is turned back off.
             for ((layoutId, entry) in entries) {
                 entry.startTimeNanos = null
+                entry.pausedAtNanos = null
                 entry.active = entry.animation.timelinesCount > 0
                 latestFrames.remove(layoutId)
             }
@@ -775,14 +797,30 @@ internal class SquooshAmbientController {
 
     /**
      * Advances active ambient clocks to [frameTimeNanos] and updates the draw-phase snapshot clock.
-     * Finite timelines retain their terminal frame in [latestFrames] upon completion.
+     *
+     * Nodes whose `layoutId` is in [pausedLayoutIds] (currently undergoing a variant swap) pause
+     * their ambient clock and shift `startTimeNanos` forward on resume so ambient playback resumes
+     * from its frozen phase without jumping ahead.
      */
-    fun tick(frameTimeNanos: Long): Boolean {
+    fun tick(frameTimeNanos: Long, pausedLayoutIds: Set<Int> = emptySet()): Boolean {
         if (removeAnimationsActive) return false
         var anyActive = false
         var tickedAny = false
         for ((layoutId, entry) in entries) {
             if (!entry.active) continue
+            if (layoutId in pausedLayoutIds) {
+                if (entry.pausedAtNanos == null) {
+                    entry.pausedAtNanos = frameTimeNanos
+                }
+                anyActive = true
+                continue
+            }
+            val pausedAt = entry.pausedAtNanos
+            if (pausedAt != null) {
+                val pauseDelta = (frameTimeNanos - pausedAt).coerceAtLeast(0L)
+                entry.startTimeNanos = entry.startTimeNanos?.let { it + pauseDelta }
+                entry.pausedAtNanos = null
+            }
             tickedAny = true
             val start = entry.startTimeNanos ?: frameTimeNanos.also { entry.startTimeNanos = it }
             val elapsed = (frameTimeNanos - start).coerceAtLeast(0L)
@@ -846,13 +884,45 @@ internal class SquooshAmbientController {
         node: SquooshResolvedNode,
         out: MutableMap<Int, Animationspec.NodeAnimation>,
     ) {
-        resolveOnVisibleNodeAnimation(node.style.nodeStyle)?.let { out[node.layoutId] = it }
+        val ns = node.style.nodeStyle
+        if (ns.displayType == Display.DISPLAY_NONE) return
+        val onVisible = resolveOnVisibleNodeAnimation(ns)
+        val staticallyInvisible =
+            ns.hasOpacity() &&
+                ns.opacity <= 0f &&
+                (onVisible == null ||
+                    onVisible.timelinesMap.keys.none {
+                        normalizeAmbientPropertyKey(it) == "opacity"
+                    })
+        if (staticallyInvisible) return
+        onVisible?.let { out[node.layoutId] = it }
         var child = node.firstChild
         while (child != null) {
             collectAmbientNodes(child, out)
             child = child.nextSibling
         }
     }
+}
+
+/** Returns true if any visible node in [root] has an `ON_VISIBLE` ambient timeline. */
+internal fun hasAnyOnVisibleAmbientTimeline(root: SquooshResolvedNode?): Boolean {
+    if (root == null) return false
+    val ns = root.style.nodeStyle
+    if (ns.displayType == Display.DISPLAY_NONE) return false
+    val onVisible = resolveOnVisibleNodeAnimation(ns)
+    val staticallyInvisible =
+        ns.hasOpacity() &&
+            ns.opacity <= 0f &&
+            (onVisible == null ||
+                onVisible.timelinesMap.keys.none { normalizeAmbientPropertyKey(it) == "opacity" })
+    if (staticallyInvisible) return false
+    if (onVisible != null && onVisible.timelinesCount > 0) return true
+    var child = root.firstChild
+    while (child != null) {
+        if (hasAnyOnVisibleAmbientTimeline(child)) return true
+        child = child.nextSibling
+    }
+    return false
 }
 
 /** Applies evaluated ambient property values in unscaled Figma dp space onto [node]. */
@@ -875,13 +945,12 @@ private fun applyAmbientLayout(
     val newW = values["width"]?.scalarOrNull()?.coerceAtLeast(0f)
     val newH = values["height"]?.scalarOrNull()?.coerceAtLeast(0f)
     if (newX != null || newY != null || newW != null || newH != null) {
-        node.computedLayout =
-            nextLayout.copy {
-                if (newX != null) left = newX
-                if (newY != null) top = newY
-                if (newW != null) width = newW
-                if (newH != null) height = newH
-            }
+        node.computedLayout = nextLayout.copy {
+            if (newX != null) left = newX
+            if (newY != null) top = newY
+            if (newW != null) width = newW
+            if (newH != null) height = newH
+        }
         if (newW != null || newH != null) node.overrideLayoutSize = true
     }
 }
@@ -923,48 +992,44 @@ private fun applyAmbientStyle(
 
     val currentStyle = node.style
     val currentNs = currentStyle.nodeStyle
-    node.style =
-        currentStyle.copy {
-            nodeStyle =
-                currentNs.copy {
-                    if (newOpacity != null) opacity = newOpacity
-                    if (hasTransformOverride) {
-                        val baseMatrix =
-                            (if (currentNs.hasTransform()) currentNs.transform else null)
-                                .asComposeTransform(1.0f) ?: Matrix()
-                        val cx = effectiveW * pivotX
-                        val cy = effectiveH * pivotY
-                        val pivotLocal = Matrix()
-                        pivotLocal.translate(cx + tx, cy + ty, 0f)
-                        pivotLocal.rotateZ(rotDeg)
-                        pivotLocal.scale(sx, sy, 1f)
-                        pivotLocal.translate(-cx, -cy, 0f)
-                        baseMatrix.timesAssign(pivotLocal)
-                        transform = baseMatrix.toLayoutTransform()
+    node.style = currentStyle.copy {
+        nodeStyle = currentNs.copy {
+            if (newOpacity != null) opacity = newOpacity
+            if (hasTransformOverride) {
+                val baseMatrix =
+                    (if (currentNs.hasTransform()) currentNs.transform else null)
+                        .asComposeTransform(1.0f) ?: Matrix()
+                val cx = effectiveW * pivotX
+                val cy = effectiveH * pivotY
+                val pivotLocal = Matrix()
+                pivotLocal.translate(cx + tx, cy + ty, 0f)
+                pivotLocal.rotateZ(rotDeg)
+                pivotLocal.scale(sx, sy, 1f)
+                pivotLocal.translate(-cx, -cy, 0f)
+                pivotLocal.timesAssign(baseMatrix)
+                transform = pivotLocal.toLayoutTransform()
+            }
+            if (hasFillOverrides) {
+                val updatedBgs = applyLayerUpdates(currentNs.backgroundsList, values, "fills.")
+                backgrounds.clear()
+                backgrounds.addAll(updatedBgs)
+            }
+            if (newStrokeWeight != null || hasStrokeColorOverrides) {
+                val curStroke = currentNs.stroke
+                stroke = curStroke.copy {
+                    if (newStrokeWeight != null) {
+                        strokeWeight = strokeWeight { uniform = newStrokeWeight }
                     }
-                    if (hasFillOverrides) {
-                        val updatedBgs =
-                            applyLayerUpdates(currentNs.backgroundsList, values, "fills.")
-                        backgrounds.clear()
-                        backgrounds.addAll(updatedBgs)
-                    }
-                    if (newStrokeWeight != null || hasStrokeColorOverrides) {
-                        val curStroke = currentNs.stroke
-                        stroke =
-                            curStroke.copy {
-                                if (newStrokeWeight != null) {
-                                    strokeWeight = strokeWeight { uniform = newStrokeWeight }
-                                }
-                                if (hasStrokeColorOverrides) {
-                                    val updatedStrokes =
-                                        applyLayerUpdates(curStroke.strokesList, values, "strokes.")
-                                    strokes.clear()
-                                    strokes.addAll(updatedStrokes)
-                                }
-                            }
+                    if (hasStrokeColorOverrides) {
+                        val updatedStrokes =
+                            applyLayerUpdates(curStroke.strokesList, values, "strokes.")
+                        strokes.clear()
+                        strokes.addAll(updatedStrokes)
                     }
                 }
+            }
         }
+    }
 }
 
 private fun applyAmbientShape(
@@ -991,17 +1056,16 @@ private fun applyAmbientShape(
         val startDeg = Math.toDegrees(arcValue.startingAngle.toDouble()).toFloat()
         val sweepDeg =
             Math.toDegrees((arcValue.endingAngle - arcValue.startingAngle).toDouble()).toFloat()
-        updatedShape =
-            updatedShape.copy {
-                arc = vectorArc {
-                    strokeCap = baseArc.strokeCap
-                    startAngleDegrees = startDeg
-                    sweepAngleDegrees = sweepDeg
-                    innerRadius = arcValue.innerRadius.coerceIn(0f, 1f)
-                    cornerRadius = baseArc.cornerRadius
-                    isMask = baseArc.isMask
-                }
+        updatedShape = updatedShape.copy {
+            arc = vectorArc {
+                strokeCap = baseArc.strokeCap
+                startAngleDegrees = startDeg
+                sweepAngleDegrees = sweepDeg
+                innerRadius = arcValue.innerRadius.coerceIn(0f, 1f)
+                cornerRadius = baseArc.cornerRadius
+                isMask = baseArc.isMask
             }
+        }
     }
     if (updatedShape != currentShape) {
         val containerCopy = node.view.data.container.copy { shape = updatedShape }
@@ -1010,7 +1074,7 @@ private fun applyAmbientShape(
 }
 
 private fun Animationspec.CustomKeyframeValue.scalarOrNull(): Float? =
-    if (hasScalar()) scalar else null
+    if (hasScalar() && scalar.isFinite()) scalar else null
 
 private fun applyCornerRadii(
     shape: ViewShape,
@@ -1029,17 +1093,23 @@ private fun applyCornerRadii(
     values["cornerRadius"]?.let { kv ->
         when (kv.valueCase) {
             Animationspec.CustomKeyframeValue.ValueCase.RADII -> {
-                existing[0] = kv.radii.topLeft.coerceAtLeast(0f)
-                existing[1] = kv.radii.topRight.coerceAtLeast(0f)
-                existing[2] = kv.radii.bottomRight.coerceAtLeast(0f)
-                existing[3] = kv.radii.bottomLeft.coerceAtLeast(0f)
+                if (kv.radii.topLeft.isFinite()) existing[0] = kv.radii.topLeft.coerceAtLeast(0f)
+                if (kv.radii.topRight.isFinite()) existing[1] = kv.radii.topRight.coerceAtLeast(0f)
+                if (kv.radii.bottomRight.isFinite()) {
+                    existing[2] = kv.radii.bottomRight.coerceAtLeast(0f)
+                }
+                if (kv.radii.bottomLeft.isFinite()) {
+                    existing[3] = kv.radii.bottomLeft.coerceAtLeast(0f)
+                }
             }
             Animationspec.CustomKeyframeValue.ValueCase.SCALAR -> {
-                val r = kv.scalar.coerceAtLeast(0f)
-                existing[0] = r
-                existing[1] = r
-                existing[2] = r
-                existing[3] = r
+                if (kv.scalar.isFinite()) {
+                    val r = kv.scalar.coerceAtLeast(0f)
+                    existing[0] = r
+                    existing[1] = r
+                    existing[2] = r
+                    existing[3] = r
+                }
             }
             else -> {}
         }

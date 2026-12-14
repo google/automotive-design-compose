@@ -18,6 +18,8 @@ package com.android.designcompose.squoosh
 
 import android.content.Context
 import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.util.SizeF
@@ -234,15 +236,21 @@ internal fun readAnimatorDurationScale(context: Context): Float =
     }
 
 @Composable
-internal fun rememberAnimatorDurationScale(): Float {
+internal fun rememberAnimatorDurationScale(enabled: Boolean = true): Float {
     val override = LocalAnimatorDurationScaleOverride.current
     if (override != null) return override
     val context = LocalContext.current
-    val scaleState = remember(context) { mutableFloatStateOf(readAnimatorDurationScale(context)) }
-    DisposableEffect(context) {
+    val scaleState =
+        remember(context, enabled) {
+            mutableFloatStateOf(if (enabled) readAnimatorDurationScale(context) else 1f)
+        }
+    DisposableEffect(context, enabled) {
+        if (!enabled) {
+            return@DisposableEffect onDispose {}
+        }
         val resolver = context.contentResolver
         val observer =
-            object : ContentObserver(null) {
+            object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
                     scaleState.floatValue = readAnimatorDurationScale(context)
                 }
@@ -704,7 +712,9 @@ fun SquooshRoot(
     } else {
         currentAnimations.clear()
     }
-    val animatorDurationScale = rememberAnimatorDurationScale()
+    val hasAmbientTimelines =
+        remember(presentationRoot) { hasAnyOnVisibleAmbientTimeline(presentationRoot) }
+    val animatorDurationScale = rememberAnimatorDurationScale(enabled = hasAmbientTimelines)
     ambientController.syncTree(presentationRoot, animatorDurationScale)
 
     // The presentationRoot tree doesn't have any layout values. It has to copy them all
@@ -1301,7 +1311,17 @@ private fun squooshLayoutMeasurePolicy(
                         },
                     ) { frameTimeNanos ->
                         if (ambientController.hasActiveAnimations()) {
-                            ambientController.tick(frameTimeNanos)
+                            val activeTransitionLayoutIds =
+                                if (currentAnimations.isEmpty()) {
+                                    emptySet()
+                                } else {
+                                    HashSet<Int>().apply {
+                                        for (transition in currentAnimations.values) {
+                                            addAll(transition.control.targetLayoutIds())
+                                        }
+                                    }
+                                }
+                            ambientController.tick(frameTimeNanos, activeTransitionLayoutIds)
                         }
                         val nanos = HashMap(animPlayTimeNanosState.value)
                         val animsToRemove = HashSet<Int>()

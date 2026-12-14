@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-import { AnimationData, Node, Keyframe } from "./types";
+import { AnimationData, Node, Keyframe, Timeline } from "./types";
 import { EventEmitter } from "./EventEmitter";
+import { PlaybackController } from "./PlaybackController";
 import { getAnimationSegment, resolveVariantActiveDuration } from "./utils";
 
 /**
@@ -65,7 +66,9 @@ export class TimelineGridView {
 
     this.eventEmitter.on(
       "keyframe:position-corrected",
-      (keyframeId: string, correctedPosition: number) => {
+      (...args: unknown[]) => {
+        const keyframeId = args[0] as string;
+        const correctedPosition = args[1] as number;
         const keyframeElement = this.container.querySelector(
           `[data-keyframe-id="${keyframeId}"]`,
         ) as HTMLElement;
@@ -75,7 +78,8 @@ export class TimelineGridView {
       },
     );
 
-    this.eventEmitter.on("keyframe:select_in_view", (keyframeId: string) => {
+    this.eventEmitter.on("keyframe:select_in_view", (...args: unknown[]) => {
+      const keyframeId = args[0] as string;
       this.clearAllSelections(true);
       this.selectedKeyframeIds.add(keyframeId);
       this.eventEmitter.emit("keyframe:selected", keyframeId);
@@ -87,12 +91,38 @@ export class TimelineGridView {
       if (keyframeEl) {
         const timelineEl = keyframeEl.closest(".timeline") as HTMLElement;
         if (timelineEl) {
-          timelineEl.classList.add("selected");
-          this.selectedTimeline = timelineEl;
-          this.selectedTimelineId = timelineEl.dataset.timelineId || null;
+          this.selectTimelineElement(timelineEl);
         }
       }
     });
+  }
+
+  private selectTimelineElement(timeline: HTMLElement | null): void {
+    const nextId = timeline?.dataset.timelineId ?? null;
+    if (this.selectedTimeline === timeline && this.selectedTimelineId === nextId) {
+      return;
+    }
+    this.selectedTimeline?.classList.remove("selected");
+    this.selectedTimeline = timeline;
+    this.selectedTimelineId = nextId;
+    if (timeline) {
+      timeline.classList.add("selected");
+    }
+    this.eventEmitter.emit("timeline:selected", nextId);
+  }
+
+  private getTrackRect(timeline: HTMLElement | null): DOMRect | null {
+    const kfContainer = timeline?.querySelector(
+      ".keyframe-container",
+    ) as HTMLElement | null;
+    return (kfContainer ?? timeline)?.getBoundingClientRect() ?? null;
+  }
+
+  private clientXToPosition(clientX: number, rect: DOMRect): number {
+    return Math.max(
+      0,
+      Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)),
+    );
   }
 
   private addEventListeners(): void {
@@ -140,10 +170,11 @@ export class TimelineGridView {
       const timeline = target.closest(".timeline") as HTMLElement;
       const timelineId = timeline.dataset.timelineId;
       if (timelineId && timelineId !== "variant-change") {
-        const rect = target.getBoundingClientRect();
-        const position = (event.clientX - rect.left) / rect.width;
-        const clampedPosition = Math.max(0, Math.min(1, position));
-        this.eventEmitter.emit("keyframe:add", timelineId, clampedPosition);
+        const rect = this.getTrackRect(timeline);
+        if (rect) {
+          const clampedPosition = this.clientXToPosition(event.clientX, rect);
+          this.eventEmitter.emit("keyframe:add", timelineId, clampedPosition);
+        }
       }
     }
   }
@@ -157,37 +188,27 @@ export class TimelineGridView {
       return;
     }
 
-    const timeline = target.closest(".timeline") as HTMLElement;
-    if (timeline && this.selectedTimeline !== timeline) {
-      if (this.selectedTimeline) {
-        this.selectedTimeline.classList.remove("selected");
-      }
-      timeline.classList.add("selected");
-      this.selectedTimeline = timeline;
-    }
+    const timeline = target.closest(".timeline") as HTMLElement | null;
 
     if (!isKeyframe) {
       if (!event.shiftKey) {
-        this.clearAllSelections();
+        this.clearAllSelections(Boolean(timeline));
       }
 
-      const clickedTimeline = target.closest(".timeline") as HTMLElement;
-      if (clickedTimeline) {
-        const timelineId = clickedTimeline.dataset.timelineId;
+      if (timeline) {
+        this.selectTimelineElement(timeline);
+        const timelineId = timeline.dataset.timelineId;
         if (!timelineId) return;
-
-        if (this.selectedTimelineId !== timelineId) {
-          this.selectedTimelineId = timelineId;
-        }
 
         const timelineData = this.findTimeline(timelineId);
         if (!timelineData) return;
 
-        const rect = clickedTimeline.getBoundingClientRect();
-        const clickPosition = (event.clientX - rect.left) / rect.width;
+        const rect = this.getTrackRect(timeline);
+        if (!rect) return;
+        const clickPosition = this.clientXToPosition(event.clientX, rect);
 
         this.selectionRange = this.calculateSelectionRange(
-          clickedTimeline,
+          timeline,
           clickPosition,
         );
 
@@ -200,8 +221,10 @@ export class TimelineGridView {
           );
         }
 
-        this.updateSelection(clickedTimeline);
+        this.updateSelection(timeline);
       }
+    } else if (timeline) {
+      this.selectTimelineElement(timeline);
     }
   }
 
@@ -302,24 +325,15 @@ export class TimelineGridView {
     }
     this.currentTimeline = target.closest(".timeline");
     if (this.currentTimeline) {
-      const timelineId = this.currentTimeline.dataset.timelineId;
-      if (timelineId && this.selectedTimelineId !== timelineId) {
-        this.selectedTimelineId = timelineId;
-      }
-      if (this.selectedTimeline) {
-        this.selectedTimeline.classList.remove("selected");
-      }
-      this.currentTimeline.classList.add("selected");
-      this.selectedTimeline = this.currentTimeline;
+      this.selectTimelineElement(this.currentTimeline);
     }
-    this.timelineRect = this.currentTimeline?.getBoundingClientRect() || null;
+    this.timelineRect = this.getTrackRect(this.currentTimeline);
     if (this.timelineRect) {
-      const position =
-        (event.clientX - this.timelineRect.left) / this.timelineRect.width;
+      const position = this.clientXToPosition(event.clientX, this.timelineRect);
       this.selectionRange = { start: position, end: position };
-      const selectionDiv = this.currentTimeline.querySelector(
+      const selectionDiv = this.currentTimeline?.querySelector(
         ".selection",
-      ) as HTMLElement;
+      ) as HTMLElement | null;
       if (selectionDiv) {
         selectionDiv.classList.add("dragging");
       }
@@ -341,8 +355,9 @@ export class TimelineGridView {
     const keyframe = this.findKeyframe(keyframeId);
     if (keyframe && !keyframe.locked) {
       this.draggedKeyframe = target;
-      this.timelineRect =
-        target.closest(".timeline")?.getBoundingClientRect() || null;
+      this.timelineRect = this.getTrackRect(
+        target.closest(".timeline") as HTMLElement | null,
+      );
       document.body.classList.add("dragging");
     }
 
@@ -416,8 +431,7 @@ export class TimelineGridView {
       timelineEl.classList.remove("selected");
     });
     this.selectedKeyframeIds.clear();
-    this.selectedTimeline = null;
-    this.selectedTimelineId = null;
+    this.selectTimelineElement(null);
     this.selectionRange = null;
     this.updateKeyframeSelections();
     if (!silent) {
@@ -531,7 +545,7 @@ export class TimelineGridView {
    */
   public getSelectedKeyframeId(): string | null {
     if (this.selectedKeyframeIds.size > 0) {
-      return this.selectedKeyframeIds.values().next().value;
+      return this.selectedKeyframeIds.values().next().value ?? null;
     }
     return null;
   }
@@ -737,7 +751,7 @@ export class TimelineGridView {
     const keyframeTimes = this.playbackController.getKeyframeTimes();
     return `
       <div class="timeline-node" data-node-id="${node.id}">
-        <div class="node-name-placeholder">${node.name}</div>
+        <div class="node-name-placeholder" aria-hidden="true"></div>
         ${node.timelines
           .map((timeline) => {
             const keyframes = timeline.keyframes;
@@ -760,6 +774,22 @@ export class TimelineGridView {
               }
             }
 
+            let easingPills = "";
+            if (timeline.id !== "variant-change" && keyframes.length >= 2) {
+              for (let k = 0; k < keyframes.length - 1; k++) {
+                const startKf = keyframes[k];
+                const endKf = keyframes[k + 1];
+                if (endKf.easing && endKf.easing !== "Inherit") {
+                  const span = endKf.position - startKf.position;
+                  if (span >= 0.14) {
+                    const midPercent =
+                      ((startKf.position + endKf.position) / 2) * 100;
+                    easingPills += `<span class="segment-easing-pill" style="left: ${midPercent}%">${endKf.easing}</span>`;
+                  }
+                }
+              }
+            }
+
             let specialUI = "";
             if (timeline.property.endsWith(".arc")) {
               specialUI = `<div class="arc-editor"></div>`;
@@ -769,8 +799,10 @@ export class TimelineGridView {
             <div class="timeline" data-timeline-id="${timeline.id}">
               <div class="timeline-track">
                 <div class="keyframe-container">
+                  <div class="track-rail"></div>
                   ${delayBars}
                   <div class="selection"></div>
+                  ${easingPills}
                   ${keyframes
                     .map(
                       (keyframe) => `

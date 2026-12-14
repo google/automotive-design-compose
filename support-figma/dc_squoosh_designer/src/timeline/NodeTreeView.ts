@@ -26,6 +26,7 @@ export class NodeTreeView {
   private nodes: Node[];
   private eventEmitter: EventEmitter;
   private selectedNodeId: string | null = null;
+  private selectedTimelineId: string | null = null;
   private editingTimelineId: string | null = null;
   private clickHandler: (event: MouseEvent) => void;
   private blurHandler: (event: FocusEvent) => void;
@@ -169,6 +170,26 @@ export class NodeTreeView {
     }
   }
 
+  /** Highlights the matching property row in the left layer tree. */
+  public setSelectedTimeline(timelineId: string | null): void {
+    this.selectedTimelineId = timelineId;
+    this.applySelectedTimelineHighlight();
+  }
+
+  private applySelectedTimelineHighlight(): void {
+    this.container.querySelectorAll("li.property.selected").forEach((el) => {
+      el.classList.remove("selected");
+    });
+    if (this.selectedTimelineId) {
+      const target = this.container.querySelector(
+        `li.property[data-timeline-id="${this.selectedTimelineId}"]`,
+      );
+      if (target) {
+        target.classList.add("selected");
+      }
+    }
+  }
+
   /**
    * Updates the node data and re-renders the tree.
    * @param nodes The new list of nodes.
@@ -204,6 +225,7 @@ export class NodeTreeView {
 
   private render(): void {
     this.container.innerHTML = this.renderNodes(this.nodes);
+    this.applySelectedTimelineHighlight();
   }
 
   private renderNodes(nodes: Node[]): string {

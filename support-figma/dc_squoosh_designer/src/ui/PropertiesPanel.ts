@@ -773,18 +773,25 @@ export class PropertiesPanel {
     const easingLabel = document.querySelector(
       'label[for="section-easing"]',
     ) as HTMLLabelElement;
-    const easingSelect = document.getElementById(
-      "section-easing",
-    ) as HTMLSelectElement;
+    const easingSelect = this.sectionEasingSelect;
+    const easingHint = document.getElementById("section-easing-hint");
 
     if (sectionType === "Delay") {
       easingLabel.style.display = "none";
       easingSelect.style.display = "none";
       easingSelect.disabled = true;
+      if (easingHint) {
+        easingHint.textContent =
+          "Initial delay segment — no property motion occurs before the active animation begins.";
+        easingHint.hidden = false;
+      }
     } else {
       easingLabel.style.display = "block";
       easingSelect.style.display = "block";
       easingSelect.disabled = false;
+      if (easingHint) {
+        easingHint.hidden = true;
+      }
     }
 
     // Handle easing selector logic
@@ -802,6 +809,11 @@ export class PropertiesPanel {
         this.sectionEasingSelect.value = easing;
       }
       this.sectionEasingSelect.disabled = true;
+      if (easingHint && sectionType !== "Delay") {
+        easingHint.textContent =
+          "Master transition row — change the rule's default Easing in Transition Settings on the left.";
+        easingHint.hidden = false;
+      }
     } else {
       // For property timelines, use the active controller's keyframe times and duration.
       const timelineData = this.findTimelineData(timelineId);

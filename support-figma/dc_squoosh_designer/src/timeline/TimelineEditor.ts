@@ -675,6 +675,19 @@ export class TimelineEditor {
     });
 
     this.eventEmitter.on(
+      "timeline:selected",
+      (...args: unknown[]) => {
+        this.nodeTreeView?.setSelectedTimeline(
+          (args[0] as string | null) ?? null,
+        );
+      },
+    );
+
+    this.eventEmitter.on("selection:cleared", () => {
+      this.nodeTreeView?.setSelectedTimeline(null);
+    });
+
+    this.eventEmitter.on(
       "keyframe:selected",
       (_keyframeId: string | null) => {},
     );
@@ -693,6 +706,21 @@ export class TimelineEditor {
     window.addEventListener("mouseup", this.mouseUpHandler);
   }
 
+  private getTrackMetrics(timelineGrid: HTMLElement): {
+    inset: number;
+    trackWidth: number;
+  } {
+    const track = timelineGrid.querySelector(
+      ".timeline-track",
+    ) as HTMLElement | null;
+    const parsedInset = track
+      ? parseFloat(getComputedStyle(track).paddingLeft)
+      : NaN;
+    const inset = Number.isFinite(parsedInset) ? parsedInset : 0;
+    const trackWidth = Math.max(1, timelineGrid.scrollWidth - inset * 2);
+    return { inset, trackWidth };
+  }
+
   private handleMouseMove(event: MouseEvent): void {
     if (this.isDraggingPlayhead) {
       const timelineGrid = this.container.querySelector(
@@ -700,9 +728,10 @@ export class TimelineEditor {
       ) as HTMLElement;
       if (timelineGrid) {
         const rect = timelineGrid.getBoundingClientRect();
+        const { inset, trackWidth } = this.getTrackMetrics(timelineGrid);
         const position =
-          (event.clientX - rect.left + timelineGrid.scrollLeft) /
-          timelineGrid.scrollWidth;
+          (event.clientX - rect.left + timelineGrid.scrollLeft - inset) /
+          trackWidth;
         this.playheadDragPosition = Math.max(0, Math.min(1, position));
 
         if (!this.isThrottlingPlayhead) {
@@ -725,15 +754,23 @@ export class TimelineEditor {
 
   private setPlayheadPosition(position: number): void {
     const playhead = this.container.querySelector(".playhead") as HTMLElement;
+    const playheadHandle = this.container.querySelector(
+      ".playhead-handle",
+    ) as HTMLElement | null;
     const timelineGrid = this.container.querySelector(
       ".timeline-grid",
     ) as HTMLElement;
     if (playhead && timelineGrid) {
-      // Calculate the absolute pixel position within the *total scrollable width*
-      const absolutePlayheadX = position * timelineGrid.scrollWidth;
-      // Calculate the position relative to the *visible area* of the timelineGrid
+      const { inset, trackWidth } = this.getTrackMetrics(timelineGrid);
+      const absolutePlayheadX = inset + position * trackWidth;
       const relativePlayheadX = absolutePlayheadX - timelineGrid.scrollLeft;
       playhead.style.transform = `translateX(${relativePlayheadX}px)`;
+    }
+    if (playheadHandle) {
+      const duration = this.data?.duration ?? 0;
+      playheadHandle.textContent = `${(position * duration).toFixed(2)}s`;
+      playheadHandle.classList.toggle("edge-start", position < 0.04);
+      playheadHandle.classList.toggle("edge-end", position > 0.96);
     }
   }
 
@@ -747,7 +784,7 @@ export class TimelineEditor {
         <div class="timeline-content">
           <div class="timeline-header"></div>
           <div class="timeline-grid"></div>
-          <div class="playhead"><div class="playhead-handle"></div></div>
+          <div class="playhead"><div class="playhead-handle">0.00s</div></div>
         </div>
       </div>
     `;

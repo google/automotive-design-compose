@@ -363,8 +363,8 @@ internal fun resolveInterruptedInitialValue(
 
 /**
  * Resolves variant transitions across: 1) custom callback, 2) [Animationspec.AnimationOverride]
- * precedence chain (`instanceOverride` -> `toView` -> `fromView`), 3) Figma REST `CHANGE_TO`
- * reactions, and 4) [DEFAULT_TRANSITION].
+ * precedence chain (`instanceOverrideStyle` -> `toView` -> `fromView` -> `instanceView`), 3) Figma
+ * REST `CHANGE_TO` reactions, and 4) [DEFAULT_TRANSITION].
  */
 internal object VariantTransitionResolver {
     fun extractExplicitOverride(viewStyle: ViewStyle?): Animationspec.AnimationOverride? {
@@ -476,9 +476,9 @@ internal object VariantTransitionResolver {
         val candidates =
             listOfNotNull(
                 extractExplicitOverride(instanceOverrideStyle),
-                extractExplicitOverride(instanceView.style),
                 extractExplicitOverride(toView.style),
                 extractExplicitOverride(fromView?.style),
+                extractExplicitOverride(instanceView.style),
             )
         return candidates.firstOrNull()
     }

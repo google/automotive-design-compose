@@ -225,14 +225,12 @@ internal fun resolveVariantsRecursively(
         parentComps =
             ParentComponentData(parentComponents, viewFromTree.id, viewFromTree.componentInfo)
 
-        overrideStyle =
-            viewFromTree.componentInfo.overridesTableMap[
-                    viewFromTree.componentInfo.componentSetName]
-                ?.styleOrNull
-        overrideViewData =
-            viewFromTree.componentInfo.overridesTableMap[
-                    viewFromTree.componentInfo.componentSetName]
-                ?.viewDataOrNull
+        val componentInfo = viewFromTree.componentInfo
+        val componentOverrides =
+            componentInfo.overridesTableMap[componentInfo.componentSetName]
+                ?: componentInfo.overridesTableMap[componentInfo.name]
+        overrideStyle = componentOverrides?.styleOrNull
+        overrideViewData = componentOverrides?.viewDataOrNull
 
         defaultVariantView =
             interactionState.squooshRootNode(
@@ -277,8 +275,7 @@ internal fun resolveVariantsRecursively(
                     viewFromTree.id,
                     customizations.getMatchingVariant(view.componentInfo)
                         ?: viewFromTree.componentInfo.name,
-                    VariantTransitionResolver.extractExplicitOverride(overrideStyle)
-                        ?: VariantTransitionResolver.extractExplicitOverride(viewFromTree.style),
+                    VariantTransitionResolver.extractExplicitOverride(overrideStyle),
                     hasCustomVariantTransition = customVariantTransition != null,
                 )
             if (variantNodeName != null && variantNodeName != viewFromTree.componentInfo.name) {

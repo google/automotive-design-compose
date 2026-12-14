@@ -107,12 +107,10 @@ impl Rgba {
 
     // Linear interpolation for colors
     pub fn lerp(&self, other: &Rgba, t: f32) -> Rgba {
-        Rgba {
-            r: (self.r as f32 + (other.r as f32 - self.r as f32) * t) as u8,
-            g: (self.g as f32 + (other.g as f32 - self.g as f32) * t) as u8,
-            b: (self.b as f32 + (other.b as f32 - self.b as f32) * t) as u8,
-            a: (self.a as f32 + (other.a as f32 - self.a as f32) * t) as u8,
-        }
+        let a: dc_squoosh_animation::Rgba = (*self).into();
+        let b: dc_squoosh_animation::Rgba = (*other).into();
+        let res = a.lerp(&b, t);
+        Rgba { r: res.r, g: res.g, b: res.b, a: res.a }
     }
 }
 
@@ -124,29 +122,124 @@ pub struct GradientStop {
 
 #[derive(Debug, Clone, PartialEq, Copy, Serialize, Deserialize)]
 pub struct ArcData {
-    #[serde(rename = "startingAngle")]
+    #[serde(rename = "startingAngle", alias = "starting_angle")]
     pub starting_angle: f32,
-    #[serde(rename = "endingAngle")]
+    #[serde(rename = "endingAngle", alias = "ending_angle")]
     pub ending_angle: f32,
-    #[serde(rename = "innerRadius")]
+    #[serde(rename = "innerRadius", alias = "inner_radius")]
     pub inner_radius: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Copy, Serialize, Deserialize)]
+pub struct ShadowData {
+    #[serde(rename = "offsetX", alias = "offset_x")]
+    pub offset_x: f32,
+    #[serde(rename = "offsetY", alias = "offset_y")]
+    pub offset_y: f32,
+    #[serde(rename = "blurRadius", alias = "blur_radius")]
+    pub blur_radius: f32,
+    #[serde(rename = "spreadRadius", alias = "spread_radius", default)]
+    pub spread_radius: f32,
+    pub color: Rgba,
+    #[serde(default)]
+    pub inset: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Copy, Serialize, Deserialize)]
+pub struct MeterData {
+    pub value: f32,
+    #[serde(rename = "startAngle", alias = "start_angle")]
+    pub start_angle: f32,
+    #[serde(rename = "endAngle", alias = "end_angle")]
+    pub end_angle: f32,
+    #[serde(rename = "cornerRadius", alias = "corner_radius", default)]
+    pub corner_radius: f32,
+    #[serde(default)]
+    pub discrete: bool,
+    #[serde(rename = "discreteValue", alias = "discrete_value", default)]
+    pub discrete_value: f32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StrokeWeightsObj {
+    top: f32,
+    right: f32,
+    bottom: f32,
+    left: f32,
+}
+
+fn serialize_stroke_weights<S>(weights: &[f32; 4], serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    StrokeWeightsObj { top: weights[0], right: weights[1], bottom: weights[2], left: weights[3] }
+        .serialize(serializer)
+}
+
+fn deserialize_stroke_weights<'de, D>(deserializer: D) -> Result<[f32; 4], D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let w = StrokeWeightsObj::deserialize(deserializer)?;
+    Ok([w.top, w.right, w.bottom, w.left])
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Transform2DHelper {
+    Array([f32; 6]),
+    Matrix([[f32; 3]; 2]),
+    Obj { m00: f32, m01: f32, m02: f32, m10: f32, m11: f32, m12: f32 },
+}
+
+fn deserialize_transform_2d<'de, D>(deserializer: D) -> Result<[f32; 6], D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match Transform2DHelper::deserialize(deserializer)? {
+        Transform2DHelper::Array(arr) => Ok(arr),
+        Transform2DHelper::Matrix([[m00, m01, m02], [m10, m11, m12]]) => {
+            Ok([m00, m01, m02, m10, m11, m12])
+        }
+        Transform2DHelper::Obj { m00, m01, m02, m10, m11, m12 } => {
+            Ok([m00, m01, m02, m10, m11, m12])
+        }
+    }
 }
 
 // Optimized Enum: Uses f32 for rendering, Fixed arrays, Pre-parsed Colors
 /// Represents the value of a property at a specific keyframe.
+///
+/// NOTE: Structured object variants (`Arc`, `StrokeWeights`, `Shadow`, `MeterData`, `Transform`)
+/// MUST precede `Color(Rgba)` because `Rgba`'s map visitor accepts partial `{r,g,b,a}` objects.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum KeyframeValue {
     /// Four corner radii [TL, TR, BR, BL].
     CornerRadii([f32; 4]),
+    /// A 2x3 2D affine transform [m00, m01, m02, m10, m11, m12].
+    #[serde(deserialize_with = "deserialize_transform_2d")]
+    Transform([f32; 6]),
     /// A single scalar value (e.g., x, y, width, opacity).
     Scalar(f32),
+    /// Per-edge stroke weights [top, right, bottom, left] (serialized/deserialized as `{top, right, bottom, left}`).
+    #[serde(
+        serialize_with = "serialize_stroke_weights",
+        deserialize_with = "deserialize_stroke_weights"
+    )]
+    StrokeWeights([f32; 4]),
+    /// Arc data for ellipses.
+    Arc(ArcData),
+    /// A single box or text shadow.
+    Shadow(ShadowData),
+    /// Meter/dial/progress parameters.
+    MeterData(MeterData),
     /// A solid color in RGBA.
     Color(Rgba),
     /// A gradient with multiple stops.
     Gradient(Vec<GradientStop>),
-    /// Arc data for ellipses.
-    Arc(ArcData),
+    /// A list of box shadows.
+    Shadows(Vec<ShadowData>),
     None, // Fallback
 }
 
@@ -172,7 +265,23 @@ impl ParsedTimelineData {
     /// Parses an escaped JSON payload describing a custom timeline.
     /// Legacy base64 and pipe-separated payload structures are no longer supported.
     pub fn parse(encoded_data: &str) -> Result<dc_squoosh_animation::ParsedTimelineData, String> {
+        Self::parse_for_property(encoded_data, None)
+    }
+
+    /// Parses an escaped JSON payload describing a custom timeline, using the enclosing
+    /// `property` to disambiguate empty JSON arrays (`[]`) between `Shadows` and `Gradient`.
+    pub fn parse_for_property(
+        encoded_data: &str,
+        property: Option<&AnimatableProperty>,
+    ) -> Result<dc_squoosh_animation::ParsedTimelineData, String> {
         if let Ok(mut parsed) = serde_json::from_str::<ParsedTimelineData>(encoded_data) {
+            if property == Some(&AnimatableProperty::BoxShadow) {
+                for kf in &mut parsed.keyframes {
+                    if matches!(&kf.value, KeyframeValue::Gradient(v) if v.is_empty()) {
+                        kf.value = KeyframeValue::Shadows(Vec::new());
+                    }
+                }
+            }
             // Ensure keyframes are sorted sequentially
             parsed.keyframes.sort_by(|a, b| {
                 a.fraction.partial_cmp(&b.fraction).unwrap_or(std::cmp::Ordering::Equal)
@@ -206,6 +315,32 @@ impl From<ArcData> for dc_squoosh_animation::ArcData {
     }
 }
 
+impl From<ShadowData> for dc_squoosh_animation::ShadowData {
+    fn from(s: ShadowData) -> Self {
+        dc_squoosh_animation::ShadowData {
+            offset_x: s.offset_x,
+            offset_y: s.offset_y,
+            blur_radius: s.blur_radius,
+            spread_radius: s.spread_radius,
+            color: s.color.into(),
+            inset: s.inset,
+        }
+    }
+}
+
+impl From<MeterData> for dc_squoosh_animation::MeterData {
+    fn from(m: MeterData) -> Self {
+        dc_squoosh_animation::MeterData {
+            value: m.value,
+            start_angle: m.start_angle,
+            end_angle: m.end_angle,
+            corner_radius: m.corner_radius,
+            discrete: m.discrete,
+            discrete_value: m.discrete_value,
+        }
+    }
+}
+
 impl From<KeyframeValue> for dc_squoosh_animation::KeyframeValue {
     fn from(k: KeyframeValue) -> Self {
         match k {
@@ -216,6 +351,15 @@ impl From<KeyframeValue> for dc_squoosh_animation::KeyframeValue {
                 v.into_iter().map(Into::into).collect(),
             ),
             KeyframeValue::Arc(v) => dc_squoosh_animation::KeyframeValue::Arc(v.into()),
+            KeyframeValue::StrokeWeights(v) => {
+                dc_squoosh_animation::KeyframeValue::StrokeWeights(v)
+            }
+            KeyframeValue::Shadow(v) => dc_squoosh_animation::KeyframeValue::Shadow(v.into()),
+            KeyframeValue::Shadows(v) => dc_squoosh_animation::KeyframeValue::Shadows(
+                v.into_iter().map(Into::into).collect(),
+            ),
+            KeyframeValue::Transform(v) => dc_squoosh_animation::KeyframeValue::Transform(v),
+            KeyframeValue::MeterData(v) => dc_squoosh_animation::KeyframeValue::MeterData(v.into()),
             KeyframeValue::None => dc_squoosh_animation::KeyframeValue::None,
         }
     }
@@ -276,7 +420,7 @@ impl PropertyLookup {
 
             if let Some((node, prop)) = clean_key.rsplit_once('-') {
                 let property = prop.parse::<AnimatableProperty>().unwrap();
-                if let Ok(parsed) = ParsedTimelineData::parse(val) {
+                if let Ok(parsed) = ParsedTimelineData::parse_for_property(val, Some(&property)) {
                     temp_timelines.entry(node.to_string()).or_default().insert(property, parsed);
                 }
             }
@@ -330,7 +474,7 @@ mod tests {
         let c1 = Rgba::from_hex("#000000").unwrap();
         let c2 = Rgba::from_hex("#ffffff").unwrap();
         let mid = c1.lerp(&c2, 0.5);
-        assert_eq!(mid.r, 127); // Approx
+        assert_eq!(mid.r, 128);
 
         // Test Parsing & Interpolation
         let json_payload = r##"{"targetEasing":"Linear","keyframes":[{"fraction":0.5,"value":[50.0,50.0,50.0,50.0],"easing":"Linear"}]}"##;
@@ -423,5 +567,111 @@ mod tests {
         let lookup2 = PropertyLookup::from_map(&map2);
         let nt2 = lookup2.get_for_node("Node1").unwrap();
         assert!(nt2.get(&AnimatableProperty::Opacity).is_some());
+    }
+
+    #[test]
+    fn test_parse_new_keyframe_value_variants() {
+        let sw_json = r##"{"targetEasing":"Linear","keyframes":[{"fraction":0.5,"value":{"top":1.0,"right":2.0,"bottom":3.0,"left":4.0},"easing":"Linear"}]}"##;
+        let sw_tl = ParsedTimelineData::parse(sw_json).unwrap();
+        assert_eq!(
+            sw_tl.keyframes[0].value,
+            dc_squoosh_animation::KeyframeValue::StrokeWeights([1.0, 2.0, 3.0, 4.0])
+        );
+
+        let shadow_json = r##"{"targetEasing":"Linear","keyframes":[{"fraction":0.5,"value":{"offsetX":2.0,"offsetY":4.0,"blurRadius":8.0,"spreadRadius":1.0,"color":"#FF000080","inset":true},"easing":"Linear"}]}"##;
+        let shadow_tl = ParsedTimelineData::parse(shadow_json).unwrap();
+        assert_eq!(
+            shadow_tl.keyframes[0].value,
+            dc_squoosh_animation::KeyframeValue::Shadow(dc_squoosh_animation::ShadowData {
+                offset_x: 2.0,
+                offset_y: 4.0,
+                blur_radius: 8.0,
+                spread_radius: 1.0,
+                color: dc_squoosh_animation::Rgba { r: 255, g: 0, b: 0, a: 128 },
+                inset: true,
+            })
+        );
+
+        let shadows_json = r##"{"targetEasing":"Linear","keyframes":[{"fraction":0.5,"value":[{"offsetX":1.0,"offsetY":2.0,"blurRadius":3.0,"color":"#00FF00"}],"easing":"Linear"}]}"##;
+        let shadows_tl = ParsedTimelineData::parse(shadows_json).unwrap();
+        assert!(matches!(
+            shadows_tl.keyframes[0].value,
+            dc_squoosh_animation::KeyframeValue::Shadows(ref v) if v.len() == 1
+        ));
+
+        let transform_arr_json = r##"{"targetEasing":"Linear","keyframes":[{"fraction":0.5,"value":[1.0,0.0,10.0,0.0,1.0,20.0],"easing":"Linear"}]}"##;
+        let transform_tl = ParsedTimelineData::parse(transform_arr_json).unwrap();
+        assert_eq!(
+            transform_tl.keyframes[0].value,
+            dc_squoosh_animation::KeyframeValue::Transform([1.0, 0.0, 10.0, 0.0, 1.0, 20.0])
+        );
+
+        let transform_matrix_json = r##"{"targetEasing":"Linear","keyframes":[{"fraction":0.5,"value":[[1,0,10],[0,1,20]],"easing":"Linear"}]}"##;
+        let transform_matrix_tl = ParsedTimelineData::parse(transform_matrix_json).unwrap();
+        assert_eq!(
+            transform_matrix_tl.keyframes[0].value,
+            dc_squoosh_animation::KeyframeValue::Transform([1.0, 0.0, 10.0, 0.0, 1.0, 20.0])
+        );
+
+        // StrokeWeights serde round-trip must preserve StrokeWeights (never deserialize as CornerRadii).
+        let sw_val = KeyframeValue::StrokeWeights([1.0, 2.0, 3.0, 4.0]);
+        let sw_serialized = serde_json::to_string(&sw_val).unwrap();
+        let sw_roundtrip: KeyframeValue = serde_json::from_str(&sw_serialized).unwrap();
+        assert_eq!(sw_roundtrip, sw_val);
+
+        let meter_json = r##"{"targetEasing":"Linear","keyframes":[{"fraction":0.5,"value":{"value":42.0,"startAngle":-120.0,"endAngle":120.0,"cornerRadius":4.0,"discrete":true,"discreteValue":5.0},"easing":"Linear"}]}"##;
+        let meter_tl = ParsedTimelineData::parse(meter_json).unwrap();
+        assert_eq!(
+            meter_tl.keyframes[0].value,
+            dc_squoosh_animation::KeyframeValue::MeterData(dc_squoosh_animation::MeterData {
+                value: 42.0,
+                start_angle: -120.0,
+                end_angle: 120.0,
+                corner_radius: 4.0,
+                discrete: true,
+                discrete_value: 5.0,
+            })
+        );
+
+        let arc_json = r##"{"targetEasing":"Linear","keyframes":[{"fraction":0.5,"value":{"startingAngle":0.5,"endingAngle":1.5,"innerRadius":0.8},"easing":"Linear"}]}"##;
+        let arc_tl = ParsedTimelineData::parse(arc_json).unwrap();
+        assert_eq!(
+            arc_tl.keyframes[0].value,
+            dc_squoosh_animation::KeyframeValue::Arc(dc_squoosh_animation::ArcData {
+                starting_angle: 0.5,
+                ending_angle: 1.5,
+                inner_radius: 0.8,
+            })
+        );
+    }
+
+    #[test]
+    fn test_empty_array_disambiguation_box_shadow_vs_gradient() {
+        let empty_arr = r##"{"targetEasing":"Linear","keyframes":[{"fraction":0.5,"value":[],"easing":"Linear"}]}"##;
+
+        let mut map = HashMap::new();
+        map.insert("Card-boxShadow".to_string(), empty_arr.to_string());
+        map.insert("Card2-boxShadow-custom-1".to_string(), empty_arr.to_string());
+        map.insert("Card-fills.0.gradient".to_string(), empty_arr.to_string());
+
+        let lookup = PropertyLookup::from_map(&map);
+
+        let shadow_tl = lookup.get("Card", AnimatableProperty::BoxShadow).unwrap();
+        assert_eq!(
+            shadow_tl.keyframes[0].value,
+            dc_squoosh_animation::KeyframeValue::Shadows(Vec::new())
+        );
+
+        let custom_shadow_tl = lookup.get("Card2", AnimatableProperty::BoxShadow).unwrap();
+        assert_eq!(
+            custom_shadow_tl.keyframes[0].value,
+            dc_squoosh_animation::KeyframeValue::Shadows(Vec::new())
+        );
+
+        let grad_tl = lookup.get("Card", AnimatableProperty::FillGradient(0)).unwrap();
+        assert_eq!(
+            grad_tl.keyframes[0].value,
+            dc_squoosh_animation::KeyframeValue::Gradient(Vec::new())
+        );
     }
 }

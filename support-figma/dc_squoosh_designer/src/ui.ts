@@ -16,24 +16,43 @@
 
 import { Variant, SerializedNode } from "./timeline/types";
 import { PlaybackController } from "./timeline/PlaybackController";
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-import {
-  getAnimationSegment,
-  setGlobalActiveTransitions,
-} from "./timeline/utils";
+import { setGlobalActiveTransitions } from "./timeline/utils";
 import { DataMapper } from "./services/DataMapper";
 import { PropertiesPanel } from "./ui/PropertiesPanel";
 import { ControlPanel, AnimationSettings } from "./ui/ControlPanel";
 import { MotionIssuesPanel } from "./ui/MotionIssuesPanel";
 import { MotionList } from "./ui/MotionList";
 import { MotionTab } from "./ui/MotionTab";
-import { TransitionSelectionMessage } from "./plugin/transition_selection";
+import {
+  transitionSelectionHint,
+  TransitionSelectionMessage,
+} from "./plugin/transition_selection";
+import {
+  applyDeletedTransition,
+  applySavedTransitionDraft,
+  areCustomKeyframeMapsEqual,
+  areSettingsEqual,
+  buildSpecFromSettings,
+  cloneCustomKeyframesForTransition,
+  extractSettingsFromTransition,
+  normalizeVariantTransitions,
+  resolvePreviewFromIndex,
+} from "./plugin/transition_pair";
 import { TabBar } from "./ui/TabBar";
 import { TimelineManager } from "./ui/TimelineManager";
 import { ResizeManager } from "./ui/ResizeManager";
 import { SimpleTestRunner } from "./utils/SimpleTestRunner";
 import { compareAndPrintChanges } from "./utils/debug_compare";
 import { registerUITests } from "./ui/ui_tests";
+
+interface PreservedDraft {
+  componentName: string;
+  toVariantName: string;
+  transitionIndex: number;
+  settings: AnimationSettings;
+  customKeyframes: { [timelineId: string]: string };
+  previewFromName: string;
+}
 
 class AnimationUI {
   private timelineManager: TimelineManager;
@@ -46,13 +65,26 @@ class AnimationUI {
   private timelineContainer: HTMLElement;
   private testRunner: SimpleTestRunner;
 
+  private currentComponentName: string = "";
   private currentSerializedVariants: SerializedNode[] = [];
   private currentVariants: Variant[] = [];
   private currentFrameIndex: number = 0;
   private isAnimationReady: boolean = false;
   private playAfterReady: boolean = false;
-  private isSeekingFromDropdown: boolean = false;
   private selectedTransitionsMap: { [variantName: string]: number } = {};
+
+  /** Active in-memory draft state for the currently focused From -> To pair. */
+  private activeTransitionIndex: number = 0;
+  private draftSettings: AnimationSettings | null = null;
+  private savedCustomKeyframes: { [timelineId: string]: string } = {};
+  private draftCustomKeyframes: { [timelineId: string]: string } = {};
+  private preferredPreviewFromByTarget: { [toVariantName: string]: string } =
+    {};
+  /** Preserves an unsaved draft if the user temporarily deselects the component on the canvas. */
+  private preservedDraft: PreservedDraft | null = null;
+  /** Pair variants currently loaded into PlaybackController and TimelineEditor. */
+  private activePairVariants: Variant[] = [];
+  private activePairSerialized: SerializedNode[] = [];
 
   constructor() {
     this.timelineContainer = document.getElementById("timeline-container")!;
@@ -60,6 +92,7 @@ class AnimationUI {
       animationData: null,
       serializedVariants: [],
       variants: [],
+      pairMode: true,
     });
 
     // Initialize Components
@@ -77,13 +110,13 @@ class AnimationUI {
       this.timelineContainer,
       this.playbackController,
       null,
-      () => this.currentVariants,
-      () => this.currentSerializedVariants,
     );
 
     this.propertiesPanel = new PropertiesPanel(
       this.timelineManager.editor,
       this.playbackController,
+      (timelineId, serialized) =>
+        this.handleDraftKeyframesChanged(timelineId, serialized),
     );
     this.timelineManager.setPropertiesPanel(this.propertiesPanel);
 
@@ -103,6 +136,7 @@ class AnimationUI {
 
     this.setupEventListeners();
   }
+
   private setupEventListeners() {
     // Wiring ControlPanel events
     this.controlPanel.on("save", (settings: AnimationSettings) =>
@@ -113,13 +147,21 @@ class AnimationUI {
       this.handleDeleteTransition(index),
     );
     this.controlPanel.on("transition-selected", (index: number) =>
-      this.handleTransitionSelected(index),
+      this.requestRuleSwitch(index),
+    );
+    this.controlPanel.on("new-transition", () => this.requestNewRule());
+    this.controlPanel.on("from-variant-changed", (...args: unknown[]) =>
+      this.handleFromVariantChanged(args[0] as string),
+    );
+    this.controlPanel.on("preview-from-changed", (...args: unknown[]) =>
+      this.handlePreviewFromChanged(args[0] as string),
+    );
+    this.controlPanel.on("settings-draft-changed", (...args: unknown[]) =>
+      this.handleSettingsDraftChanged(args[0] as AnimationSettings),
     );
     this.controlPanel.on("export", () => this.handleExport());
-    this.controlPanel.on("import", (file: File) => this.handleImport(file));
-    this.controlPanel.on("reset", () =>
-      parent.postMessage({ pluginMessage: { type: "reset-data" } }, "*"),
-    );
+    this.controlPanel.on("import", (file: File) => this.requestImport(file));
+    this.controlPanel.on("reset", () => this.requestReset());
     this.controlPanel.on("import-motion", (payload: unknown) => {
       const { mode, repeatType, direction } = payload as {
         mode: string;
@@ -168,31 +210,9 @@ class AnimationUI {
       }
     });
 
-    this.controlPanel.on("frame-changed", (index: number) => {
-      if (index !== this.currentFrameIndex) {
-        this.currentFrameIndex = index;
-        this.controlPanel.setVariant(
-          this.currentVariants[this.currentFrameIndex],
-          this.currentVariants,
-        );
-        if (this.currentVariants[this.currentFrameIndex]) {
-          this.timelineManager.updateRootNodeName(
-            this.currentVariants[this.currentFrameIndex].name,
-          );
-        }
-
-        const { keyframeTimes, totalTime } = DataMapper.calculateKeyframeData(
-          this.currentVariants,
-        );
-        const selectedKeyframe = keyframeTimes.find((kf) => kf.index === index);
-        if (selectedKeyframe && totalTime > 0) {
-          this.isSeekingFromDropdown = true;
-          this.playbackController.seek(selectedKeyframe.time);
-          this.isSeekingFromDropdown = false;
-        }
-        this.updateFigmaPreview();
-      }
-    });
+    this.controlPanel.on("frame-changed", (index: number) =>
+      this.requestTargetVariantSwitch(index),
+    );
 
     // Test Runner Events
     const runTestsButton = document.getElementById("run-tests-button");
@@ -211,73 +231,10 @@ class AnimationUI {
 
     // Playback Controller Events
     this.playbackController.on("timeupdate", (time: number) => {
-      const { keyframeTimes, totalTime } = DataMapper.calculateKeyframeData(
-        this.currentVariants,
-      );
+      const totalTime = this.playbackController.getTotalTime();
       if (totalTime > 0) {
         this.timelineManager.editor.setPlayheadPosition(time / totalTime);
-
-        let newFrameIndex = -1;
-        const exactKeyframe = keyframeTimes.find(
-          (kt) => Math.abs(kt.time - time) < 0.001,
-        );
-        if (exactKeyframe) {
-          newFrameIndex = exactKeyframe.index;
-        } else {
-          const segment = getAnimationSegment(
-            time / totalTime,
-            keyframeTimes,
-            totalTime,
-            this.currentVariants,
-          );
-          if (segment) {
-            newFrameIndex = keyframeTimes[segment.endIndex].index;
-          } else if (time >= totalTime && keyframeTimes.length > 0) {
-            newFrameIndex = keyframeTimes[0].index;
-          }
-        }
-
-        const timeDisplay = document.getElementById("playhead-time-display");
-        if (timeDisplay) {
-          timeDisplay.textContent = `Time: ${time.toFixed(2)}s / ${totalTime.toFixed(2)}s`;
-        }
-
-        if (
-          !this.isSeekingFromDropdown &&
-          newFrameIndex !== -1 &&
-          newFrameIndex !== this.currentFrameIndex
-        ) {
-          this.currentFrameIndex = newFrameIndex;
-          const targetVariant = this.currentVariants[this.currentFrameIndex];
-          const savedIndex = targetVariant
-            ? (this.selectedTransitionsMap[targetVariant.name] ?? 0)
-            : 0;
-          this.controlPanel.setVariant(
-            targetVariant,
-            this.currentVariants,
-            savedIndex,
-          );
-          this.controlPanel.setSelectedFrame(this.currentFrameIndex);
-          if (targetVariant) {
-            this.timelineManager.updateRootNodeName(targetVariant.name);
-          }
-        }
-      }
-    });
-
-    this.playbackController.on("keyframe-changed", (index: number) => {
-      if (!this.isSeekingFromDropdown && index !== this.currentFrameIndex) {
-        this.currentFrameIndex = index;
-        const targetVariant = this.currentVariants[this.currentFrameIndex];
-        const savedIndex = targetVariant
-          ? (this.selectedTransitionsMap[targetVariant.name] ?? 0)
-          : 0;
-        this.controlPanel.setVariant(
-          targetVariant,
-          this.currentVariants,
-          savedIndex,
-        );
-        this.controlPanel.setSelectedFrame(this.currentFrameIndex);
+        this.updateTimeDisplay(time, totalTime);
       }
     });
 
@@ -293,202 +250,430 @@ class AnimationUI {
     window.onmessage = (event: MessageEvent) => this.handleMessage(event);
   }
 
-  private handleSave(settings: AnimationSettings) {
-    const existingAnimation =
-      this.currentVariants[this.currentFrameIndex].animation || {};
-
-    const newSpec = {
-      initial_delay: {
-        secs: Math.floor(settings.initialDelay),
-        nanos: Math.round((settings.initialDelay % 1) * 1e9),
-      },
-      animation: {
-        Smooth: {
-          duration: {
-            secs: Math.floor(settings.duration),
-            nanos: Math.round((settings.duration % 1) * 1e9),
-          },
-          repeat_type: "NoRepeat",
-          easing: settings.easing,
-        },
-      },
-      interrupt_type: settings.interruptType,
-    };
-
-    const newAnimationData = { ...existingAnimation };
-
-    if (!newAnimationData.transitions) {
-      newAnimationData.transitions = [];
+  private updateTimeDisplay(time: number, totalTime: number) {
+    const timeDisplay = document.getElementById("playhead-time-display");
+    if (timeDisplay) {
+      timeDisplay.textContent = `${time.toFixed(2)}s / ${totalTime.toFixed(2)}s`;
     }
-
-    const toVariantName = this.currentVariants[this.currentFrameIndex].name;
-
-    if (
-      settings.fromVariant === "*" &&
-      settings.animationName === "Default" &&
-      (toVariantName === "*" || !toVariantName)
-    ) {
-      newAnimationData.default_spec = newSpec;
-    } else {
-      let targetTransitionIndex = newAnimationData.transitions.findIndex(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (t: any) =>
-          t.from === settings.fromVariant &&
-          t.name === settings.animationName &&
-          (t.to === toVariantName || (!t.to && !toVariantName)),
-      );
-
-      if (targetTransitionIndex >= 0) {
-        newAnimationData.transitions[targetTransitionIndex].spec = newSpec;
-      } else {
-        newAnimationData.transitions.push({
-          from: settings.fromVariant,
-          to: toVariantName,
-          name: settings.animationName,
-          spec: newSpec,
-          timelines: {},
-        });
-        targetTransitionIndex = newAnimationData.transitions.length - 1;
-      }
-    }
-
-    // Preserve legacy spec temporarily to prevent older UI code from crashing
-    newAnimationData.spec = newSpec;
-
-    this.currentVariants[this.currentFrameIndex].animation = newAnimationData;
-
-    parent.postMessage(
-      {
-        pluginMessage: {
-          type: "save-data",
-          frameName: this.currentVariants[this.currentFrameIndex].name,
-          data: JSON.stringify(newAnimationData),
-        },
-      },
-      "*",
-    );
-
-    const savedIndex = Math.max(0, targetTransitionIndex || 0);
-    const targetVariant = this.currentVariants[this.currentFrameIndex];
-    if (targetVariant) {
-      this.selectedTransitionsMap[targetVariant.name] = savedIndex;
-    }
-    setGlobalActiveTransitions(this.selectedTransitionsMap);
-
-    const newAnimationDataObject = DataMapper.transformDataToAnimationData(
-      this.currentVariants,
-      this.currentSerializedVariants,
-      this.selectedTransitionsMap,
-    );
-
-    this.playbackController.updateData({
-      animationData: newAnimationDataObject,
-      serializedVariants: this.currentSerializedVariants,
-      variants: this.currentVariants,
-    });
-
-    this.timelineManager.editor.setData(newAnimationDataObject);
-
-    this.controlPanel.setVariant(
-      this.currentVariants[this.currentFrameIndex],
-      this.currentVariants,
-      savedIndex,
-    );
   }
 
-  private handleDiscard() {
-    const targetVariant = this.currentVariants[this.currentFrameIndex];
-    const savedIndex = targetVariant
-      ? (this.selectedTransitionsMap[targetVariant.name] ?? 0)
-      : 0;
+  private currentTargetVariant(): Variant | undefined {
+    return this.currentVariants[this.currentFrameIndex];
+  }
+
+  private activeRouteSummary(): string {
+    const target = this.currentTargetVariant();
+    const fromVal =
+      this.draftSettings?.fromVariant ||
+      this.controlPanel.getCurrentSettings().fromVariant ||
+      "*";
+    const nameVal =
+      this.draftSettings?.animationName ||
+      this.controlPanel.getCurrentSettings().animationName ||
+      "Default";
+    return `${fromVal} → ${target?.name || "?"} (${nameVal})`;
+  }
+
+  private guardUnsavedBefore(
+    revertUI: () => void,
+    proceed: () => void,
+  ): boolean {
+    if (!this.controlPanel.hasUnsavedChanges()) {
+      proceed();
+      return true;
+    }
+    revertUI();
+    this.controlPanel.showUnsavedGuard(
+      `Unsaved changes on ${this.activeRouteSummary()}. Save or discard before switching?`,
+      () => {
+        this.handleSave(this.controlPanel.getCurrentSettings());
+        proceed();
+      },
+      () => {
+        this.handleDiscard();
+        proceed();
+      },
+    );
+    return false;
+  }
+
+  /**
+   * Loads the focused rule (`transitionIndex` on `currentVariants[currentFrameIndex]`) into
+   * the draft state and re-projects the single-pair timeline.
+   */
+  private loadActiveRule(
+    transitionIndex: number,
+    options?: {
+      preservePlayhead?: boolean;
+      overrideSettings?: AnimationSettings;
+      overrideCustomKeyframes?: { [timelineId: string]: string };
+      overridePreviewFrom?: string;
+    },
+  ) {
+    const targetVariant = this.currentTargetVariant();
+    if (!targetVariant) return;
+
+    const transitions = normalizeVariantTransitions(targetVariant);
+    const isNew = transitionIndex < 0;
+    const clampedIdx = isNew
+      ? -1
+      : Math.max(
+          0,
+          Math.min(transitionIndex, Math.max(0, transitions.length - 1)),
+        );
+    this.activeTransitionIndex = clampedIdx;
+    if (!isNew) {
+      this.selectedTransitionsMap[targetVariant.name] = clampedIdx;
+      setGlobalActiveTransitions(this.selectedTransitionsMap);
+    }
+
+    const preferredPreview =
+      options?.overridePreviewFrom ??
+      this.preferredPreviewFromByTarget[targetVariant.name];
+
     this.controlPanel.setVariant(
       targetVariant,
       this.currentVariants,
-      savedIndex,
+      isNew ? "NEW" : clampedIdx,
+      preferredPreview,
+    );
+
+    if (options?.overrideSettings) {
+      this.controlPanel.updateInputs(options.overrideSettings);
+      this.draftSettings = { ...options.overrideSettings };
+    } else if (isNew) {
+      this.draftSettings = this.controlPanel.getCurrentSettings();
+    } else {
+      this.draftSettings = extractSettingsFromTransition(
+        transitions[clampedIdx],
+        targetVariant.animation?.spec || targetVariant.animation?.default_spec,
+      );
+    }
+
+    this.savedCustomKeyframes = isNew
+      ? {}
+      : cloneCustomKeyframesForTransition(targetVariant, clampedIdx);
+    this.draftCustomKeyframes = options?.overrideCustomKeyframes
+      ? { ...options.overrideCustomKeyframes }
+      : { ...this.savedCustomKeyframes };
+
+    const timelineDirty = !areCustomKeyframeMapsEqual(
+      this.draftCustomKeyframes,
+      this.savedCustomKeyframes,
+    );
+    this.controlPanel.setTimelineDirty(timelineDirty);
+
+    this.timelineManager.editor.clearAllSelections();
+    this.propertiesPanel.resetKeyframePropertiesPanel();
+    this.rebuildPairTimeline(options?.preservePlayhead === true);
+  }
+
+  /**
+   * Projects ONLY the active `[From -> To]` variant pair onto the timeline and live preview
+   * using the current in-memory draft settings and draft custom keyframes.
+   */
+  private rebuildPairTimeline(preservePlayhead: boolean) {
+    const targetVariant = this.currentTargetVariant();
+    const toSerialized = this.currentSerializedVariants[this.currentFrameIndex];
+    if (!targetVariant || !toSerialized) return;
+
+    const settings =
+      this.draftSettings || this.controlPanel.getCurrentSettings();
+    const preferredPreview =
+      this.controlPanel.getPreviewFromVariant() ||
+      this.preferredPreviewFromByTarget[targetVariant.name];
+
+    const fromIndex = resolvePreviewFromIndex(
+      this.currentVariants,
+      this.currentFrameIndex,
+      settings.fromVariant,
+      preferredPreview,
+    );
+    const fromVariant = this.currentVariants[fromIndex] || targetVariant;
+    const fromSerialized =
+      this.currentSerializedVariants[fromIndex] || toSerialized;
+
+    if (
+      settings.fromVariant === "*" &&
+      fromVariant.name !== targetVariant.name
+    ) {
+      this.preferredPreviewFromByTarget[targetVariant.name] = fromVariant.name;
+      this.controlPanel.setPreviewFromVariant(fromVariant.name);
+    }
+
+    const activeSpec = buildSpecFromSettings(settings);
+    const prevRatio =
+      preservePlayhead && this.playbackController.getTotalTime() > 0
+        ? Math.max(
+            0,
+            Math.min(
+              1,
+              this.playbackController.currentTime /
+                this.playbackController.getTotalTime(),
+            ),
+          )
+        : 0;
+
+    const { animationData, pairVariants, pairSerializedVariants, totalTime } =
+      DataMapper.transformPairToAnimationData(
+        fromVariant,
+        targetVariant,
+        fromSerialized,
+        toSerialized,
+        activeSpec,
+        this.draftCustomKeyframes,
+      );
+
+    this.activePairVariants = pairVariants;
+    this.activePairSerialized = pairSerializedVariants;
+    this.propertiesPanel.setCurrentVariants(pairVariants);
+
+    this.playbackController.updateData({
+      animationData,
+      serializedVariants: pairSerializedVariants,
+      variants: pairVariants,
+      pairMode: true,
+    });
+    this.timelineManager.editor.setData(animationData);
+
+    const nextTime = preservePlayhead ? prevRatio * totalTime : 0;
+    this.playbackController.seek(nextTime);
+    this.updateTimeDisplay(nextTime, totalTime);
+  }
+
+  private requestTargetVariantSwitch(index: number) {
+    if (
+      index === this.currentFrameIndex ||
+      index < 0 ||
+      index >= this.currentVariants.length
+    ) {
+      return;
+    }
+    this.guardUnsavedBefore(
+      () => this.controlPanel.setSelectedFrame(this.currentFrameIndex),
+      () => {
+        this.playbackController.pause();
+        this.currentFrameIndex = index;
+        this.controlPanel.setSelectedFrame(index);
+        const targetVariant = this.currentVariants[index];
+        const savedIndex = targetVariant
+          ? (this.selectedTransitionsMap[targetVariant.name] ?? 0)
+          : 0;
+        this.loadActiveRule(savedIndex);
+      },
     );
   }
 
-  private handleDeleteTransition(index: number) {
-    const existingAnimation =
-      this.currentVariants[this.currentFrameIndex].animation || {};
+  private requestRuleSwitch(index: number) {
+    if (index === this.activeTransitionIndex) return;
+    this.guardUnsavedBefore(
+      () =>
+        this.controlPanel.syncSelectedTransitionUI(this.activeTransitionIndex),
+      () => {
+        this.playbackController.pause();
+        this.loadActiveRule(index);
+      },
+    );
+  }
 
-    if (
-      existingAnimation.transitions &&
-      index >= 0 &&
-      index < existingAnimation.transitions.length &&
-      existingAnimation.transitions.length > 1
-    ) {
-      existingAnimation.transitions.splice(index, 1);
+  private requestNewRule() {
+    const targetVariant = this.currentTargetVariant();
+    if (!targetVariant) return;
+    this.guardUnsavedBefore(
+      () =>
+        this.controlPanel.syncSelectedTransitionUI(this.activeTransitionIndex),
+      () => {
+        this.playbackController.pause();
+        const transitions = normalizeVariantTransitions(targetVariant);
+        // Prefer pre-selecting an unused concrete origin variant so creating a pair override is 1 click.
+        const usedOrigins = new Set(transitions.map((t) => t.from));
+        const candidateOrigin = this.currentVariants.find(
+          (v) => v.name !== targetVariant.name && !usedOrigins.has(v.name),
+        );
+        const defaultFrom = candidateOrigin ? candidateOrigin.name : "*";
+        const defaultName =
+          defaultFrom !== "*" &&
+          !transitions.some(
+            (t) => t.from === defaultFrom && t.name === "Default",
+          )
+            ? "Default"
+            : `Rule${transitions.length + 1}`;
+
+        this.activeTransitionIndex = -1;
+        this.savedCustomKeyframes = {};
+        this.draftCustomKeyframes = {};
+        this.controlPanel.startNewTransitionDraft(defaultFrom, defaultName);
+        this.draftSettings = this.controlPanel.getCurrentSettings();
+        this.controlPanel.setTimelineDirty(false);
+        this.timelineManager.editor.clearAllSelections();
+        this.propertiesPanel.resetKeyframePropertiesPanel();
+        this.rebuildPairTimeline(false);
+      },
+    );
+  }
+
+  private handleFromVariantChanged(fromValue: string) {
+    const targetVariant = this.currentTargetVariant();
+    if (!targetVariant) return;
+
+    const prevFrom = this.draftSettings?.fromVariant ?? "*";
+    const currentSettings = this.controlPanel.getCurrentSettings();
+    const transitions = normalizeVariantTransitions(targetVariant);
+
+    if (this.activeTransitionIndex >= 0) {
+      const currentRule = transitions[this.activeTransitionIndex];
+      if (currentRule && currentRule.from !== fromValue) {
+        const existingIdx = transitions.findIndex(
+          (t) => t.from === fromValue && t.name === currentRule.name,
+        );
+        const fallbackIdx =
+          existingIdx >= 0
+            ? existingIdx
+            : transitions.findIndex((t) => t.from === fromValue);
+        if (fallbackIdx >= 0 && fallbackIdx !== this.activeTransitionIndex) {
+          const savedSettings = extractSettingsFromTransition(
+            currentRule,
+            targetVariant.animation?.spec ||
+              targetVariant.animation?.default_spec,
+          );
+          const sanitizedOther: AnimationSettings = {
+            ...currentSettings,
+            fromVariant: savedSettings.fromVariant,
+            initialDelay: Number.isFinite(currentSettings.initialDelay)
+              ? currentSettings.initialDelay
+              : savedSettings.initialDelay,
+            duration: Number.isFinite(currentSettings.duration)
+              ? currentSettings.duration
+              : savedSettings.duration,
+          };
+          const otherFormClean = areSettingsEqual(
+            sanitizedOther,
+            savedSettings,
+          );
+          const keyframesClean = areCustomKeyframeMapsEqual(
+            this.draftCustomKeyframes,
+            this.savedCustomKeyframes,
+          );
+          if (otherFormClean && keyframesClean) {
+            this.loadActiveRule(fallbackIdx);
+            return;
+          }
+          // Rule has unsaved edits; keep the current origin selected while confirming.
+          this.controlPanel.updateInputs({
+            ...currentSettings,
+            fromVariant: prevFrom,
+          });
+          this.controlPanel.checkPropertiesChanged();
+          this.guardUnsavedBefore(
+            () => {},
+            () => {
+              this.playbackController.pause();
+              this.loadActiveRule(fallbackIdx);
+            },
+          );
+          return;
+        }
+      }
     }
 
-    this.currentVariants[this.currentFrameIndex].animation = existingAnimation;
+    this.draftSettings = currentSettings;
+    this.rebuildPairTimeline(true);
+  }
+
+  private handlePreviewFromChanged(previewFromName: string) {
+    const targetVariant = this.currentTargetVariant();
+    if (!targetVariant) return;
+    this.preferredPreviewFromByTarget[targetVariant.name] = previewFromName;
+    this.rebuildPairTimeline(true);
+  }
+
+  private handleSettingsDraftChanged(settings: AnimationSettings) {
+    this.draftSettings = { ...settings };
+    this.rebuildPairTimeline(true);
+  }
+
+  private handleDraftKeyframesChanged(
+    timelineId: string,
+    serialized: string | null,
+  ) {
+    if (serialized === null) {
+      delete this.draftCustomKeyframes[timelineId];
+    } else {
+      this.draftCustomKeyframes[timelineId] = serialized;
+    }
+    const timelineDirty = !areCustomKeyframeMapsEqual(
+      this.draftCustomKeyframes,
+      this.savedCustomKeyframes,
+    );
+    this.controlPanel.setTimelineDirty(timelineDirty);
+  }
+
+  private handleSave(settings: AnimationSettings) {
+    const targetVariant = this.currentTargetVariant();
+    if (!targetVariant) return;
+
+    const { animation, savedIndex } = applySavedTransitionDraft(
+      targetVariant,
+      this.activeTransitionIndex,
+      settings,
+      this.draftCustomKeyframes,
+    );
+    targetVariant.animation = animation;
+    this.preservedDraft = null;
 
     parent.postMessage(
       {
         pluginMessage: {
           type: "save-data",
-          frameName: this.currentVariants[this.currentFrameIndex].name,
-          data: JSON.stringify(existingAnimation),
+          frameName: targetVariant.name,
+          data: JSON.stringify(animation),
         },
       },
       "*",
     );
 
-    const targetVariant = this.currentVariants[this.currentFrameIndex];
-    if (targetVariant) {
-      this.selectedTransitionsMap[targetVariant.name] = 0;
-    }
+    this.selectedTransitionsMap[targetVariant.name] = savedIndex;
     setGlobalActiveTransitions(this.selectedTransitionsMap);
-
-    const newAnimationDataObject = DataMapper.transformDataToAnimationData(
-      this.currentVariants,
-      this.currentSerializedVariants,
-      this.selectedTransitionsMap,
-    );
-
-    this.playbackController.updateData({
-      animationData: newAnimationDataObject,
-      serializedVariants: this.currentSerializedVariants,
-      variants: this.currentVariants,
-    });
-
-    this.timelineManager.editor.setData(newAnimationDataObject);
-
-    this.controlPanel.setVariant(
-      this.currentVariants[this.currentFrameIndex],
-      this.currentVariants,
-      0,
-    );
+    this.loadActiveRule(savedIndex, { preservePlayhead: true });
   }
 
-  private handleTransitionSelected(index: number) {
-    const currentVariant = this.currentVariants[this.currentFrameIndex];
-    if (currentVariant) {
-      this.selectedTransitionsMap[currentVariant.name] = Math.max(0, index);
-    }
-    setGlobalActiveTransitions(this.selectedTransitionsMap);
+  private handleDiscard() {
+    this.preservedDraft = null;
+    const targetVariant = this.currentTargetVariant();
+    if (!targetVariant) return;
 
-    const newAnimationDataObject = DataMapper.transformDataToAnimationData(
-      this.currentVariants,
-      this.currentSerializedVariants,
-      this.selectedTransitionsMap,
+    const savedIndex =
+      this.activeTransitionIndex >= 0
+        ? this.activeTransitionIndex
+        : (this.selectedTransitionsMap[targetVariant.name] ?? 0);
+    this.loadActiveRule(savedIndex, { preservePlayhead: false });
+  }
+
+  private handleDeleteTransition(index: number) {
+    const targetVariant = this.currentTargetVariant();
+    if (!targetVariant) return;
+
+    const { animation, nextIndex } = applyDeletedTransition(
+      targetVariant,
+      index,
+    );
+    targetVariant.animation = animation;
+    this.preservedDraft = null;
+
+    parent.postMessage(
+      {
+        pluginMessage: {
+          type: "save-data",
+          frameName: targetVariant.name,
+          data: JSON.stringify(animation),
+        },
+      },
+      "*",
     );
 
-    this.playbackController.updateData({
-      animationData: newAnimationDataObject,
-      serializedVariants: this.currentSerializedVariants,
-      variants: this.currentVariants,
-    });
-
-    this.timelineManager.editor.setData(newAnimationDataObject);
-
-    if (currentVariant) {
-      this.controlPanel.setVariant(
-        currentVariant,
-        this.currentVariants,
-        Math.max(0, index),
-      );
-    }
+    this.selectedTransitionsMap[targetVariant.name] = nextIndex;
+    setGlobalActiveTransitions(this.selectedTransitionsMap);
+    this.loadActiveRule(nextIndex, { preservePlayhead: false });
   }
 
   private handleExport() {
@@ -510,6 +695,23 @@ class AnimationUI {
     document.body.appendChild(downloadAnchorNode);
     downloadAnchorNode.click();
     downloadAnchorNode.remove();
+  }
+
+  private requestImport(file: File) {
+    this.guardUnsavedBefore(
+      () => {},
+      () => this.handleImport(file),
+    );
+  }
+
+  private requestReset() {
+    this.guardUnsavedBefore(
+      () => {},
+      () => {
+        this.preservedDraft = null;
+        parent.postMessage({ pluginMessage: { type: "reset-data" } }, "*");
+      },
+    );
   }
 
   private handleImport(file: File) {
@@ -537,6 +739,7 @@ class AnimationUI {
                   type: "save-data",
                   frameName: targetVariant.name,
                   data: JSON.stringify(importedVariant.animation),
+                  silent: true,
                 },
               },
               "*",
@@ -544,50 +747,16 @@ class AnimationUI {
           }
         });
 
-        setGlobalActiveTransitions(this.selectedTransitionsMap);
-        const newAnimationData = DataMapper.transformDataToAnimationData(
-          this.currentVariants,
-          this.currentSerializedVariants,
-          this.selectedTransitionsMap,
-        );
-
-        this.playbackController.updateData({
-          animationData: newAnimationData,
-          serializedVariants: this.currentSerializedVariants,
-          variants: this.currentVariants,
-        });
-
-        this.timelineManager.editor.setData(newAnimationData);
+        this.preservedDraft = null;
         this.controlPanel.updateKeyframeSelector(
           this.currentVariants,
           this.currentFrameIndex,
         );
-        const targetVariant = this.currentVariants[this.currentFrameIndex];
+        const targetVariant = this.currentTargetVariant();
         const savedIndex = targetVariant
           ? (this.selectedTransitionsMap[targetVariant.name] ?? 0)
           : 0;
-        this.controlPanel.setVariant(
-          targetVariant,
-          this.currentVariants,
-          savedIndex,
-        );
-        if (targetVariant) {
-          this.timelineManager.updateRootNodeName(targetVariant.name);
-        }
-
-        const { keyframeTimes, totalTime } = DataMapper.calculateKeyframeData(
-          this.currentVariants,
-          this.selectedTransitionsMap,
-        );
-        const selectedKeyframe = keyframeTimes.find(
-          (kf) => kf.index === this.currentFrameIndex,
-        );
-        if (selectedKeyframe && totalTime > 0) {
-          this.isSeekingFromDropdown = true;
-          this.playbackController.seek(selectedKeyframe.time);
-          this.isSeekingFromDropdown = false;
-        }
-
+        this.loadActiveRule(savedIndex, { preservePlayhead: false });
         alert("Successfully imported and saved animation data to Figma!");
       } catch (err) {
         console.error("Error importing file:", err);
@@ -597,19 +766,23 @@ class AnimationUI {
     reader.readAsText(file);
   }
 
-  private updateFigmaPreview() {
-    const animatedNodes: SerializedNode[] = [];
-    const variantNode = this.currentSerializedVariants[this.currentFrameIndex];
-    DataMapper.collectNodesForPreview(variantNode, null, true, animatedNodes);
-    parent.postMessage(
-      {
-        pluginMessage: {
-          type: "update-figma-preview",
-          animatedNodes: animatedNodes,
-        },
-      },
-      "*",
-    );
+  private stashDraftIfDirty() {
+    const targetVariant = this.currentTargetVariant();
+    if (
+      !targetVariant ||
+      !this.currentComponentName ||
+      !this.controlPanel.hasUnsavedChanges()
+    ) {
+      return;
+    }
+    this.preservedDraft = {
+      componentName: this.currentComponentName,
+      toVariantName: targetVariant.name,
+      transitionIndex: this.activeTransitionIndex,
+      settings: this.controlPanel.getCurrentSettings(),
+      customKeyframes: { ...this.draftCustomKeyframes },
+      previewFromName: this.controlPanel.getPreviewFromVariant(),
+    };
   }
 
   private handleMessage(event: MessageEvent) {
@@ -621,7 +794,7 @@ class AnimationUI {
     switch (pluginMessage.type) {
       case "animation-ready": {
         this.isAnimationReady = true;
-        this.updateFigmaPreview(); // Ensure properties and metadata are synced
+        this.playbackController.seek(this.playbackController.currentTime);
         if (this.playAfterReady) {
           this.playAfterReady = false;
           this.playbackController.play();
@@ -648,41 +821,44 @@ class AnimationUI {
         break;
       }
       case "clear-timeline": {
+        this.stashDraftIfDirty();
+        this.playbackController.pause();
         this.currentSerializedVariants = [];
         this.currentVariants = [];
+        this.activePairVariants = [];
+        this.activePairSerialized = [];
         this.currentFrameIndex = 0;
         // Do not destroy/recreate the editor, just clear its data to preserve references
         this.timelineManager.editor.setData({ nodes: [], duration: 1 });
+        this.propertiesPanel.resetKeyframePropertiesPanel();
+        this.updateTimeDisplay(0, 0);
         break;
       }
       case "clear": {
+        this.stashDraftIfDirty();
+        this.playbackController.pause();
         document.getElementById("editor")!.style.display = "none";
         this.currentSerializedVariants = [];
         this.currentVariants = [];
+        this.activePairVariants = [];
+        this.activePairSerialized = [];
         this.currentFrameIndex = 0;
         break;
       }
       case "update": {
+        this.stashDraftIfDirty();
         this.isAnimationReady = false;
+        this.playbackController.pause();
         document.getElementById("editor")!.style.display = "block";
-        const { variants, serializedVariants, selectedVariantName } =
-          pluginMessage;
-        this.currentSerializedVariants = serializedVariants;
-        this.currentVariants = variants;
-        this.propertiesPanel.setCurrentVariants(variants);
-
-        setGlobalActiveTransitions(this.selectedTransitionsMap);
-        const animationData = DataMapper.transformDataToAnimationData(
+        const {
+          componentName,
           variants,
           serializedVariants,
-          this.selectedTransitionsMap,
-        );
-        this.timelineManager.editor.setData(animationData);
-        this.playbackController.updateData({
-          animationData: animationData,
-          serializedVariants: this.currentSerializedVariants,
-          variants: this.currentVariants,
-        });
+          selectedVariantName,
+        } = pluginMessage;
+        this.currentComponentName = componentName || "";
+        this.currentSerializedVariants = serializedVariants;
+        this.currentVariants = variants;
 
         let startIndex = 0;
         if (selectedVariantName) {
@@ -691,34 +867,52 @@ class AnimationUI {
           );
           if (index !== -1) startIndex = index;
         }
+
+        // Restore a preserved unsaved draft when returning to the same component & target variant.
+        const matchingDraft =
+          this.preservedDraft &&
+          this.preservedDraft.componentName === this.currentComponentName
+            ? this.preservedDraft
+            : null;
+        if (matchingDraft) {
+          const draftToIdx = variants.findIndex(
+            (v: Variant) => v.name === matchingDraft.toVariantName,
+          );
+          if (
+            draftToIdx !== -1 &&
+            (!selectedVariantName || draftToIdx === startIndex)
+          ) {
+            startIndex = draftToIdx;
+          }
+        }
+
         this.currentFrameIndex = startIndex;
-
         this.controlPanel.updateKeyframeSelector(variants, startIndex);
-        const targetVariant = variants[startIndex];
-        const savedIndex = targetVariant
-          ? (this.selectedTransitionsMap[targetVariant.name] ?? 0)
-          : 0;
-        this.controlPanel.setVariant(targetVariant, variants, savedIndex);
-        if (targetVariant) {
-          this.timelineManager.updateRootNodeName(targetVariant.name);
-        }
 
-        const { keyframeTimes, totalTime } = DataMapper.calculateKeyframeData(
-          this.currentVariants,
-          this.selectedTransitionsMap,
-        );
-        const selectedKeyframe = keyframeTimes.find(
-          (kf) => kf.index === startIndex,
-        );
-        if (selectedKeyframe && totalTime > 0) {
-          this.isSeekingFromDropdown = true;
-          this.playbackController.seek(selectedKeyframe.time);
-          this.isSeekingFromDropdown = false;
-        }
-        const timeDisplay = document.getElementById("playhead-time-display");
-        if (timeDisplay) {
-          const initialTime = selectedKeyframe ? selectedKeyframe.time : 0;
-          timeDisplay.textContent = `Time: ${initialTime.toFixed(2)}s / ${totalTime.toFixed(2)}s`;
+        const targetVariant = variants[startIndex];
+        if (
+          matchingDraft &&
+          targetVariant &&
+          targetVariant.name === matchingDraft.toVariantName
+        ) {
+          this.preservedDraft = null;
+          this.loadActiveRule(matchingDraft.transitionIndex, {
+            overrideSettings: matchingDraft.settings,
+            overrideCustomKeyframes: matchingDraft.customKeyframes,
+            overridePreviewFrom: matchingDraft.previewFromName,
+          });
+          this.controlPanel.checkPropertiesChanged();
+        } else {
+          if (
+            this.preservedDraft &&
+            this.preservedDraft.componentName !== this.currentComponentName
+          ) {
+            this.preservedDraft = null;
+          }
+          const savedIndex = targetVariant
+            ? (this.selectedTransitionsMap[targetVariant.name] ?? 0)
+            : 0;
+          this.loadActiveRule(savedIndex);
         }
 
         parent.postMessage(
@@ -749,12 +943,21 @@ class AnimationUI {
       case "transition-selection": {
         // Whether there is one component or variant selected to edit.
         const state = pluginMessage as TransitionSelectionMessage;
-        this.controlPanel.setTransitionSelection({
+        const parsedState = {
           valid: state.valid === true,
           count: typeof state.count === "number" ? state.count : 0,
           reason: state.reason,
           name: typeof state.name === "string" ? state.name : undefined,
-        });
+        };
+        let customHint: string | undefined;
+        if (!parsedState.valid) {
+          this.stashDraftIfDirty();
+          if (this.preservedDraft) {
+            const baseHint = transitionSelectionHint(parsedState);
+            customHint = `${baseHint} Unsaved draft for "${this.preservedDraft.componentName}" is kept until you re-select it.`;
+          }
+        }
+        this.controlPanel.setTransitionSelection(parsedState, customHint);
         break;
       }
     }

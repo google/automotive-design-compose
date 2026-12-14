@@ -784,6 +784,56 @@ async function prepareAndPopulatePreviewFrame(): Promise<void> {
   figma.ui.postMessage({ type: "animation-ready" });
 }
 
+/** Upgrades legacy pipe-delimited custom keyframe strings in-place to JSON. */
+function upgradeCustomKeyframeMap(
+  map: { [key: string]: string } | undefined,
+): boolean {
+  if (!map) return false;
+  let didUpgrade = false;
+  for (const [key, value] of Object.entries(map)) {
+    if (
+      typeof value === "string" &&
+      !value.startsWith("{") &&
+      value.indexOf("|") !== -1
+    ) {
+      const deserialized = deserializeKeyframes(value);
+      map[key] = serializeKeyframes(
+        deserialized.keyframes,
+        deserialized.targetEasing,
+      );
+      didUpgrade = true;
+    }
+  }
+  return didUpgrade;
+}
+
+/**
+ * Resolves the active component set or standalone component for persistence (`save-data` /
+ * `reset-data`). Checks `activeComponentSetId` first so edits stay saveable even while the user
+ * inspects a cloned layer inside the Preview Frame, falling back to the current canvas selection.
+ */
+async function resolveActiveComponentForPersistence(): Promise<{
+  componentSet: ComponentSetNode | null;
+  singleComponent: ComponentNode | null;
+}> {
+  if (activeComponentSetId) {
+    const activeNode = await figma.getNodeByIdAsync(activeComponentSetId);
+    if (activeNode) {
+      if (activeNode.type === "COMPONENT_SET") {
+        return { componentSet: activeNode, singleComponent: null };
+      }
+      if (activeNode.type === "COMPONENT") {
+        return { componentSet: null, singleComponent: activeNode };
+      }
+    }
+  }
+  const selection = figma.currentPage.selection;
+  if (selection.length === 1) {
+    return resolveComponentContext(selection[0]);
+  }
+  return { componentSet: null, singleComponent: null };
+}
+
 async function updateSelection() {
   if (isSelectingPreviewFrame) {
     const selection = figma.currentPage.selection;
@@ -943,21 +993,15 @@ async function updateSelection() {
         : null;
       let upgraded = false;
 
-      if (animationData && animationData.customKeyframeData) {
-        for (const [key, value] of Object.entries(
-          animationData.customKeyframeData,
-        )) {
-          if (
-            typeof value === "string" &&
-            !value.startsWith("{") &&
-            value.indexOf("|") !== -1
-          ) {
-            const deserialized = deserializeKeyframes(value);
-            animationData.customKeyframeData[key] = serializeKeyframes(
-              deserialized.keyframes,
-              deserialized.targetEasing,
-            );
-            upgraded = true;
+      if (animationData) {
+        if (upgradeCustomKeyframeMap(animationData.customKeyframeData)) {
+          upgraded = true;
+        }
+        if (Array.isArray(animationData.transitions)) {
+          for (const transition of animationData.transitions) {
+            if (upgradeCustomKeyframeMap(transition?.customKeyframeData)) {
+              upgraded = true;
+            }
           }
         }
       }
@@ -1163,12 +1207,8 @@ async function updateSelection() {
       if (msg.type === "save-data") {
         (async () => {
           const { frameName, data } = msg;
-          const selection = figma.currentPage.selection;
-          if (selection.length !== 1) return;
-
-          const node = selection[0];
           const { componentSet, singleComponent } =
-            await resolveComponentContext(node);
+            await resolveActiveComponentForPersistence();
 
           let variant: SceneNode | undefined;
           if (componentSet) {
@@ -1181,98 +1221,14 @@ async function updateSelection() {
 
           if (variant) {
             variant.setSharedPluginData("designcompose", "squoosh", data);
-          }
-        })();
-      }
-      if (msg.type === "save-custom-keyframes") {
-        (async () => {
-          const { timelineId, endingVariantName, serializedKeyframes } = msg;
-          const selection = figma.currentPage.selection;
-          if (selection.length !== 1) return;
-
-          const node = selection[0];
-          const { componentSet, singleComponent } =
-            await resolveComponentContext(node);
-
-          let variant: SceneNode | undefined;
-          if (componentSet) {
-            variant = componentSet.children.find(
-              (child) => child.name === endingVariantName,
-            );
-          } else if (
-            singleComponent &&
-            singleComponent.name === endingVariantName
-          ) {
-            variant = singleComponent;
-          }
-
-          if (variant) {
-            interface AnimationObject {
-              customKeyframeData?: { [key: string]: string };
+            if (!msg.silent) {
+              figma.notify(`Saved transitions for "${frameName}".`);
             }
-            const existingAnimationData = variant.getSharedPluginData(
-              "designcompose",
-              "squoosh",
+          } else {
+            figma.notify(
+              `Could not save "${frameName}": active component was not found.`,
+              { error: true },
             );
-            const animationObject: AnimationObject = existingAnimationData
-              ? (JSON.parse(existingAnimationData) as AnimationObject)
-              : {};
-
-            if (!animationObject.customKeyframeData) {
-              animationObject.customKeyframeData = {};
-            }
-            animationObject.customKeyframeData[timelineId] =
-              serializedKeyframes;
-
-            const dataToSave = JSON.stringify(animationObject);
-            variant.setSharedPluginData("designcompose", "squoosh", dataToSave);
-          }
-        })();
-      }
-      if (msg.type === "delete-custom-timeline") {
-        (async () => {
-          const { timelineId } = msg;
-          const selection = figma.currentPage.selection;
-          if (selection.length !== 1) return;
-
-          const node = selection[0];
-          const { componentSet, singleComponent } =
-            await resolveComponentContext(node);
-
-          let variants: SceneNode[] = [];
-          if (componentSet) {
-            variants = [...componentSet.children];
-          } else if (singleComponent) {
-            variants = [singleComponent];
-          }
-
-          for (const variant of variants) {
-            if (variant.type !== "COMPONENT") continue;
-            const existingAnimationData = variant.getSharedPluginData(
-              "designcompose",
-              "squoosh",
-            );
-            if (existingAnimationData) {
-              interface AnimationObject {
-                customKeyframeData?: { [key: string]: string };
-              }
-              const animationObject: AnimationObject = JSON.parse(
-                existingAnimationData,
-              );
-
-              if (
-                animationObject.customKeyframeData &&
-                animationObject.customKeyframeData[timelineId]
-              ) {
-                delete animationObject.customKeyframeData[timelineId];
-                const dataToSave = JSON.stringify(animationObject);
-                variant.setSharedPluginData(
-                  "designcompose",
-                  "squoosh",
-                  dataToSave,
-                );
-              }
-            }
           }
         })();
       }
@@ -1421,18 +1377,22 @@ async function updateSelection() {
       }
       if (msg.type === "reset-data") {
         (async () => {
-          const selection = figma.currentPage.selection;
-          if (selection.length !== 1) return;
-
-          const node = selection[0];
           const { componentSet, singleComponent } =
-            await resolveComponentContext(node);
+            await resolveActiveComponentForPersistence();
 
           let variants: SceneNode[] = [];
           if (componentSet) {
             variants = [...componentSet.children];
           } else if (singleComponent) {
             variants = [singleComponent];
+          }
+
+          if (variants.length === 0) {
+            figma.notify(
+              "Could not reset component: active component was not found.",
+              { error: true },
+            );
+            return;
           }
 
           if (variants.length > 0) {

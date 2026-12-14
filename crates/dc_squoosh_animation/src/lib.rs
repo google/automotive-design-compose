@@ -558,6 +558,36 @@ pub enum AnimatableProperty {
     Other(String),
 }
 
+impl AnimatableProperty {
+    /// Returns the canonical protobuf wire key documented on `NodeAnimation.timelines`.
+    pub fn canonical_key(&self) -> String {
+        match self {
+            AnimatableProperty::Opacity => "Opacity".to_string(),
+            AnimatableProperty::X => "X".to_string(),
+            AnimatableProperty::Y => "Y".to_string(),
+            AnimatableProperty::TranslateX => "TranslateX".to_string(),
+            AnimatableProperty::TranslateY => "TranslateY".to_string(),
+            AnimatableProperty::Width => "Width".to_string(),
+            AnimatableProperty::Height => "Height".to_string(),
+            AnimatableProperty::CornerRadius => "CornerRadius".to_string(),
+            AnimatableProperty::TopLeftRadius => "TopLeftRadius".to_string(),
+            AnimatableProperty::TopRightRadius => "TopRightRadius".to_string(),
+            AnimatableProperty::BottomLeftRadius => "BottomLeftRadius".to_string(),
+            AnimatableProperty::BottomRightRadius => "BottomRightRadius".to_string(),
+            AnimatableProperty::ArcData => "ArcData".to_string(),
+            AnimatableProperty::StrokeWeight => "StrokeWeight".to_string(),
+            AnimatableProperty::Rotation => "Rotation".to_string(),
+            AnimatableProperty::ScaleX => "ScaleX".to_string(),
+            AnimatableProperty::ScaleY => "ScaleY".to_string(),
+            AnimatableProperty::FillSolid(idx) => format!("FillSolid:{idx}"),
+            AnimatableProperty::FillGradient(idx) => format!("FillGradient:{idx}"),
+            AnimatableProperty::StrokeSolid(idx) => format!("StrokeSolid:{idx}"),
+            AnimatableProperty::StrokeGradient(idx) => format!("StrokeGradient:{idx}"),
+            AnimatableProperty::Other(s) => s.clone(),
+        }
+    }
+}
+
 impl std::str::FromStr for AnimatableProperty {
     type Err = std::convert::Infallible;
 
@@ -886,6 +916,10 @@ pub fn sample_timeline_clock(
 pub struct ParsedNodeAnimation {
     pub duration_secs: f32,
     pub initial_delay_secs: f32,
+    /// Exact cycle duration in nanoseconds preserved directly from `proto::Duration`.
+    pub duration_nanos: u128,
+    /// Exact initial delay in nanoseconds preserved directly from `proto::Duration`.
+    pub initial_delay_nanos: u128,
     pub repeat_mode: RepeatMode,
     pub direction: PlaybackDirection,
     pub trigger: AnimationTrigger,
@@ -899,8 +933,8 @@ impl ParsedNodeAnimation {
     /// Compares playback-relevant fields only, excluding `source_hash` and `source_file_version`
     /// so metadata/provenance updates never reset live animation clocks.
     pub fn playback_eq(&self, other: &Self) -> bool {
-        self.duration_secs == other.duration_secs
-            && self.initial_delay_secs == other.initial_delay_secs
+        self.duration_nanos == other.duration_nanos
+            && self.initial_delay_nanos == other.initial_delay_nanos
             && self.repeat_mode == other.repeat_mode
             && self.direction == other.direction
             && self.trigger == other.trigger
@@ -910,19 +944,9 @@ impl ParsedNodeAnimation {
 
     /// Samples this animation's clock at `elapsed_nanos`.
     pub fn sample_clock_nanos(&self, elapsed_nanos: u128) -> RepeatSample {
-        let duration_nanos = if self.duration_secs.is_finite() && self.duration_secs > 0.0 {
-            ((self.duration_secs as f64) * 1_000_000_000.0).round() as u128
-        } else {
-            0
-        };
-        let delay_nanos = if self.initial_delay_secs.is_finite() && self.initial_delay_secs > 0.0 {
-            ((self.initial_delay_secs as f64) * 1_000_000_000.0).round() as u128
-        } else {
-            0
-        };
         sample_timeline_clock_nanos(
-            duration_nanos,
-            delay_nanos,
+            self.duration_nanos,
+            self.initial_delay_nanos,
             self.repeat_mode,
             self.direction,
             elapsed_nanos,
@@ -931,13 +955,7 @@ impl ParsedNodeAnimation {
 
     /// Samples this animation's clock at `elapsed`.
     pub fn sample_clock(&self, elapsed: Duration) -> RepeatSample {
-        sample_timeline_clock(
-            self.duration_secs,
-            self.initial_delay_secs,
-            self.repeat_mode,
-            self.direction,
-            elapsed,
-        )
+        self.sample_clock_nanos(elapsed.as_nanos())
     }
 
     /// Evaluates a single `prop` at `elapsed_nanos` against `base_value`.
@@ -1059,20 +1077,26 @@ impl From<proto::AnimationTrigger> for AnimationTrigger {
     }
 }
 
+fn proto_duration_to_nanos(seconds: i64, nanos: i32) -> u128 {
+    let total = (seconds as i128).saturating_mul(1_000_000_000).saturating_add(nanos as i128);
+    if total <= 0 {
+        0
+    } else {
+        total as u128
+    }
+}
+
 impl From<proto::NodeAnimation> for ParsedNodeAnimation {
     fn from(p: proto::NodeAnimation) -> Self {
-        let duration_secs = p
-            .duration
-            .as_ref()
-            .map(|d| d.seconds as f32 + d.nanos as f32 / 1e9)
-            .unwrap_or(0.0)
-            .max(0.0);
-        let initial_delay_secs = p
+        let duration_nanos =
+            p.duration.as_ref().map(|d| proto_duration_to_nanos(d.seconds, d.nanos)).unwrap_or(0);
+        let initial_delay_nanos = p
             .initial_delay
             .as_ref()
-            .map(|d| d.seconds as f32 + d.nanos as f32 / 1e9)
-            .unwrap_or(0.0)
-            .max(0.0);
+            .map(|d| proto_duration_to_nanos(d.seconds, d.nanos))
+            .unwrap_or(0);
+        let duration_secs = (duration_nanos as f64 / 1_000_000_000.0) as f32;
+        let initial_delay_secs = (initial_delay_nanos as f64 / 1_000_000_000.0) as f32;
         let repeat_mode =
             p.repeat_type.as_ref().map(|r| RepeatMode::from(r.clone())).unwrap_or_default();
         let direction = p
@@ -1094,6 +1118,8 @@ impl From<proto::NodeAnimation> for ParsedNodeAnimation {
         ParsedNodeAnimation {
             duration_secs,
             initial_delay_secs,
+            duration_nanos,
+            initial_delay_nanos,
             repeat_mode,
             direction,
             trigger,
@@ -1188,6 +1214,10 @@ mod tests {
         name: String,
         duration_secs: f32,
         initial_delay_secs: f32,
+        #[serde(default)]
+        duration_nanos: Option<u128>,
+        #[serde(default)]
+        initial_delay_nanos: Option<u128>,
         repeat_mode: String,
         repeat_count: Option<u32>,
         direction: String,
@@ -1306,15 +1336,32 @@ mod tests {
                 "Alternate" => PlaybackDirection::Alternate,
                 other => panic!("Unsupported direction: {other}"),
             };
-            let elapsed = Duration::from_secs((case.elapsed_nanos / 1_000_000_000) as u64)
-                + Duration::from_nanos((case.elapsed_nanos % 1_000_000_000) as u64);
-            let actual = sample_timeline_clock(
-                case.duration_secs,
-                case.initial_delay_secs,
-                repeat_mode,
-                direction,
-                elapsed,
-            );
+            let actual = if let Some(dur_ns) = case.duration_nanos {
+                let delay_ns = case.initial_delay_nanos.unwrap_or_else(|| {
+                    if case.initial_delay_secs.is_finite() && case.initial_delay_secs > 0.0 {
+                        ((case.initial_delay_secs as f64) * 1_000_000_000.0).round() as u128
+                    } else {
+                        0
+                    }
+                });
+                sample_timeline_clock_nanos(
+                    dur_ns,
+                    delay_ns,
+                    repeat_mode,
+                    direction,
+                    case.elapsed_nanos,
+                )
+            } else {
+                let elapsed = Duration::from_secs((case.elapsed_nanos / 1_000_000_000) as u64)
+                    + Duration::from_nanos((case.elapsed_nanos % 1_000_000_000) as u64);
+                sample_timeline_clock(
+                    case.duration_secs,
+                    case.initial_delay_secs,
+                    repeat_mode,
+                    direction,
+                    elapsed,
+                )
+            };
             assert!(
                 (actual.fraction - case.expected.fraction).abs() <= tol,
                 "{}: fraction actual={} expected={}",
@@ -1652,5 +1699,35 @@ mod tests {
         ] {
             assert!((bad.apply(0.35) - 0.35).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn test_parsed_node_animation_exact_decimal_nanos() {
+        // 2.2s in f32 rounds to 2.200000047683716s; exact u128 nanos must settle at 2_200_000_000.
+        let mut proto_anim = proto::NodeAnimation {
+            direction: proto::PlaybackDirection::PLAYBACK_DIRECTION_NORMAL.into(),
+            trigger: proto::AnimationTrigger::ANIMATION_TRIGGER_ON_VISIBLE.into(),
+            ..Default::default()
+        };
+        let dur = proto_anim.duration.mut_or_insert_default();
+        dur.seconds = 2;
+        dur.nanos = 200_000_000;
+        proto_anim.repeat_type.mut_or_insert_default().mut_no_repeat();
+
+        let parsed = ParsedNodeAnimation::from(proto_anim.clone());
+        assert_eq!(parsed.duration_nanos, 2_200_000_000);
+        let at_end = parsed.sample_clock_nanos(2_200_000_000);
+        assert!(!at_end.is_active, "NoRepeat must settle at exact 2.2s boundary");
+        assert!((at_end.fraction - 1.0).abs() < 1e-6);
+
+        // Alternate LoopForever must flip to reverse leg at exact 2.2s boundary.
+        let mut alt_proto = proto_anim;
+        alt_proto.direction = proto::PlaybackDirection::PLAYBACK_DIRECTION_ALTERNATE.into();
+        alt_proto.repeat_type.mut_or_insert_default().mut_loop_forever();
+        let alt_parsed = ParsedNodeAnimation::from(alt_proto);
+        let at_wrap = alt_parsed.sample_clock_nanos(2_200_000_000);
+        assert!(at_wrap.is_active);
+        assert!(at_wrap.is_reverse, "Alternate must enter reverse leg at exact 2.2s boundary");
+        assert!((at_wrap.fraction - 1.0).abs() < 1e-6);
     }
 }

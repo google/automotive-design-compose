@@ -869,12 +869,20 @@ pub(crate) fn parse_squoosh_plugin_override(
             );
             match serde_json::from_str::<AnimationOverrideJson>(anim_str) {
                 Ok(anim) => {
-                    log::debug!(
-                        "Figma Import: Successfully parsed squoosh animation format for node {}, name: {}",
-                        node.id,
-                        node.name
-                    );
-                    return Some(AnimationOverride::from(&anim).into());
+                    if let Err(err) = anim.validate() {
+                        log::warn!(
+                            "Figma Import: Ignoring invalid squoosh animation plugin data for node {}: {}",
+                            node.id,
+                            err
+                        );
+                    } else {
+                        log::debug!(
+                            "Figma Import: Successfully parsed squoosh animation format for node {}, name: {}",
+                            node.id,
+                            node.name
+                        );
+                        return Some(AnimationOverride::from(&anim).into());
+                    }
                 }
                 Err(e) => {
                     log::error!(
@@ -3098,5 +3106,36 @@ mod tests {
             AnimationOverride::from(&disable_json).into();
         let shadowed_all = find_shadowed_rest_pairs(&disable_ovr, &rest_matrix);
         assert_eq!(shadowed_all.len(), 2);
+    }
+
+    #[test]
+    fn parse_squoosh_plugin_override_rejects_invalid_matrix_and_fractions() {
+        let mut bad_wildcard_node = test_component("99:1", "State=A", vec![]);
+        bad_wildcard_node.shared_plugin_data.insert(
+            "designcompose".to_string(),
+            HashMap::from([(
+                "squoosh".to_string(),
+                r#"{"transitions":[{"from":"*","to":"*","name":"Default","spec":{"animation":{"Smooth":{"duration":{"secs":0,"nanos":300000000},"easing":"Linear"}}}}]}"#
+                    .to_string(),
+            )]),
+        );
+        assert!(
+            parse_squoosh_plugin_override(&bad_wildcard_node).is_none(),
+            "invalid * -> * transition must be rejected by validate()"
+        );
+
+        let mut bad_fraction_node = test_component("99:2", "State=A", vec![]);
+        bad_fraction_node.shared_plugin_data.insert(
+            "designcompose".to_string(),
+            HashMap::from([(
+                "squoosh".to_string(),
+                r#"{"override":"Custom","spec":{"animation":{"Smooth":{"duration":{"secs":0,"nanos":300000000},"easing":"Linear"}},"timelines":{"opacity":{"target_easing":"Linear","keyframes":[{"fraction":1.5,"value":{"Scalar":1.0},"easing":"Linear"}]}}}}"#
+                    .to_string(),
+            )]),
+        );
+        assert!(
+            parse_squoosh_plugin_override(&bad_fraction_node).is_none(),
+            "out-of-range keyframe fraction must be rejected by validate()"
+        );
     }
 }

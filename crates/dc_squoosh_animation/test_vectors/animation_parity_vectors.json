@@ -617,6 +617,54 @@
       "direction": "Alternate",
       "elapsed_nanos": 100000000,
       "expected": { "fraction": 0.0, "is_reverse": true, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "DecimalDuration_0_3s_NoRepeat_ExactEnd",
+      "duration_secs": 0.3,
+      "duration_nanos": 300000000,
+      "initial_delay_secs": 0.0,
+      "initial_delay_nanos": 0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Normal",
+      "elapsed_nanos": 300000000,
+      "expected": { "fraction": 1.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "DecimalDuration_2_2s_NoRepeat_ExactEnd",
+      "duration_secs": 2.2,
+      "duration_nanos": 2200000000,
+      "initial_delay_secs": 0.0,
+      "initial_delay_nanos": 0,
+      "repeat_mode": "NoRepeat",
+      "repeat_count": null,
+      "direction": "Normal",
+      "elapsed_nanos": 2200000000,
+      "expected": { "fraction": 1.0, "is_reverse": false, "is_active": false, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "DecimalDuration_2_2s_LoopForever_ExactWrap",
+      "duration_secs": 2.2,
+      "duration_nanos": 2200000000,
+      "initial_delay_secs": 0.0,
+      "initial_delay_nanos": 0,
+      "repeat_mode": "LoopForever",
+      "repeat_count": null,
+      "direction": "Normal",
+      "elapsed_nanos": 2200000000,
+      "expected": { "fraction": 0.0, "is_reverse": false, "is_active": true, "in_delay": false, "pending_delay_secs": null }
+    },
+    {
+      "name": "DecimalDuration_2_2s_Alternate_ExactWrap",
+      "duration_secs": 2.2,
+      "duration_nanos": 2200000000,
+      "initial_delay_secs": 0.0,
+      "initial_delay_nanos": 0,
+      "repeat_mode": "LoopForever",
+      "repeat_count": null,
+      "direction": "Alternate",
+      "elapsed_nanos": 2200000000,
+      "expected": { "fraction": 1.0, "is_reverse": true, "is_active": true, "in_delay": false, "pending_delay_secs": null }
     }
   ]
 }

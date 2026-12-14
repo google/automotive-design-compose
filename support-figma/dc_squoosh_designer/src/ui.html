@@ -42,6 +42,8 @@
         padding: 0;
         height: 100%;
         font-family: var(--font-family);
+        font-size: 11px;
+        line-height: 16px;
         background-color: var(--figma-color-bg);
         color: var(--figma-color-text);
         position: relative;
@@ -60,8 +62,7 @@
         z-index: 1000;
       }
       #timeline-container,
-      #controls,
-      #editor {
+      #controls {
         flex-shrink: 0;
         position: relative;
         border-bottom: 1px solid var(--figma-color-border);
@@ -71,7 +72,7 @@
         display: flex;
         flex-direction: column;
         align-items: stretch;
-        gap: 8px;
+        gap: 6px;
       }
       [hidden] {
         display: none !important;
@@ -581,7 +582,7 @@
         color: var(--figma-color-text-secondary);
         white-space: nowrap;
       }
-      :is(#controls, #motion-view) button {
+      :is(#controls, #editor, #motion-view) button {
         flex: 0 0 auto;
         display: inline-flex;
         align-items: center;
@@ -597,27 +598,37 @@
         border-radius: 6px;
         cursor: pointer;
       }
-      :is(#controls, #motion-view) button:hover:not(:disabled) {
+      :is(#controls, #editor, #motion-view) button:hover:not(:disabled) {
         background-color: var(--figma-color-bg-hover);
       }
       /* A control that cannot apply to what is selected is switched off, not hidden. */
-      :is(#controls, #motion-view) button:disabled {
+      :is(#controls, #editor, #motion-view) button:disabled {
         opacity: 0.45;
         cursor: not-allowed;
       }
-      :is(#controls, #motion-view) button:focus-visible,
-      :is(#controls, #motion-view) select:focus-visible {
+      :is(#controls, #editor, #motion-view) button:focus-visible,
+      :is(#controls, #editor, #motion-view) select:focus-visible,
+      :is(#controls, #editor, #motion-view) input:focus-visible {
         outline: 2px solid var(--figma-color-border-selected);
         outline-offset: 1px;
       }
-      :is(#controls, #motion-view) button.btn-primary {
+      :is(#controls, #editor, #motion-view) button.btn-primary {
         color: var(--figma-color-text-onbrand);
         background-color: var(--figma-color-bg-brand);
         border-color: transparent;
         font-weight: 600;
       }
-      :is(#controls, #motion-view) button.btn-primary:hover {
+      :is(#controls, #editor, #motion-view) button.btn-primary:hover:not(:disabled) {
         background-color: var(--figma-color-bg-brand-hover);
+      }
+      :is(#controls, #editor, #motion-view) button.btn-danger-outline {
+        color: var(--figma-color-text-danger, #dc3412);
+      }
+      :is(#controls, #editor, #motion-view) button.btn-danger-outline:hover:not(:disabled) {
+        border-color: var(
+          --figma-color-border-danger,
+          var(--figma-color-bg-danger, #f24822)
+        );
       }
       /* Developer tools: still reachable, visually secondary. */
       :is(#controls, #motion-view) button.btn-quiet {
@@ -705,12 +716,13 @@
         height: 24px;
         padding: 0 8px;
         font-family: monospace;
-        font-size: 12px;
-        font-weight: bold;
+        font-size: 11px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
         white-space: nowrap;
         background: var(--figma-color-bg-secondary);
         border: 1px solid var(--figma-color-border);
-        border-radius: 4px;
+        border-radius: 6px;
       }
       /* One line of its own with an ellipsis; the full text is in its title. */
       #motion-status {
@@ -883,21 +895,43 @@
       .issues-item-hint {
         color: var(--figma-color-text-secondary);
       }
+      #keyframe-select {
+        height: 26px;
+        padding: 0 8px;
+        font-family: inherit;
+        font-size: 11px;
+        border-radius: 6px;
+      }
       #timeline-container {
         padding: 0;
+        border-bottom: none;
         overflow: hidden;
         height: 290px;
         display: flex;
         flex-direction: column;
       }
       #timeline-resizer {
-        height: 8px;
+        position: relative;
+        height: 7px;
         cursor: ns-resize;
-        background-color: var(--figma-color-border);
+        background-color: var(--figma-color-bg-secondary);
+        border-top: 1px solid var(--figma-color-border);
+        border-bottom: 1px solid var(--figma-color-border);
         flex-shrink: 0;
       }
+      #timeline-resizer::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 28px;
+        height: 2px;
+        border-radius: 1px;
+        background-color: var(--figma-color-border-strong, var(--figma-color-border));
+      }
       #timeline-resizer:hover {
-        background-color: var(--figma-color-border-strong);
+        background-color: var(--figma-color-bg-hover);
       }
       #main-scroll-container {
         flex: 1 1 0%;
@@ -909,39 +943,136 @@
       }
       #editor {
         flex-shrink: 0;
+        padding: var(--size-4);
+        border-bottom: none;
         overflow: visible;
+        font-size: 11px;
+        line-height: 16px;
+      }
+      #editor button {
+        height: 24px;
+        padding: 0 8px;
+      }
+      .panel-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 2px 8px;
+        padding: 6px 10px;
+        background-color: var(--figma-color-bg-secondary);
+        border-bottom: 1px solid var(--figma-color-border);
+      }
+      .panel-header h3 {
+        margin: 0;
+        font-size: 11px;
+        line-height: 16px;
+        font-weight: 600;
+        color: var(--figma-color-text);
+        white-space: nowrap;
+      }
+      .panel-hint {
+        margin: 0;
+        font-size: 10px;
+        line-height: 14px;
+        color: var(--figma-color-text-secondary);
       }
       .form-grid {
         display: grid;
-        grid-template-columns: 120px 1fr;
-        gap: 8px;
-        align-items: start;
+        grid-template-columns: 74px minmax(0, 1fr) 68px minmax(0, 1fr);
+        gap: 5px 8px;
+        align-items: center;
+        padding: 8px 10px;
+      }
+      #keyframe-properties .form-grid,
+      #animation-section-properties .form-grid {
+        grid-template-columns: 56px minmax(0, 1fr) 52px minmax(0, 1fr);
+      }
+      .editor-span-full {
+        grid-column: 2 / -1;
+        min-width: 0;
+      }
+      .editor-static-value {
+        min-width: 0;
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--figma-color-text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .editor-static-muted {
+        font-family: monospace;
+        font-size: 10px;
+        color: var(--figma-color-text-secondary);
+      }
+      .editor-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        background-color: var(--figma-color-bg-secondary);
+        border-top: 1px solid var(--figma-color-border);
+      }
+      .editor-actions-spacer {
+        flex: 1 1 0;
+      }
+      #multi-keyframes-list {
+        padding: 8px 10px;
+        font-size: 11px;
+        line-height: 16px;
+      }
+      #remove-all-keyframes-button {
+        margin: 0 10px 8px;
       }
       label {
-        font-weight: bold;
+        font-weight: 500;
       }
       .figma-label {
-        font-size: var(--figma-font-size-small);
-        color: var(--figma-color-text);
-        font-weight: var(--figma-font-weight-medium);
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--figma-color-text-secondary);
+        font-weight: 500;
+        white-space: nowrap;
       }
       .figma-secondary-label {
-        font-size: var(--figma-font-size-xsmall);
+        font-size: 10px;
+        line-height: 14px;
         color: var(--figma-color-text-secondary);
-        font-weight: var(--figma-font-weight-normal);
+        font-weight: 400;
       }
       input,
       select {
         width: 100%;
+        min-width: 0;
         background-color: var(--figma-color-bg-secondary);
         color: var(--figma-color-text);
         border: 1px solid var(--figma-color-border);
         border-radius: 4px;
         padding: 4px;
+        font-family: inherit;
+        font-size: 11px;
+      }
+      #editor input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+      #editor select {
+        height: 24px;
+        padding: 0 6px;
+      }
+      #editor input[type="color"] {
+        height: 24px;
+        width: 44px;
+        padding: 2px;
       }
       .form-grid input[type="checkbox"] {
         width: auto;
+        height: auto;
         justify-self: start;
+      }
+      #keyframe-property-corner-radius-editor .form-grid {
+        grid-template-columns: 24px minmax(0, 1fr) 24px minmax(0, 1fr);
+        padding: 0;
+        gap: 4px 6px;
       }
       .clickable {
         cursor: pointer;
@@ -1125,48 +1256,41 @@
     <div id="editor">
       <div id="editor-content">
         <div class="panel" id="animation-properties">
-          <h3>Animation Properties</h3>
-          <p
-            style="
-              font-size: 0.8em;
-              color: var(--figma-color-text-secondary);
-              margin-top: -8px;
-              margin-bottom: 16px;
-            "
-          >
-            Declares the animation settings to squoosh into this state. This
-            means the duration and easing defined here apply to the transition
-            *leading up to* this keyframe, not after it.
-          </p>
+          <div class="panel-header">
+            <h3>Animation Properties</h3>
+            <p class="panel-hint">
+              Applies to the transition leading into this state.
+            </p>
+          </div>
           <div class="form-grid">
             <label for="transition-select" class="figma-label"
               >Transition</label
             >
-            <select id="transition-select">
+            <select id="transition-select" class="editor-span-full">
               <option value="0">Default</option>
             </select>
 
             <label for="from-variant" class="figma-label">From State</label>
-            <select id="from-variant">
+            <select id="from-variant" class="editor-span-full">
               <option value="*">* (Any Origin)</option>
             </select>
 
             <label class="figma-label">To State</label>
-            <span id="variant-name-display"></span>
+            <span
+              id="variant-name-display"
+              class="editor-static-value editor-span-full"
+            ></span>
 
-            <label for="animation-name" class="figma-label"
-              >Animation Name</label
-            >
+            <label for="animation-name" class="figma-label">Name</label>
             <input
               type="text"
               id="animation-name"
+              class="editor-span-full"
               value="Default"
               placeholder="Default"
             />
 
-            <label for="initial-delay" class="figma-label"
-              >Initial Delay (s)</label
-            >
+            <label for="initial-delay" class="figma-label">Delay (s)</label>
             <input type="number" id="initial-delay" step="0.1" value="0" />
 
             <label for="duration" class="figma-label">Duration (s)</label>
@@ -1200,24 +1324,50 @@
               <option value="Stop">Stop</option>
             </select>
           </div>
-          <button id="save-button" style="margin-top: 16px">
-            Save Properties
-          </button>
-          <button id="discard-button" style="margin-top: 16px">
-            Discard Changes
-          </button>
-          <button id="delete-transition-button" style="margin-top: 16px; margin-left: 8px; color: #f24822;">
-            Delete Transition
-          </button>
+          <div class="editor-actions">
+            <button id="save-button" class="btn-primary">Save Properties</button>
+            <button id="discard-button">Discard Changes</button>
+            <span class="editor-actions-spacer" aria-hidden="true"></span>
+            <button id="delete-transition-button" class="btn-danger-outline">
+              Delete Transition
+            </button>
+          </div>
         </div>
         <div class="panel" id="keyframe-properties">
-          <h3 id="keyframe-panel-title">Keyframe Properties</h3>
+          <div class="panel-header">
+            <h3 id="keyframe-panel-title">Keyframe Properties</h3>
+          </div>
           <div id="single-keyframe-properties">
             <div class="form-grid">
-              <label for="keyframe-node-name" class="figma-label">Node:</label>
-              <span id="keyframe-node-name" class="clickable"></span>
-              <label for="keyframe-id" class="figma-label">ID:</label>
-              <span id="keyframe-id"></span>
+              <label for="keyframe-node-name" class="figma-label">Node</label>
+              <span
+                id="keyframe-node-name"
+                class="editor-static-value clickable"
+              ></span>
+              <label for="keyframe-id" class="figma-label">ID</label>
+              <span
+                id="keyframe-id"
+                class="editor-static-value editor-static-muted"
+              ></span>
+
+              <label for="keyframe-variant-name" class="figma-label"
+                >Variant</label
+              >
+              <span
+                id="keyframe-variant-name"
+                class="editor-static-value editor-span-full"
+              ></span>
+
+              <label for="keyframe-property-name" class="figma-label"
+                >Property</label
+              >
+              <span
+                id="keyframe-property-name"
+                class="editor-static-value"
+              ></span>
+              <label class="figma-label">Locked</label>
+              <input type="checkbox" id="keyframe-locked-status" disabled />
+
               <label for="keyframe-time-input" class="figma-label"
                 >Time (s)</label
               >
@@ -1233,17 +1383,9 @@
                 min="0"
                 max="1"
               />
-              <label for="keyframe-variant-name" class="figma-label"
-                >Variant:</label
-              >
-              <span id="keyframe-variant-name"></span>
-              <label for="keyframe-property-name" class="figma-label"
-                >Property:</label
-              >
-              <span id="keyframe-property-name"></span>
 
               <label class="figma-label">Value</label>
-              <div>
+              <div class="editor-span-full">
                 <input type="number" id="keyframe-property-value" step="0.1" />
                 <input
                   type="color"
@@ -1262,25 +1404,30 @@
                   id="keyframe-property-corner-radius-editor"
                   style="display: none"
                 >
-                  <div
-                    class="form-grid"
-                    style="grid-template-columns: 60px 1fr"
-                  >
-                    <label for="corner-radius-top-left">TL</label>
+                  <div class="form-grid">
+                    <label for="corner-radius-top-left" class="figma-label"
+                      >TL</label
+                    >
                     <input type="number" id="corner-radius-top-left" step="1" />
-                    <label for="corner-radius-top-right">TR</label>
+                    <label for="corner-radius-top-right" class="figma-label"
+                      >TR</label
+                    >
                     <input
                       type="number"
                       id="corner-radius-top-right"
                       step="1"
                     />
-                    <label for="corner-radius-bottom-right">BR</label>
+                    <label for="corner-radius-bottom-right" class="figma-label"
+                      >BR</label
+                    >
                     <input
                       type="number"
                       id="corner-radius-bottom-right"
                       step="1"
                     />
-                    <label for="corner-radius-bottom-left">BL</label>
+                    <label for="corner-radius-bottom-left" class="figma-label"
+                      >BL</label
+                    >
                     <input
                       type="number"
                       id="corner-radius-bottom-left"
@@ -1289,20 +1436,23 @@
                   </div>
                 </div>
               </div>
-
-              <label class="figma-label">Locked</label>
-              <input type="checkbox" id="keyframe-locked-status" disabled />
             </div>
-            <button id="remove-keyframe-button" style="margin-top: 16px">
-              Remove Keyframe
-            </button>
+            <div class="editor-actions">
+              <button
+                id="remove-keyframe-button"
+                class="btn-danger-outline"
+              >
+                Remove Keyframe
+              </button>
+            </div>
           </div>
           <div id="multi-keyframes-list" style="display: none">
             <!-- Keyframe list will be populated here -->
           </div>
           <button
             id="remove-all-keyframes-button"
-            style="margin-top: 16px; display: none"
+            class="btn-danger-outline"
+            style="display: none"
           >
             Remove All
           </button>
@@ -1312,28 +1462,30 @@
           id="animation-section-properties"
           style="display: none"
         >
-          <h3>Animation Section Properties</h3>
+          <div class="panel-header">
+            <h3>Animation Section Properties</h3>
+          </div>
           <div class="form-grid">
             <label class="figma-label">Type</label>
-            <span id="section-type"></span>
+            <span id="section-type" class="editor-static-value"></span>
+
+            <label class="figma-label">Duration</label>
+            <span id="section-duration" class="editor-static-value"></span>
 
             <label class="figma-label">Time</label>
-            <div>
+            <div class="editor-static-value editor-span-full">
               <span id="section-start-time"></span> -
               <span id="section-end-time"></span>
             </div>
 
-            <label class="figma-label">Duration</label>
-            <span id="section-duration"></span>
-
             <label class="figma-label">Value</label>
-            <div>
+            <div class="editor-static-value editor-span-full">
               <span id="section-start-value"></span> -
               <span id="section-end-value"></span>
             </div>
 
             <label for="section-easing" class="figma-label">Easing</label>
-            <select id="section-easing">
+            <select id="section-easing" class="editor-span-full">
               <option value="Inherit">Inherit</option>
               <option value="Linear">Linear</option>
               <option value="Instant">Instant</option>

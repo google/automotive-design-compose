@@ -18,6 +18,7 @@ package com.android.designcompose.squoosh
 
 import android.provider.Settings
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Matrix
 import androidx.test.core.app.ApplicationProvider
 import com.android.designcompose.definition.element.Background
 import com.android.designcompose.definition.element.StrokeAlign
@@ -30,12 +31,14 @@ import com.android.designcompose.definition.element.colorOrVar
 import com.android.designcompose.definition.element.stroke
 import com.android.designcompose.definition.element.strokeWeight
 import com.android.designcompose.definition.element.viewShape
+import com.android.designcompose.definition.view.Display
 import com.android.designcompose.definition.view.ViewDataKt.container
 import com.android.designcompose.definition.view.nodeStyle
 import com.android.designcompose.definition.view.view
 import com.android.designcompose.definition.view.viewData
 import com.android.designcompose.definition.view.viewStyle
 import com.android.designcompose.layout_interface.layout
+import com.android.designcompose.toLayoutTransform
 import com.android.designcompose.utils.asComposeTransform
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
@@ -179,9 +182,21 @@ class SquooshAmbientAnimationTest {
             val durationSecs = c.getDouble("duration_secs")
             val delaySecs = c.getDouble("initial_delay_secs")
             val durationNanos =
-                if (durationSecs > 0.0) (durationSecs * NANOS_PER_SECOND).roundToLong() else 0L
+                if (c.has("duration_nanos") && !c.isNull("duration_nanos")) {
+                    c.getLong("duration_nanos")
+                } else if (durationSecs > 0.0) {
+                    (durationSecs * NANOS_PER_SECOND).roundToLong()
+                } else {
+                    0L
+                }
             val delayNanos =
-                if (delaySecs > 0.0) (delaySecs * NANOS_PER_SECOND).roundToLong() else 0L
+                if (c.has("initial_delay_nanos") && !c.isNull("initial_delay_nanos")) {
+                    c.getLong("initial_delay_nanos")
+                } else if (delaySecs > 0.0) {
+                    (delaySecs * NANOS_PER_SECOND).roundToLong()
+                } else {
+                    0L
+                }
             val repeatMode =
                 when (c.getString("repeat_mode")) {
                     "NoRepeat" -> repeatType { noRepeat = empty {} }
@@ -840,6 +855,241 @@ class SquooshAmbientAnimationTest {
             dir = dir.parentFile
         }
         error("Could not locate $relPath from working directory ${System.getProperty("user.dir")}")
+    }
+
+    @Test
+    fun applyAmbientStyle_postMultipliesOverStaticRotationTransform() {
+        val baseMatrix = Matrix().apply { rotateZ(90f) }
+        val node =
+            SquooshResolvedNode(
+                view =
+                    view {
+                        id = "rot-1"
+                        data = viewData {
+                            container = container {
+                                shape = viewShape { rect = box { isMask = false } }
+                            }
+                        }
+                    },
+                style =
+                    viewStyle {
+                        nodeStyle = nodeStyle { transform = baseMatrix.toLayoutTransform() }
+                    },
+                layoutId = 501,
+                textInfo = null,
+                unresolvedNodeId = "rot-1",
+                unresolvedName = "RotatedBox",
+                computedLayout =
+                    layout {
+                        width = 100f
+                        height = 50f
+                    },
+            )
+        val frame =
+            EvaluatedAmbientFrame(
+                values = mapOf("translateX" to customKeyframeValue { scalar = 20f }),
+                pivotX = 0.5f,
+                pivotY = 0.5f,
+            )
+        applyAmbientFrameToNode(node, frame)
+        val resultMatrix = node.style.nodeStyle.transform.asComposeTransform(1.0f)!!
+        // In Compose Matrix, `pivotLocal.timesAssign(baseMatrix)` computes `baseMatrix *
+        // pivotLocal`
+        // so `pivotLocal` runs in node-local space first, then `baseMatrix` (90deg rotation) runs,
+        // mapping local (0, 0) -> (20, 0) -> (0, 20).
+        val mappedOrigin = resultMatrix.map(Offset(0f, 0f))
+        assertThat(mappedOrigin.x).isWithin(1e-3f).of(0f)
+        assertThat(mappedOrigin.y).isWithin(1e-3f).of(20f)
+
+        // Also verify static translation + local scale around pivot (0.5, 0.5) keeps the pivot
+        // fixed
+        // at baseMatrix(50, 25) = (150, 25) rather than scaling the base translation to 250.
+        val translatedBase = Matrix().apply { translate(100f, 0f, 0f) }
+        val scaledNode =
+            SquooshResolvedNode(
+                view = node.view,
+                style =
+                    viewStyle {
+                        nodeStyle = nodeStyle { transform = translatedBase.toLayoutTransform() }
+                    },
+                layoutId = 502,
+                textInfo = null,
+                unresolvedNodeId = "rot-2",
+                unresolvedName = "TranslatedBox",
+                computedLayout =
+                    layout {
+                        width = 100f
+                        height = 50f
+                    },
+            )
+        applyAmbientFrameToNode(
+            scaledNode,
+            EvaluatedAmbientFrame(
+                values = mapOf("scaleX" to customKeyframeValue { scalar = 2f }),
+                pivotX = 0.5f,
+                pivotY = 0.5f,
+            ),
+        )
+        val scaledMatrix = scaledNode.style.nodeStyle.transform.asComposeTransform(1.0f)!!
+        val mappedPivot = scaledMatrix.map(Offset(50f, 25f))
+        assertThat(mappedPivot.x).isWithin(1e-3f).of(150f)
+        assertThat(mappedPivot.y).isWithin(1e-3f).of(25f)
+    }
+
+    @Test
+    fun overflowAndNonFiniteValues_areSanitizedSafely() {
+        val maxDur = duration {
+            seconds = Long.MAX_VALUE / NANOS_PER_SECOND
+            nanos = 999_999_999
+        }
+        assertThat(maxDur.toNonNegativeNanos()).isEqualTo(Long.MAX_VALUE)
+
+        val nanBezier = easing {
+            bezier = bezierCurve {
+                p0 = Float.NaN
+                p1 = 0f
+                p2 = 1f
+                p3 = 1f
+            }
+        }
+        assertThat(ProtoEasingEvaluator.evaluate(nanBezier, 0.5f)).isWithin(1e-5f).of(0.5f)
+        assertThat(ProtoEasingEvaluator.evaluate(nanBezier, Float.NaN)).isEqualTo(0f)
+
+        val anim = nodeAnimation {
+            duration = duration { seconds = 1 }
+            repeatType = repeatType { loopForever = empty {} }
+            trigger = Animationspec.AnimationTrigger.ANIMATION_TRIGGER_ON_VISIBLE
+            pivotX = Float.NaN
+            pivotY = Float.POSITIVE_INFINITY
+            timelines["opacity"] = customTimeline {
+                keyframes += scalarKf(0f, Float.NaN)
+                keyframes += scalarKf(1f, 1f)
+            }
+        }
+        val frame = NodeAnimationEvaluator.evaluate(anim, 0L)!!
+        assertThat(frame.pivotX).isEqualTo(0.5f)
+        assertThat(frame.pivotY).isEqualTo(0.5f)
+    }
+
+    @Test
+    fun collectAmbientNodes_skipsDisplayNoneAndStaticZeroOpacitySubtrees() {
+        val loopAnim = nodeAnimation {
+            duration = duration { seconds = 1 }
+            repeatType = repeatType { loopForever = empty {} }
+            trigger = Animationspec.AnimationTrigger.ANIMATION_TRIGGER_ON_VISIBLE
+            timelines["translateX"] = customTimeline {
+                keyframes += scalarKf(0f, 0f)
+                keyframes += scalarKf(1f, 10f)
+            }
+        }
+        val fadeInAnim = nodeAnimation {
+            duration = duration { seconds = 1 }
+            repeatType = repeatType { noRepeat = empty {} }
+            trigger = Animationspec.AnimationTrigger.ANIMATION_TRIGGER_ON_VISIBLE
+            timelines["opacity"] = customTimeline {
+                keyframes += scalarKf(0f, 0f)
+                keyframes += scalarKf(1f, 1f)
+            }
+        }
+
+        val hiddenChild = makeBoxNode(2, listOf(loopAnim))
+        val displayNoneParent =
+            SquooshResolvedNode(
+                view = view { id = "hidden-parent" },
+                style = viewStyle { nodeStyle = nodeStyle { displayType = Display.DISPLAY_NONE } },
+                layoutId = 1,
+                textInfo = null,
+                unresolvedNodeId = "hidden-parent",
+                unresolvedName = "HiddenParent",
+                firstChild = hiddenChild,
+            )
+        val zeroOpacityStatic =
+            SquooshResolvedNode(
+                view = view { id = "zero-op" },
+                style =
+                    viewStyle {
+                        nodeStyle = nodeStyle {
+                            opacity = 0f
+                            nodeAnimations += loopAnim
+                        }
+                    },
+                layoutId = 3,
+                textInfo = null,
+                unresolvedNodeId = "zero-op",
+                unresolvedName = "ZeroOpacity",
+            )
+        val zeroOpacityFadeIn =
+            SquooshResolvedNode(
+                view = view { id = "fade-in" },
+                style =
+                    viewStyle {
+                        nodeStyle = nodeStyle {
+                            opacity = 0f
+                            nodeAnimations += fadeInAnim
+                        }
+                    },
+                layoutId = 4,
+                textInfo = null,
+                unresolvedNodeId = "fade-in",
+                unresolvedName = "FadeIn",
+            )
+        displayNoneParent.nextSibling = zeroOpacityStatic
+        zeroOpacityStatic.nextSibling = zeroOpacityFadeIn
+
+        val root =
+            SquooshResolvedNode(
+                view = view { id = "root" },
+                style = viewStyle { nodeStyle = nodeStyle {} },
+                layoutId = 0,
+                textInfo = null,
+                unresolvedNodeId = "root",
+                unresolvedName = "Root",
+                firstChild = displayNoneParent,
+            )
+
+        val controller = SquooshAmbientController()
+        controller.syncTree(root)
+        controller.tick(0L)
+        assertThat(controller.frameFor(2)).isNull()
+        assertThat(controller.frameFor(3)).isNull()
+        assertThat(controller.frameFor(4)).isNotNull()
+    }
+
+    @Test
+    fun tick_pausesAndShiftsClockDuringVariantSwap() {
+        val anim = nodeAnimation {
+            duration = duration { seconds = 1 }
+            repeatType = repeatType { loopForever = empty {} }
+            trigger = Animationspec.AnimationTrigger.ANIMATION_TRIGGER_ON_VISIBLE
+            timelines["translateX"] = customTimeline {
+                keyframes += scalarKf(0f, 0f)
+                keyframes += scalarKf(1f, 100f)
+            }
+        }
+        val node = makeBoxNode(42, listOf(anim))
+        val controller = SquooshAmbientController()
+        controller.syncTree(node)
+
+        controller.tick(1_000_000_000L)
+        assertThat(controller.frameFor(42)?.values?.get("translateX")?.scalar)
+            .isWithin(1e-3f)
+            .of(0f)
+
+        controller.tick(1_250_000_000L)
+        assertThat(controller.frameFor(42)?.values?.get("translateX")?.scalar)
+            .isWithin(1e-3f)
+            .of(25f)
+
+        controller.tick(1_300_000_000L, pausedLayoutIds = setOf(42))
+        controller.tick(1_600_000_000L, pausedLayoutIds = setOf(42))
+        assertThat(controller.frameFor(42)?.values?.get("translateX")?.scalar)
+            .isWithin(1e-3f)
+            .of(25f)
+
+        controller.tick(1_800_000_000L, pausedLayoutIds = emptySet())
+        assertThat(controller.frameFor(42)?.values?.get("translateX")?.scalar)
+            .isWithin(1e-3f)
+            .of(30f)
     }
 
     private fun makeBoxNode(id: Int, animation: Animationspec.NodeAnimation): SquooshResolvedNode =

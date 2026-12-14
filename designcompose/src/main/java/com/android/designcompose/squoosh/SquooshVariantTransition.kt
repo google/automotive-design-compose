@@ -28,8 +28,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import com.android.designcompose.common.FSAAS_DOC_VERSION
-import com.android.designcompose.common.MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION
-import com.android.designcompose.definition.interaction.Action
 import com.android.designcompose.definition.interaction.EasingKt.spring
 import com.android.designcompose.definition.interaction.TransitionKt.smartAnimate
 import com.android.designcompose.definition.interaction.easing
@@ -450,20 +448,15 @@ internal object VariantTransitionResolver {
                 Animationspec.AnimationOverride.AnimationOverrideCase.ANIMATIONOVERRIDE_NOT_SET,
                 null -> {
                     // Explicit NoOverride resets lower-priority plugin overrides and falls through
-                    // to legacy REST reactions (< v29) or DEFAULT_TRANSITION (v29+).
+                    // to DEFAULT_TRANSITION.
                 }
             }
         }
 
-        // Legacy runtime REST fallback is gated strictly to dcVersion < 29; v29+ documents have
-        // REST Smart Animate reactions pre-resolved into AnimationOverride at import time so IVI
-        // and HAR follow identical precedence (App Callback > Importer-Resolved Override >
-        // Default).
-        if (dcVersion < MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION) {
-            findRestReactionTransition(fromView, toView.id)?.let {
-                return ResolvedVariantTransition.Animate(it)
-            }
-        }
+        // Preserve existing DEFAULT_TRANSITION fallback for both < v29 documents (avoiding
+        // unintended timing changes on legacy .dcf files with REST reactions) and v29+ documents
+        // (where REST Smart Animate reactions are already pre-resolved into AnimationOverride at
+        // import time, keeping IVI and HAR precedence identical).
         return ResolvedVariantTransition.Animate(DEFAULT_TRANSITION)
     }
 
@@ -510,27 +503,6 @@ internal object VariantTransitionResolver {
             ?: wildcardToMatch
             ?: wildcardBothMatch
             ?: if (matrix.hasDefaultSpec()) matrix.defaultSpec else null
-    }
-
-    private fun findRestReactionTransition(
-        fromView: View?,
-        toViewId: String,
-    ): AnimationTransition? {
-        val view = fromView ?: return null
-        for (reaction in view.reactionsList) {
-            if (!reaction.hasAction()) continue
-            val action = reaction.action
-            if (action.actionTypeCase != Action.ActionTypeCase.NODE) continue
-            val nodeAction = action.node
-            if (
-                nodeAction.navigation == Action.Node.Navigation.NAVIGATION_CHANGE_TO &&
-                    nodeAction.destinationId == toViewId &&
-                    nodeAction.hasTransition()
-            ) {
-                return SmartAnimateTransition(nodeAction.transition.asAnimationSpec())
-            }
-        }
-        return null
     }
 }
 

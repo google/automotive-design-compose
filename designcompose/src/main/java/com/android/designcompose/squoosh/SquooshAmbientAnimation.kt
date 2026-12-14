@@ -945,12 +945,13 @@ private fun applyAmbientLayout(
     val newW = values["width"]?.scalarOrNull()?.coerceAtLeast(0f)
     val newH = values["height"]?.scalarOrNull()?.coerceAtLeast(0f)
     if (newX != null || newY != null || newW != null || newH != null) {
-        node.computedLayout = nextLayout.copy {
-            if (newX != null) left = newX
-            if (newY != null) top = newY
-            if (newW != null) width = newW
-            if (newH != null) height = newH
-        }
+        node.computedLayout =
+            nextLayout.copy {
+                if (newX != null) left = newX
+                if (newY != null) top = newY
+                if (newW != null) width = newW
+                if (newH != null) height = newH
+            }
         if (newW != null || newH != null) node.overrideLayoutSize = true
     }
 }
@@ -992,44 +993,48 @@ private fun applyAmbientStyle(
 
     val currentStyle = node.style
     val currentNs = currentStyle.nodeStyle
-    node.style = currentStyle.copy {
-        nodeStyle = currentNs.copy {
-            if (newOpacity != null) opacity = newOpacity
-            if (hasTransformOverride) {
-                val baseMatrix =
-                    (if (currentNs.hasTransform()) currentNs.transform else null)
-                        .asComposeTransform(1.0f) ?: Matrix()
-                val cx = effectiveW * pivotX
-                val cy = effectiveH * pivotY
-                val pivotLocal = Matrix()
-                pivotLocal.translate(cx + tx, cy + ty, 0f)
-                pivotLocal.rotateZ(rotDeg)
-                pivotLocal.scale(sx, sy, 1f)
-                pivotLocal.translate(-cx, -cy, 0f)
-                pivotLocal.timesAssign(baseMatrix)
-                transform = pivotLocal.toLayoutTransform()
-            }
-            if (hasFillOverrides) {
-                val updatedBgs = applyLayerUpdates(currentNs.backgroundsList, values, "fills.")
-                backgrounds.clear()
-                backgrounds.addAll(updatedBgs)
-            }
-            if (newStrokeWeight != null || hasStrokeColorOverrides) {
-                val curStroke = currentNs.stroke
-                stroke = curStroke.copy {
-                    if (newStrokeWeight != null) {
-                        strokeWeight = strokeWeight { uniform = newStrokeWeight }
+    node.style =
+        currentStyle.copy {
+            nodeStyle =
+                currentNs.copy {
+                    if (newOpacity != null) opacity = newOpacity
+                    if (hasTransformOverride) {
+                        val baseMatrix =
+                            (if (currentNs.hasTransform()) currentNs.transform else null)
+                                .asComposeTransform(1.0f) ?: Matrix()
+                        val cx = effectiveW * pivotX
+                        val cy = effectiveH * pivotY
+                        val pivotLocal = Matrix()
+                        pivotLocal.translate(cx + tx, cy + ty, 0f)
+                        pivotLocal.rotateZ(rotDeg)
+                        pivotLocal.scale(sx, sy, 1f)
+                        pivotLocal.translate(-cx, -cy, 0f)
+                        pivotLocal.timesAssign(baseMatrix)
+                        transform = pivotLocal.toLayoutTransform()
                     }
-                    if (hasStrokeColorOverrides) {
-                        val updatedStrokes =
-                            applyLayerUpdates(curStroke.strokesList, values, "strokes.")
-                        strokes.clear()
-                        strokes.addAll(updatedStrokes)
+                    if (hasFillOverrides) {
+                        val updatedBgs =
+                            applyLayerUpdates(currentNs.backgroundsList, values, "fills.")
+                        backgrounds.clear()
+                        backgrounds.addAll(updatedBgs)
+                    }
+                    if (newStrokeWeight != null || hasStrokeColorOverrides) {
+                        val curStroke = currentNs.stroke
+                        stroke =
+                            curStroke.copy {
+                                if (newStrokeWeight != null) {
+                                    strokeWeight = strokeWeight { uniform = newStrokeWeight }
+                                }
+                                if (hasStrokeColorOverrides) {
+                                    val updatedStrokes =
+                                        applyLayerUpdates(curStroke.strokesList, values, "strokes.")
+                                    strokes.clear()
+                                    strokes.addAll(updatedStrokes)
+                                }
+                            }
                     }
                 }
-            }
         }
-    }
 }
 
 private fun applyAmbientShape(
@@ -1056,16 +1061,17 @@ private fun applyAmbientShape(
         val startDeg = Math.toDegrees(arcValue.startingAngle.toDouble()).toFloat()
         val sweepDeg =
             Math.toDegrees((arcValue.endingAngle - arcValue.startingAngle).toDouble()).toFloat()
-        updatedShape = updatedShape.copy {
-            arc = vectorArc {
-                strokeCap = baseArc.strokeCap
-                startAngleDegrees = startDeg
-                sweepAngleDegrees = sweepDeg
-                innerRadius = arcValue.innerRadius.coerceIn(0f, 1f)
-                cornerRadius = baseArc.cornerRadius
-                isMask = baseArc.isMask
+        updatedShape =
+            updatedShape.copy {
+                arc = vectorArc {
+                    strokeCap = baseArc.strokeCap
+                    startAngleDegrees = startDeg
+                    sweepAngleDegrees = sweepDeg
+                    innerRadius = arcValue.innerRadius.coerceIn(0f, 1f)
+                    cornerRadius = baseArc.cornerRadius
+                    isMask = baseArc.isMask
+                }
             }
-        }
     }
     if (updatedShape != currentShape) {
         val containerCopy = node.view.data.container.copy { shape = updatedShape }

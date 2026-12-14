@@ -81,11 +81,16 @@ export class TimelineHeaderView {
     document.removeEventListener("mouseup", this.mouseUpHandler);
 
     if (!this.didDrag) {
-      const rect = this.container.getBoundingClientRect();
-      const effectiveWidth = rect.width - this.scrollbarWidth;
-      const position =
-        (event.clientX - rect.left + this.scrollLeft) /
-        (effectiveWidth * this.zoom);
+      const rulerTicks = this.container.querySelector(
+        ".ruler-ticks",
+      ) as HTMLElement | null;
+      const rect = rulerTicks
+        ? rulerTicks.getBoundingClientRect()
+        : this.container.getBoundingClientRect();
+      const effectiveWidth = rulerTicks
+        ? rect.width
+        : Math.max(1, (rect.width - this.scrollbarWidth) * this.zoom);
+      const position = (event.clientX - rect.left) / Math.max(1, effectiveWidth);
       const clampedPosition = Math.max(0, Math.min(1, position));
       this.eventEmitter.emit("playhead:set", clampedPosition);
     }
@@ -95,7 +100,9 @@ export class TimelineHeaderView {
     this.container.innerHTML = `
       <div class="timeline-header">
         <div class="ruler">
-          <div class="ruler-track"></div>
+          <div class="ruler-track">
+            <div class="ruler-ticks"></div>
+          </div>
         </div>
       </div>
     `;
@@ -106,40 +113,50 @@ export class TimelineHeaderView {
     const rulerTrack = this.container.querySelector(
       ".ruler-track",
     ) as HTMLElement;
-    if (!rulerTrack) return;
+    const rulerTicks = this.container.querySelector(
+      ".ruler-ticks",
+    ) as HTMLElement;
+    if (!rulerTrack || !rulerTicks) return;
 
-    rulerTrack.innerHTML = "";
+    rulerTicks.innerHTML = "";
     rulerTrack.style.width = `${100 * this.zoom}%`;
 
-    const effectiveWidth = this.container.offsetWidth - this.scrollbarWidth;
-    const rulerWidth = effectiveWidth * this.zoom;
-    const desiredMarkerInterval = 100; // approx pixels
+    const inset =
+      parseFloat(getComputedStyle(rulerTrack).paddingLeft) || 0;
+    const measuredWidth = rulerTicks.clientWidth;
+    const rulerWidth =
+      measuredWidth > 0
+        ? measuredWidth
+        : Math.max(
+            1,
+            (this.container.offsetWidth - this.scrollbarWidth) * this.zoom -
+              inset * 2,
+          );
+    const desiredMarkerInterval = 110; // approx pixels between labeled major ticks
 
-    const numMarkers = Math.max(
-      1,
-      Math.round(rulerWidth / desiredMarkerInterval),
-    );
+    const numMajor = Math.max(2, Math.round(rulerWidth / desiredMarkerInterval));
+    const subTicks = 4;
+    const totalTicks = numMajor * subTicks;
 
-    for (let i = 0; i <= numMarkers; i++) {
+    for (let i = 0; i <= totalTicks; i++) {
+      const isMajor = i % subTicks === 0;
       const marker = document.createElement("div");
-      marker.className = "marker";
+      marker.className = isMajor ? "marker" : "marker minor";
 
-      const positionPercent = (i / numMarkers) * 100;
+      const positionPercent = (i / totalTicks) * 100;
       marker.style.left = `${positionPercent}%`;
 
-      const label = document.createElement("span");
-      label.className = "label";
-      const timeValue = i / numMarkers;
-      label.textContent = timeValue.toFixed(2);
-      marker.appendChild(label);
+      if (isMajor) {
+        if (i === 0) marker.classList.add("edge-start");
+        if (i === totalTicks) marker.classList.add("edge-end");
+        const label = document.createElement("span");
+        label.className = "label";
+        const timeSec = (i / totalTicks) * this.duration;
+        label.textContent = `${timeSec.toFixed(2)}s`;
+        marker.appendChild(label);
+      }
 
-      const label2 = document.createElement("span");
-      label2.className = "label2";
-      const timeValue2 = (i / numMarkers) * this.duration;
-      label2.textContent = timeValue2.toFixed(2) + "s";
-      marker.appendChild(label2);
-
-      rulerTrack.appendChild(marker);
+      rulerTicks.appendChild(marker);
     }
   }
 

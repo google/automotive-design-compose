@@ -895,6 +895,41 @@
       .issues-item-hint {
         color: var(--figma-color-text-secondary);
       }
+      #controls #play-button {
+        background-color: var(--figma-color-bg-brand, #0d99ff);
+        color: var(--figma-color-text-onbrand, #ffffff);
+        border-color: transparent;
+        font-weight: 600;
+        padding: 0 11px;
+        border-radius: 6px;
+      }
+      #controls #play-button:hover:not(:disabled) {
+        background-color: var(--figma-color-bg-brand-hover, #007be5);
+      }
+      .toolbar-check {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 26px;
+        padding: 0 9px;
+        border-radius: 6px;
+        border: 1px solid var(--figma-color-border);
+        background-color: var(--figma-color-bg-secondary);
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--figma-color-text);
+        cursor: pointer;
+        user-select: none;
+      }
+      .toolbar-check:hover {
+        background-color: var(--figma-color-bg-hover);
+      }
+      .toolbar-check input[type="checkbox"] {
+        width: 13px;
+        height: 13px;
+        margin: 0;
+        accent-color: var(--figma-color-bg-brand, #0d99ff);
+      }
       /* Overflow menu for secondary and developer actions. */
       .more-menu-wrap {
         position: relative;
@@ -1119,15 +1154,18 @@
         padding: 0 8px;
       }
       .route-pill {
-        display: inline-flex;
-        align-items: center;
-        max-width: 240px;
+        display: inline-block;
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        padding: 1px 7px;
+        padding: 1px 8px;
         border-radius: 10px;
         font-size: 10px;
+        line-height: 15px;
         font-weight: 600;
         color: var(--figma-color-text-brand, #0d99ff);
         background-color: var(
@@ -1237,10 +1275,11 @@
       }
       .panel-header {
         display: flex;
-        flex-wrap: wrap;
-        align-items: baseline;
+        flex-wrap: nowrap;
+        align-items: center;
         justify-content: space-between;
-        gap: 2px 8px;
+        gap: 8px;
+        min-width: 0;
         padding: 6px 10px;
         background-color: var(--figma-color-bg-secondary);
         border-bottom: 1px solid var(--figma-color-border);
@@ -1589,16 +1628,16 @@
       <div id="wildcard-preview-row" class="wildcard-preview-row" hidden>
         <span class="wildcard-badge" aria-hidden="true">*</span>
         <label for="preview-from-variant" class="route-label"
-          >Preview 0% from</label
+          >Preview start</label
         >
         <select
           id="preview-from-variant"
           class="route-select route-preview-select"
-          title="Select which variant provides the 0% start pose on the timeline while editing a wildcard (*) rule"
+          title="Select which variant provides the 0% start pose on the timeline while previewing a wildcard (*) rule"
         ></select>
         <span class="wildcard-note"
-          >Rule applies from any origin; timeline previews this start
-          variant.</span
+          >This * rule applies from any variant — pick a start state to preview
+          on the timeline.</span
         >
       </div>
 
@@ -1724,11 +1763,12 @@
               aria-hidden="true"
             >
               <path
-                d="M3 10h14M10 4l4 6-4 6-4-6 4-6Z"
+                d="M10 2.75L17.25 10L10 17.25L2.75 10Z"
                 stroke="currentColor"
-                stroke-width="1.3"
+                stroke-width="1.5"
                 stroke-linejoin="round"
               />
+              <circle cx="10" cy="10" r="2.25" fill="currentColor" />
             </svg>
             <p class="empty-inspector-title">No keyframe or segment selected</p>
             <p class="empty-inspector-tip">
@@ -1897,6 +1937,7 @@
               <option value="EaseInOutCubic">EaseInOutCubic</option>
             </select>
           </div>
+          <div id="section-easing-hint" class="panel-footer-note" hidden></div>
         </div>
       </div>
     </div>

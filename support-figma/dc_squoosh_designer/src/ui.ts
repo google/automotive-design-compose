@@ -31,7 +31,6 @@ import {
   applyDeletedTransition,
   applySavedTransitionDraft,
   areCustomKeyframeMapsEqual,
-  areSettingsEqual,
   buildSpecFromSettings,
   cloneCustomKeyframesForTransition,
   extractSettingsFromTransition,
@@ -75,6 +74,8 @@ class AnimationUI {
 
   /** Active in-memory draft state for the currently focused From -> To pair. */
   private activeTransitionIndex: number = 0;
+  /** True when browsing an unconfigured From variant on a target that has no `*` rule. */
+  private browsingNewOrigin: boolean = false;
   private draftSettings: AnimationSettings | null = null;
   private savedCustomKeyframes: { [timelineId: string]: string } = {};
   private draftCustomKeyframes: { [timelineId: string]: string } = {};
@@ -322,6 +323,7 @@ class AnimationUI {
           Math.min(transitionIndex, Math.max(0, transitions.length - 1)),
         );
     this.activeTransitionIndex = clampedIdx;
+    this.browsingNewOrigin = false;
     if (!isNew) {
       this.selectedTransitionsMap[targetVariant.name] = clampedIdx;
       setGlobalActiveTransitions(this.selectedTransitionsMap);
@@ -500,6 +502,7 @@ class AnimationUI {
             : `Rule${transitions.length + 1}`;
 
         this.activeTransitionIndex = -1;
+        this.browsingNewOrigin = false;
         this.savedCustomKeyframes = {};
         this.draftCustomKeyframes = {};
         this.controlPanel.startNewTransitionDraft(defaultFrom, defaultName);
@@ -516,68 +519,72 @@ class AnimationUI {
     const targetVariant = this.currentTargetVariant();
     if (!targetVariant) return;
 
-    const prevFrom = this.draftSettings?.fromVariant ?? "*";
-    const currentSettings = this.controlPanel.getCurrentSettings();
-    const transitions = normalizeVariantTransitions(targetVariant);
-
-    if (this.activeTransitionIndex >= 0) {
-      const currentRule = transitions[this.activeTransitionIndex];
-      if (currentRule && currentRule.from !== fromValue) {
-        const existingIdx = transitions.findIndex(
-          (t) => t.from === fromValue && t.name === currentRule.name,
-        );
-        const fallbackIdx =
-          existingIdx >= 0
-            ? existingIdx
-            : transitions.findIndex((t) => t.from === fromValue);
-        if (fallbackIdx >= 0 && fallbackIdx !== this.activeTransitionIndex) {
-          const savedSettings = extractSettingsFromTransition(
-            currentRule,
-            targetVariant.animation?.spec ||
-              targetVariant.animation?.default_spec,
-          );
-          const sanitizedOther: AnimationSettings = {
-            ...currentSettings,
-            fromVariant: savedSettings.fromVariant,
-            initialDelay: Number.isFinite(currentSettings.initialDelay)
-              ? currentSettings.initialDelay
-              : savedSettings.initialDelay,
-            duration: Number.isFinite(currentSettings.duration)
-              ? currentSettings.duration
-              : savedSettings.duration,
-          };
-          const otherFormClean = areSettingsEqual(
-            sanitizedOther,
-            savedSettings,
-          );
-          const keyframesClean = areCustomKeyframeMapsEqual(
-            this.draftCustomKeyframes,
-            this.savedCustomKeyframes,
-          );
-          if (otherFormClean && keyframesClean) {
-            this.loadActiveRule(fallbackIdx);
-            return;
-          }
-          // Rule has unsaved edits; keep the current origin selected while confirming.
-          this.controlPanel.updateInputs({
-            ...currentSettings,
-            fromVariant: prevFrom,
-          });
-          this.controlPanel.checkPropertiesChanged();
-          this.guardUnsavedBefore(
-            () => {},
-            () => {
-              this.playbackController.pause();
-              this.loadActiveRule(fallbackIdx);
-            },
-          );
-          return;
-        }
-      }
+    // In "+ New Rule" draft mode, changing From directly updates the draft origin.
+    if (this.activeTransitionIndex < 0) {
+      this.draftSettings = this.controlPanel.getCurrentSettings();
+      this.rebuildPairTimeline(true);
+      return;
     }
 
-    this.draftSettings = currentSettings;
-    this.rebuildPairTimeline(true);
+    const prevFrom = this.draftSettings?.fromVariant ?? "*";
+    if (this.controlPanel.hasUnsavedChanges()) {
+      // Preserve unsaved edits and ask before switching away to another origin.
+      this.controlPanel.updateInputs({
+        ...this.controlPanel.getCurrentSettings(),
+        fromVariant: prevFrom,
+      });
+      this.controlPanel.checkPropertiesChanged();
+      this.guardUnsavedBefore(
+        () => {},
+        () => {
+          this.playbackController.pause();
+          this.applyCleanFromBrowse(fromValue);
+        },
+      );
+      return;
+    }
+
+    this.applyCleanFromBrowse(fromValue);
+  }
+
+  private applyCleanFromBrowse(fromValue: string) {
+    const targetVariant = this.currentTargetVariant();
+    if (!targetVariant) return;
+
+    const transitions = normalizeVariantTransitions(targetVariant);
+    const currentRule = transitions[this.activeTransitionIndex];
+    const exactNameIdx = currentRule
+      ? transitions.findIndex(
+          (t) => t.from === fromValue && t.name === currentRule.name,
+        )
+      : -1;
+    const matchingIdx =
+      exactNameIdx >= 0
+        ? exactNameIdx
+        : transitions.findIndex((t) => t.from === fromValue);
+
+    if (matchingIdx >= 0) {
+      this.loadActiveRule(matchingIdx);
+      return;
+    }
+
+    // No dedicated rule exists for `fromValue`: browse cleanly using a wildcard (`*`) rule
+    // (preserving the active `*` rule if already on one) without marking dirty. When no `*`
+    // rule exists, mark `browsingNewOrigin` so Save creates a new rule instead of overwriting
+    // an unrelated concrete rule.
+    if (currentRule?.from === "*") {
+      this.browsingNewOrigin = false;
+    } else {
+      const wildcardIdx = transitions.findIndex((t) => t.from === "*");
+      if (wildcardIdx >= 0) {
+        this.loadActiveRule(wildcardIdx);
+      } else {
+        this.browsingNewOrigin = true;
+      }
+    }
+    this.controlPanel.setBrowsedOrigin(fromValue);
+    this.draftSettings = this.controlPanel.getCurrentSettings();
+    this.rebuildPairTimeline(false);
   }
 
   private handlePreviewFromChanged(previewFromName: string) {
@@ -612,13 +619,15 @@ class AnimationUI {
     const targetVariant = this.currentTargetVariant();
     if (!targetVariant) return;
 
+    const saveIndex = this.browsingNewOrigin ? -1 : this.activeTransitionIndex;
     const { animation, savedIndex } = applySavedTransitionDraft(
       targetVariant,
-      this.activeTransitionIndex,
+      saveIndex,
       settings,
       this.draftCustomKeyframes,
     );
     targetVariant.animation = animation;
+    this.browsingNewOrigin = false;
     this.preservedDraft = null;
 
     parent.postMessage(

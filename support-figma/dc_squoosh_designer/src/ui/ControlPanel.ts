@@ -97,6 +97,11 @@ export class ControlPanel extends EventEmitter {
   private timelineDirty = false;
   /** True when either form settings, new-rule state, or timeline edits are unsaved. */
   private dirty = false;
+  /**
+   * Concrete origin being browsed while inheriting an existing rule (e.g. `*`),
+   * so switching `From` to inspect a pair never marks the rule dirty until edited.
+   */
+  private browsedOrigin: string | null = null;
 
   private guardCallbacks: {
     onSave: () => void;
@@ -466,7 +471,9 @@ export class ControlPanel extends EventEmitter {
     }
 
     this.fromVariantSelect.addEventListener("change", () => {
-      this.checkPropertiesChanged();
+      if (this.selectedTransitionIndex < 0) {
+        this.checkPropertiesChanged();
+      }
       this.emit("from-variant-changed", this.fromVariantSelect.value);
     });
 
@@ -513,6 +520,7 @@ export class ControlPanel extends EventEmitter {
     this.allVariants = allVariants;
     this.currentVariantName = variant ? variant.name : "";
     this.timelineDirty = false;
+    this.browsedOrigin = null;
     this.hideUnsavedGuard();
 
     this.fromVariantSelect.innerHTML =
@@ -633,6 +641,7 @@ export class ControlPanel extends EventEmitter {
   /** Enters draft mode for creating a new transition rule on the active To variant. */
   public startNewTransitionDraft(defaultFrom?: string, defaultName?: string) {
     this.selectedTransitionIndex = -1;
+    this.browsedOrigin = null;
     if (this.transitionSelect) {
       this.transitionSelect.value = "NEW";
     }
@@ -667,6 +676,7 @@ export class ControlPanel extends EventEmitter {
 
   private loadTransitionAtIndex(idx: number) {
     const matchingTrans = this.currentTransitions[idx];
+    this.browsedOrigin = null;
     this.initialSettings = extractSettingsFromTransition(matchingTrans);
 
     this.updateInputs(this.initialSettings);
@@ -707,6 +717,33 @@ export class ControlPanel extends EventEmitter {
     return this.selectedTransitionIndex;
   }
 
+  private ensureFromVariantOption(value: string): void {
+    if (!value) return;
+    const exists = Array.from(this.fromVariantSelect.options).some(
+      (opt) => opt.value === value,
+    );
+    if (!exists) {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = `${value} (missing)`;
+      this.fromVariantSelect.appendChild(opt);
+    }
+  }
+
+  /**
+   * Sets a concrete `From` variant to browse/preview against the active inherited rule
+   * without marking the form dirty. Editing any setting or keyframe thereafter turns the
+   * draft dirty and saves as a concrete override for that pair.
+   */
+  public setBrowsedOrigin(fromValue: string | null) {
+    this.browsedOrigin = fromValue;
+    if (fromValue !== null) {
+      this.ensureFromVariantOption(fromValue);
+      this.fromVariantSelect.value = fromValue;
+    }
+    this.checkPropertiesChanged();
+  }
+
   /** Marks whether timeline/keyframe edits are dirty relative to the saved rule. */
   public setTimelineDirty(dirty: boolean) {
     this.timelineDirty = dirty;
@@ -723,17 +760,7 @@ export class ControlPanel extends EventEmitter {
    * @param settings The animation settings to display.
    */
   public updateInputs(settings: AnimationSettings) {
-    if (
-      settings.fromVariant &&
-      !Array.from(this.fromVariantSelect.options).some(
-        (opt) => opt.value === settings.fromVariant,
-      )
-    ) {
-      const missingOpt = document.createElement("option");
-      missingOpt.value = settings.fromVariant;
-      missingOpt.textContent = `${settings.fromVariant} (missing)`;
-      this.fromVariantSelect.appendChild(missingOpt);
-    }
+    this.ensureFromVariantOption(settings.fromVariant);
     this.fromVariantSelect.value = settings.fromVariant;
     this.animationNameInput.value = settings.animationName;
     this.initialDelayInput.value = settings.initialDelay.toFixed(2);
@@ -772,13 +799,17 @@ export class ControlPanel extends EventEmitter {
       ? current.duration
       : initial.duration;
 
+    const effectiveInitial: AnimationSettings = this.browsedOrigin
+      ? { ...initial, fromVariant: this.browsedOrigin }
+      : initial;
+
     const formChanged = !areSettingsEqual(
       {
         ...current,
         initialDelay: currentDelay,
         duration: currentDuration,
       },
-      initial,
+      effectiveInitial,
     );
 
     const isDirty =
@@ -799,8 +830,17 @@ export class ControlPanel extends EventEmitter {
     if (!this.transitionRouteBadge) return;
     const fromVal = this.fromVariantSelect.value || "*";
     const toVal = this.currentVariantName || "—";
-    this.transitionRouteBadge.textContent = `${fromVal} → ${toVal}`;
-    this.transitionRouteBadge.title = `Transition rule: ${fromVal} → ${toVal}`;
+    if (
+      this.browsedOrigin &&
+      !this.dirty &&
+      this.initialSettings.fromVariant === "*"
+    ) {
+      this.transitionRouteBadge.textContent = `${fromVal} → ${toVal} (via *)`;
+      this.transitionRouteBadge.title = `Previewing ${fromVal} → ${toVal} using inherited * rule. Edit any setting or keyframe and click Save to create an override.`;
+    } else {
+      this.transitionRouteBadge.textContent = `${fromVal} → ${toVal}`;
+      this.transitionRouteBadge.title = `Transition rule: ${fromVal} → ${toVal}`;
+    }
   }
 
   private updateWildcardPreviewRow() {

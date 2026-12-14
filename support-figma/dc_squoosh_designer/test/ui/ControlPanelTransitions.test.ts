@@ -480,4 +480,90 @@ describe("ControlPanel: Transitions tab and the selection", () => {
     panel.checkPropertiesChanged();
     expect(panel.hasUnsavedChanges()).toBe(false);
   });
+
+  it("allows browsing a concrete From variant via inherited * rule without marking dirty until edited", () => {
+    const vOff: Variant = { name: "State=Off", animation: null };
+    const vMid: Variant = { name: "State=Mid", animation: null };
+    const vOn = variantWithTransitions();
+
+    panel.setTransitionSelection(VALID);
+    panel.setVariant(vOn, [vOff, vMid, vOn], 0);
+    expect(panel.hasUnsavedChanges()).toBe(false);
+
+    // Browsing State=Mid (which has no dedicated rule) stays clean and shows (via *).
+    panel.setBrowsedOrigin("State=Mid");
+    expect((control("from-variant") as HTMLSelectElement).value).toBe(
+      "State=Mid",
+    );
+    expect(panel.hasUnsavedChanges()).toBe(false);
+    expect(document.getElementById("transition-route-badge")!.textContent).toBe(
+      "State=Mid → State=On (via *)",
+    );
+    expect(document.getElementById("wildcard-preview-row")!.hidden).toBe(true);
+
+    // Editing duration marks dirty and drops the (via *) suffix so Save creates the concrete rule.
+    const dur = control("duration") as HTMLInputElement;
+    dur.value = "0.75";
+    dur.dispatchEvent(new Event("input"));
+    expect(panel.hasUnsavedChanges()).toBe(true);
+    expect(document.getElementById("transition-route-badge")!.textContent).toBe(
+      "State=Mid → State=On",
+    );
+
+    // Reverting duration restores clean state and the (via *) badge.
+    dur.value = "1.00";
+    dur.dispatchEvent(new Event("input"));
+    expect(panel.hasUnsavedChanges()).toBe(false);
+    expect(document.getElementById("transition-route-badge")!.textContent).toBe(
+      "State=Mid → State=On (via *)",
+    );
+
+    // Timeline dirty also marks dirty and drops (via *).
+    panel.setTimelineDirty(true);
+    expect(panel.hasUnsavedChanges()).toBe(true);
+    expect(document.getElementById("transition-route-badge")!.textContent).toBe(
+      "State=Mid → State=On",
+    );
+  });
+
+  it("does not show (via *) when browsing without a * rule and does not pre-mark dirty on From change", () => {
+    const vOff: Variant = { name: "State=Off", animation: null };
+    const vMid: Variant = { name: "State=Mid", animation: null };
+    const concreteOnly: Variant = {
+      name: "State=On",
+      animation: {
+        transitions: [
+          {
+            from: "State=Off",
+            to: "State=On",
+            name: "Concrete",
+            timelines: {},
+          },
+        ],
+      },
+    };
+
+    panel.setTransitionSelection(VALID);
+    panel.setVariant(concreteOnly, [vOff, vMid, concreteOnly], 0);
+
+    // Changing From on an existing rule emits from-variant-changed without pre-marking dirty.
+    const fromSpy = jest.fn();
+    panel.on("from-variant-changed", fromSpy);
+    const fromSelect = control("from-variant") as HTMLSelectElement;
+    fromSelect.value = "State=Mid";
+    fromSelect.dispatchEvent(new Event("change"));
+    expect(fromSpy).toHaveBeenCalledWith("State=Mid");
+    expect(panel.hasUnsavedChanges()).toBe(false);
+
+    // Browsing an unconfigured origin without a * rule omits (via *) and supports missing options.
+    panel.setBrowsedOrigin("State=Orphan");
+    expect(fromSelect.value).toBe("State=Orphan");
+    expect(fromSelect.selectedOptions[0]?.textContent).toBe(
+      "State=Orphan (missing)",
+    );
+    expect(panel.hasUnsavedChanges()).toBe(false);
+    expect(document.getElementById("transition-route-badge")!.textContent).toBe(
+      "State=Orphan → State=On",
+    );
+  });
 });

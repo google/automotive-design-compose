@@ -15,6 +15,7 @@
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { isSupportedCustomProperty } from "../timeline/NodeTreeView";
 import { TimelineEditor } from "../timeline/TimelineEditor";
 import { PlaybackController } from "../timeline/PlaybackController";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -216,25 +217,43 @@ export class TimelineManager {
       const timeline = find(data.nodes);
 
       if (timeline && parentNode) {
+        const trimmedName = (newName || "").trim();
+        if (!trimmedName || trimmedName === "New Property" || !isSupportedCustomProperty(trimmedName)) {
+          if (!isSupportedCustomProperty(timeline.property)) {
+            (parentNode as Node).timelines = (
+              parentNode as Node
+            ).timelines.filter((t) => t.id !== timelineId);
+            this.editor.setData(data);
+          }
+          return;
+        }
         if (
           (parentNode as Node).timelines.some(
-            (t) => t.property === newName && t.id !== timelineId,
+            (t) => t.property === trimmedName && t.id !== timelineId,
           )
         ) {
-          alert(`Property "${newName}" already exists on this node.`);
-          (parentNode as Node).timelines = (
-            parentNode as Node
-          ).timelines.filter((t) => t.id !== timelineId);
-          this.editor.setData(data);
+          alert(`Property "${trimmedName}" already exists on this node.`);
+          if (!isSupportedCustomProperty(timeline.property)) {
+            (parentNode as Node).timelines = (
+              parentNode as Node
+            ).timelines.filter((t) => t.id !== timelineId);
+            this.editor.setData(data);
+          }
           return;
         }
 
-        timeline.property = newName;
-        timeline.id = `${(parentNode as Node).id}-${newName}`;
+        const oldTimelineId = timeline.id;
+        const wasExistingValid = isSupportedCustomProperty(timeline.property);
+        timeline.property = trimmedName;
+        timeline.id = `${(parentNode as Node).id}-${trimmedName}`;
+
+        if (wasExistingValid && oldTimelineId !== timeline.id) {
+          this.propertiesPanel?.stageCustomTimelineDeletion(oldTimelineId);
+        }
 
         // Clear existing dummy keyframes and populate with actual data from variants
         timeline.keyframes = [];
-        this.populateNewTimeline(timeline, parentNode as Node, newName);
+        this.populateNewTimeline(timeline, parentNode as Node, trimmedName);
 
         // If no data found (e.g. invalid property name), restore dummy keyframes
         if (timeline.keyframes.length === 0) {

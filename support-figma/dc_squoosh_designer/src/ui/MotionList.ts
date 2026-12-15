@@ -553,7 +553,7 @@ export class MotionList extends EventEmitter {
     if (this.summary) {
       const imported = rows.filter((row) => row.exported).length;
       this.summary.textContent = this.inventory
-        ? `${plural(rows.length, "animated layer")}, ${imported} imported`
+        ? `${imported} of ${rows.length} imported`
         : "";
     }
   }
@@ -566,10 +566,10 @@ export class MotionList extends EventEmitter {
     const head = element("div", "motion-list-head");
     head.setAttribute("aria-hidden", "true");
     for (const [className, label] of [
-      ["motion-row-status", "Status"],
+      ["motion-row-status", ""],
       ["motion-row-name", "Layer"],
-      ["motion-row-props", "Animated properties"],
-      ["motion-row-length", "Length"],
+      ["motion-row-props", "Properties"],
+      ["motion-row-length", ""],
       ["motion-row-repeat", "Repeat"],
       ["motion-row-actions", ""],
     ]) {
@@ -859,11 +859,15 @@ export class MotionList extends EventEmitter {
     const cell = element("span", "motion-row-actions");
     if (!row.exported) return cell;
     const confirming = this.confirmingClear === row.nodeId;
-    const clear = element(
-      "button",
-      "motion-row-clear",
-      confirming ? "Remove?" : "Clear",
-    );
+    const clear = element("button", "motion-row-clear");
+    if (confirming) {
+      clear.textContent = "Remove?";
+    } else {
+      clear.innerHTML =
+        '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">' +
+        '<path d="M2.6 2.6 9.4 9.4M9.4 2.6 2.6 9.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>' +
+        "</svg>";
+    }
     clear.dataset.role = "clear";
     clear.dataset.confirm = confirming ? "true" : "false";
     clear.title = confirming

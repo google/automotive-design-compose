@@ -77,6 +77,15 @@ class AnimationUI {
   /** True when browsing an unconfigured From variant on a target that has no `*` rule. */
   private browsingNewOrigin: boolean = false;
   private draftSettings: AnimationSettings | null = null;
+  private undoStack: Array<{
+    settings: AnimationSettings;
+    customKeyframes: Record<string, string>;
+  }> = [];
+  private redoStack: Array<{
+    settings: AnimationSettings;
+    customKeyframes: Record<string, string>;
+  }> = [];
+  private isApplyingUndoRedo = false;
   private savedCustomKeyframes: { [timelineId: string]: string } = {};
   private draftCustomKeyframes: { [timelineId: string]: string } = {};
   private preferredPreviewFromByTarget: { [toVariantName: string]: string } =
@@ -144,6 +153,8 @@ class AnimationUI {
       this.handleSave(settings),
     );
     this.controlPanel.on("discard", () => this.handleDiscard());
+    this.controlPanel.on("undo", () => this.handleUndo());
+    this.controlPanel.on("redo", () => this.handleRedo());
     this.controlPanel.on("delete-transition", (index: number) =>
       this.handleDeleteTransition(index),
     );
@@ -222,7 +233,7 @@ class AnimationUI {
 
     if (runTestsButton && testContainer && closeTestsButton) {
       runTestsButton.onclick = () => {
-        testContainer.style.display = "block";
+        testContainer.style.display = "flex";
         this.testRunner.run();
       };
       closeTestsButton.onclick = () => {
@@ -254,7 +265,7 @@ class AnimationUI {
   private updateTimeDisplay(time: number, totalTime: number) {
     const timeDisplay = document.getElementById("playhead-time-display");
     if (timeDisplay) {
-      timeDisplay.textContent = `${time.toFixed(2)}s / ${totalTime.toFixed(2)}s`;
+      timeDisplay.innerHTML = `<span class="time-current">${time.toFixed(2)}s</span><span class="time-sep">/</span><span class="time-total">${totalTime.toFixed(2)}s</span>`;
     }
   }
 
@@ -364,6 +375,7 @@ class AnimationUI {
       this.savedCustomKeyframes,
     );
     this.controlPanel.setTimelineDirty(timelineDirty);
+    this.resetHistory();
 
     this.timelineManager.editor.clearAllSelections();
     this.propertiesPanel.resetKeyframePropertiesPanel();
@@ -594,9 +606,139 @@ class AnimationUI {
     this.rebuildPairTimeline(true);
   }
 
+  private snapshotDraft(): {
+    settings: AnimationSettings;
+    customKeyframes: Record<string, string>;
+  } {
+    const settings =
+      this.draftSettings || this.controlPanel.getCurrentSettings();
+    return {
+      settings: { ...settings },
+      customKeyframes: { ...this.draftCustomKeyframes },
+    };
+  }
+
+  private resetHistory() {
+    this.undoStack = [this.snapshotDraft()];
+    this.redoStack = [];
+    this.controlPanel.setUndoRedoState(false, false);
+  }
+
+  private recordHistorySnapshot() {
+    if (this.isApplyingUndoRedo) return;
+    const snap = this.snapshotDraft();
+    const prev = this.undoStack[this.undoStack.length - 1];
+    if (
+      prev &&
+      JSON.stringify(prev.settings) === JSON.stringify(snap.settings) &&
+      areCustomKeyframeMapsEqual(prev.customKeyframes, snap.customKeyframes)
+    ) {
+      return;
+    }
+    this.undoStack.push(snap);
+    if (this.undoStack.length > 50) {
+      this.undoStack.shift();
+    }
+    this.redoStack = [];
+    this.controlPanel.setUndoRedoState(this.undoStack.length > 1, false);
+  }
+
+  private rebuildPairTimelineRefreshingSelection(preservePlayhead: boolean) {
+    const editor = this.timelineManager.editor;
+    const prevData = editor.getData();
+    const prevTimelineId = editor.getSelectedTimelineId();
+    const prevRange = editor.getSelectionRange();
+    const prevKfId = editor.getSelectedKeyframeId();
+    let prevKfPos: number | null = null;
+    if (prevKfId && prevData) {
+      const found = this.playbackController.findKeyframeAndTimelineData(
+        prevData.nodes,
+        prevKfId,
+      );
+      if (found) prevKfPos = found.keyframe.position;
+    }
+
+    editor.clearAllSelections();
+    this.propertiesPanel.resetKeyframePropertiesPanel();
+    this.rebuildPairTimeline(preservePlayhead);
+
+    if (!prevTimelineId) return;
+    const nextData = editor.getData();
+    if (!nextData) return;
+
+    const findTimeline = (
+      nodes: typeof nextData.nodes,
+    ): (typeof nextData.nodes)[number]["timelines"][number] | null => {
+      for (const n of nodes) {
+        const t = n.timelines.find((tl) => tl.id === prevTimelineId);
+        if (t) return t;
+        const child = n.children ? findTimeline(n.children) : null;
+        if (child) return child;
+      }
+      return null;
+    };
+    const nextTimeline = findTimeline(nextData.nodes);
+    if (!nextTimeline) return;
+
+    if (prevKfPos !== null) {
+      const matchingKf = nextTimeline.keyframes.find(
+        (kf) => Math.abs(kf.position - prevKfPos!) < 0.001,
+      );
+      if (matchingKf) {
+        editor.emit("keyframe:select_in_view", matchingKf.id);
+        this.propertiesPanel.updateKeyframeProperties(matchingKf);
+        return;
+      }
+    }
+
+    const targetPos = prevRange
+      ? (prevRange.start + prevRange.end) / 2
+      : prevKfPos ?? 0.0001;
+    editor.selectTimelineById(prevTimelineId, targetPos);
+  }
+
+  private applyHistorySnapshot(snap: {
+    settings: AnimationSettings;
+    customKeyframes: Record<string, string>;
+  }) {
+    this.isApplyingUndoRedo = true;
+    try {
+      this.draftSettings = { ...snap.settings };
+      this.draftCustomKeyframes = { ...snap.customKeyframes };
+      this.controlPanel.updateInputs(this.draftSettings);
+      const timelineDirty = !areCustomKeyframeMapsEqual(
+        this.draftCustomKeyframes,
+        this.savedCustomKeyframes,
+      );
+      this.controlPanel.setTimelineDirty(timelineDirty);
+      this.rebuildPairTimelineRefreshingSelection(true);
+    } finally {
+      this.isApplyingUndoRedo = false;
+      this.controlPanel.setUndoRedoState(
+        this.undoStack.length > 1,
+        this.redoStack.length > 0,
+      );
+    }
+  }
+
+  private handleUndo() {
+    if (this.undoStack.length <= 1) return;
+    const current = this.undoStack.pop()!;
+    this.redoStack.push(current);
+    this.applyHistorySnapshot(this.undoStack[this.undoStack.length - 1]);
+  }
+
+  private handleRedo() {
+    if (this.redoStack.length === 0) return;
+    const next = this.redoStack.pop()!;
+    this.undoStack.push(next);
+    this.applyHistorySnapshot(next);
+  }
+
   private handleSettingsDraftChanged(settings: AnimationSettings) {
     this.draftSettings = { ...settings };
-    this.rebuildPairTimeline(true);
+    this.recordHistorySnapshot();
+    this.rebuildPairTimelineRefreshingSelection(true);
   }
 
   private handleDraftKeyframesChanged(
@@ -608,6 +750,7 @@ class AnimationUI {
     } else {
       this.draftCustomKeyframes[timelineId] = serialized;
     }
+    this.recordHistorySnapshot();
     const timelineDirty = !areCustomKeyframeMapsEqual(
       this.draftCustomKeyframes,
       this.savedCustomKeyframes,

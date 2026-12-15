@@ -1091,6 +1091,14 @@ async function updateSelection() {
           persistenceEnabled: PERSIST_WINDOW_SIZE,
           activeTab,
         });
+        const initialSelection = figma.currentPage.selection;
+        if (initialSelection.length !== 1) {
+          postTransitionSelection({
+            valid: false,
+            count: initialSelection.length,
+            reason: initialSelection.length === 0 ? "none" : "multiple",
+          });
+        }
         // The UI is listening now: report Motion in this document that is missing from the export.
         runMotionAudit({ notify: false });
         postMotionSelection();

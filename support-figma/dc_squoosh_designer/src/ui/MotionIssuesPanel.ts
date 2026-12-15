@@ -53,9 +53,24 @@ const SEVERITY_ICONS: Record<MotionIssueSeverity, string> = {
  * - `recheck`: the designer asked for a new page-wide check.
  * - `counts` (counts: MotionIssueCounts): the listed issues changed.
  */
+const INDICATOR_ICONS = {
+  none: '<svg viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><path d="m2.8 7.2 2.8 2.8 5.6-5.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  warning:
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><path d="M8 2.2 14.3 13.5H1.7L8 2.2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.4v3.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.6" r="0.8" fill="currentColor"/></svg>',
+  error:
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.6v4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11" r="0.8" fill="currentColor"/></svg>',
+  info: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.4v4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="5" r="0.8" fill="currentColor"/></svg>',
+};
+
+const EMPTY_CHECK_ICON =
+  '<svg class="issues-empty-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="currentColor"/><path d="m5.6 9.2 2.3 2.3 4.6-4.8" stroke="#1a1a1a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 export class MotionIssuesPanel extends EventEmitter {
   private button: HTMLButtonElement | null;
+  private buttonIcon: HTMLElement | null;
+  private buttonLabel: HTMLElement | null;
   private badge: HTMLElement | null;
+  private clearButton: HTMLButtonElement | null;
   private panel: HTMLElement | null;
   private summary: HTMLElement | null;
   private list: HTMLElement | null;
@@ -67,7 +82,12 @@ export class MotionIssuesPanel extends EventEmitter {
     this.button = document.getElementById(
       "motion-issues-button",
     ) as HTMLButtonElement | null;
+    this.buttonIcon = document.getElementById("motion-issues-icon");
+    this.buttonLabel = document.getElementById("motion-issues-label");
     this.badge = document.getElementById("motion-issues-count");
+    this.clearButton = document.getElementById(
+      "motion-issues-clear",
+    ) as HTMLButtonElement | null;
     this.panel = document.getElementById("motion-issues-panel");
     this.summary = document.getElementById("motion-issues-summary");
     this.list = document.getElementById("motion-issues-list");
@@ -160,6 +180,21 @@ export class MotionIssuesPanel extends EventEmitter {
     if (this.badge) {
       this.badge.textContent = String(counts.total);
     }
+    if (this.buttonIcon) {
+      const iconKey = counts.total === 0 ? "none" : counts.level;
+      this.buttonIcon.innerHTML =
+        INDICATOR_ICONS[iconKey as keyof typeof INDICATOR_ICONS] ??
+        INDICATOR_ICONS.none;
+    }
+    if (this.buttonLabel) {
+      this.buttonLabel.textContent =
+        counts.total === 0
+          ? "No issues"
+          : `${counts.total} ${counts.total === 1 ? "issue" : "issues"}`;
+    }
+    if (this.clearButton) {
+      this.clearButton.hidden = counts.total === 0;
+    }
     if (this.summary) {
       this.summary.textContent =
         counts.total > 0 && this.source
@@ -170,10 +205,12 @@ export class MotionIssuesPanel extends EventEmitter {
 
     this.list.textContent = "";
     if (this.issues.length === 0) {
-      const empty = document.createElement("p");
-      empty.className = "issues-empty";
-      empty.textContent =
-        "Nothing to report. Re-check looks at every layer in this document.";
+      const empty = document.createElement("div");
+      empty.className = "issues-empty issues-empty-card";
+      empty.innerHTML =
+        EMPTY_CHECK_ICON +
+        '<div><p class="issues-empty-title">No Motion issues found</p>' +
+        '<p class="issues-empty-sub">All animated layers are valid and synced.</p></div>';
       this.list.appendChild(empty);
       return;
     }

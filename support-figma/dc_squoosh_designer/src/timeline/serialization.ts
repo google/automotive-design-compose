@@ -89,7 +89,7 @@ function decodeBase64(encoded: string): string {
 export function deserializeKeyframes(
   serializedData: string,
 ): { keyframes: { fraction: number; value: unknown; easing?: Keyframe["easing"] }[], targetEasing: string } {
-  if (!serializedData) {
+  if (!serializedData || typeof serializedData !== "string") {
     return { keyframes: [], targetEasing: "Inherit" };
   }
 

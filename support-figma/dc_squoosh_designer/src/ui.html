@@ -713,16 +713,20 @@
         flex: 0 0 auto;
         display: inline-flex;
         align-items: center;
-        height: 24px;
-        padding: 0 8px;
-        font-family: monospace;
+        gap: 4px;
+        height: 26px;
+        padding: 0 4px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 500;
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
-        background: var(--figma-color-bg-secondary);
-        border: 1px solid var(--figma-color-border);
-        border-radius: 6px;
+        color: var(--figma-color-text);
+      }
+      #playhead-time-display .time-sep,
+      #playhead-time-display .time-total {
+        color: var(--figma-color-text-secondary);
+        font-weight: 400;
       }
       /* One line of its own with an ellipsis; the full text is in its title. */
       #motion-status {
@@ -900,7 +904,10 @@
         color: var(--figma-color-text-onbrand, #ffffff);
         border-color: transparent;
         font-weight: 600;
-        padding: 0 11px;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        justify-content: center;
         border-radius: 6px;
       }
       #controls #play-button:hover:not(:disabled) {
@@ -909,26 +916,113 @@
       .toolbar-check {
         display: inline-flex;
         align-items: center;
+        justify-content: center;
         gap: 5px;
-        height: 26px;
-        padding: 0 9px;
+        height: 28px;
+        padding: 0 10px;
         border-radius: 6px;
         border: 1px solid var(--figma-color-border);
-        background-color: var(--figma-color-bg-secondary);
+        background-color: transparent;
         font-size: 11px;
         font-weight: 500;
-        color: var(--figma-color-text);
+        color: var(--figma-color-text-secondary);
         cursor: pointer;
         user-select: none;
+        transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
       }
       .toolbar-check:hover {
         background-color: var(--figma-color-bg-hover);
+        color: var(--figma-color-text);
+      }
+      .toolbar-check:has(input:checked),
+      .toolbar-check.is-active {
+        color: var(--figma-color-text-onbrand, #ffffff);
+        background-color: var(--figma-color-bg-brand, #0d99ff);
+        border-color: transparent;
+      }
+      .toolbar-check:has(input:checked):hover,
+      .toolbar-check.is-active:hover {
+        background-color: var(--figma-color-bg-brand-hover, #007be5);
+        color: var(--figma-color-text-onbrand, #ffffff);
       }
       .toolbar-check input[type="checkbox"] {
-        width: 13px;
-        height: 13px;
+        position: absolute;
+        opacity: 0;
+        width: 0;
+        height: 0;
+        pointer-events: none;
+      }
+      .tab-icon {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 auto;
+        opacity: 0.75;
+      }
+      .tab[aria-selected="true"] .tab-icon {
+        opacity: 1;
+        color: var(--figma-color-icon-brand, #0d99ff);
+      }
+      .route-pill:empty {
+        display: none;
+      }
+      input.input-invalid {
+        border-color: var(--figma-color-border-danger, #f24822) !important;
+        background-color: rgba(242, 72, 34, 0.08) !important;
+      }
+      .keyframe-kind-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 500;
+        color: var(--figma-color-text-brand, #0d99ff);
+        background-color: var(--figma-color-bg-selected, rgba(13, 153, 255, 0.12));
+      }
+      .keyframe-kind-badge.is-locked {
+        color: var(--figma-color-text-secondary);
+        background-color: var(--figma-color-bg-secondary);
+        border: 1px solid var(--figma-color-border);
+      }
+      #test-runner-container {
+        position: fixed;
+        right: 12px;
+        bottom: 12px;
+        width: min(460px, calc(100vw - 24px));
+        max-height: 260px;
+        z-index: 980;
+        display: none;
+        flex-direction: column;
+        background: var(--figma-color-bg);
+        border: 1px solid var(--figma-color-border-strong, var(--figma-color-border));
+        border-radius: 8px;
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+        overflow: hidden;
+      }
+      .test-runner-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        background: var(--figma-color-bg-secondary);
+        border-bottom: 1px solid var(--figma-color-border);
+        flex-shrink: 0;
+      }
+      .test-runner-title {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--figma-color-text);
         margin: 0;
-        accent-color: var(--figma-color-bg-brand, #0d99ff);
+      }
+      #test-logs {
+        padding: 8px 10px;
+        overflow-y: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11px;
+        line-height: 16px;
+        flex: 1 1 auto;
+        min-height: 0;
       }
       /* Overflow menu for secondary and developer actions. */
       .more-menu-wrap {
@@ -1034,16 +1128,18 @@
       .route-pair-group,
       .route-rule-group {
         display: inline-flex;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         align-items: center;
         gap: 6px;
         min-width: 0;
       }
       .route-pair-group {
-        flex: 1 1 280px;
+        flex: 0 1 auto;
       }
       .route-rule-group {
-        flex: 1 1 240px;
+        flex: 0 1 auto;
+        margin-left: auto;
+        justify-content: flex-end;
       }
       .route-label {
         flex: 0 0 auto;
@@ -1061,9 +1157,9 @@
         color: var(--figma-color-text-secondary);
       }
       .transition-route-bar select.route-select {
-        flex: 1 1 110px;
+        flex: 0 1 auto;
         min-width: 96px;
-        max-width: 240px;
+        max-width: 220px;
         height: 26px;
         padding: 0 6px;
         font-family: inherit;
@@ -1413,6 +1509,1335 @@
         opacity: 0.45;
         cursor: not-allowed;
       }
+      /* ===== V2 Redesign Theme Overrides (Images 1–7) ===== */
+      :root {
+        --dc-bg-base: #1e1e1e;
+        --dc-bg-surface: #252525;
+        --dc-bg-card: #242424;
+        --dc-bg-input: #1a1a1a;
+        --dc-border: #333333;
+        --dc-border-strong: #424242;
+        --dc-blue: #0d99ff;
+        --dc-blue-hover: #007be5;
+        --dc-blue-tint: rgba(13, 153, 255, 0.18);
+        --dc-blue-text: #56b6ff;
+        --dc-text: #e8e8e8;
+        --dc-text-muted: #8e8e8e;
+      }
+      body.figma-light {
+        --dc-bg-base: var(--figma-color-bg, #ffffff);
+        --dc-bg-surface: var(--figma-color-bg-secondary, #f5f5f5);
+        --dc-bg-card: var(--figma-color-bg, #ffffff);
+        --dc-bg-input: var(--figma-color-bg-secondary, #f5f5f5);
+        --dc-border: var(--figma-color-border, #e5e5e5);
+        --dc-border-strong: var(--figma-color-border-strong, #d0d0d0);
+        --dc-text: var(--figma-color-text, #1e1e1e);
+        --dc-text-muted: var(--figma-color-text-secondary, #6e6e6e);
+      }
+      body {
+        background-color: var(--dc-bg-base);
+        color: var(--dc-text);
+      }
+      body:not(.figma-light) {
+        color-scheme: dark;
+      }
+      /* Image 1: Tab bar with active dark pill + blue underline and right-side actions */
+      .tab-bar {
+        height: 44px;
+        padding: 0 12px;
+        gap: 6px;
+        align-items: center;
+        background-color: var(--dc-bg-surface);
+        border-bottom: 1px solid var(--dc-border);
+        position: relative;
+      }
+      .tab {
+        position: relative;
+        height: 30px;
+        margin-bottom: 0;
+        padding: 0 11px;
+        gap: 7px;
+        font-size: 12px;
+        font-weight: 500;
+        border-radius: 6px;
+        border-bottom: none;
+        color: var(--dc-text-muted);
+      }
+      .tab:hover {
+        color: var(--dc-text);
+        background-color: rgba(255, 255, 255, 0.04);
+      }
+      .tab[aria-selected="true"] {
+        font-weight: 600;
+        color: var(--dc-text);
+        background-color: var(--dc-bg-input);
+      }
+      .tab[aria-selected="true"]::after {
+        content: "";
+        position: absolute;
+        left: 2px;
+        right: 2px;
+        bottom: -7px;
+        height: 2px;
+        border-radius: 2px 2px 0 0;
+        background-color: var(--dc-blue);
+      }
+      .tab-icon {
+        width: 14px;
+        height: 14px;
+        color: currentColor;
+        opacity: 0.9;
+      }
+      .tab[aria-selected="true"] .tab-icon {
+        color: var(--dc-text);
+        opacity: 1;
+      }
+      .tab-bar-actions {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex: 0 0 auto;
+      }
+      .tab-bar-actions button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 12px;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        color: var(--dc-text);
+        background-color: var(--dc-bg-surface);
+        border: 1px solid var(--dc-border-strong);
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .tab-bar-actions button:hover:not(:disabled) {
+        background-color: rgba(255, 255, 255, 0.06);
+      }
+      .tab-bar-actions button:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+      .tab-bar-actions button.btn-primary {
+        background-color: var(--dc-blue);
+        color: #ffffff;
+        border-color: transparent;
+        font-weight: 600;
+        padding: 0 14px;
+      }
+      .tab-bar-actions button.btn-primary:hover:not(:disabled) {
+        background-color: var(--dc-blue-hover);
+      }
+      .tab-bar-actions button.btn-primary:disabled {
+        background-color: #2c2c2c;
+        color: #707070;
+        border-color: var(--dc-border);
+        opacity: 1;
+      }
+      .unsaved-pill {
+        height: 28px;
+        padding: 0 10px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: 500;
+        color: #f5c242;
+        background-color: #463514;
+        border: 1px solid #6b501c;
+        gap: 6px;
+      }
+      .unsaved-dot {
+        width: 7px;
+        height: 7px;
+        background-color: #f5b82e;
+      }
+      .undo-redo-group {
+        display: inline-flex;
+        align-items: center;
+        border: 1px solid var(--dc-border-strong);
+        border-radius: 6px;
+        overflow: hidden;
+        background-color: var(--dc-bg-surface);
+      }
+      .tab-bar-actions .undo-redo-group button {
+        width: 28px;
+        height: 26px;
+        padding: 0;
+        border: none;
+        border-radius: 0;
+        background: transparent;
+      }
+      .tab-bar-actions .undo-redo-group button + button {
+        border-left: 1px solid var(--dc-border);
+      }
+      /* Image 6: Green "No issues" pill in tab bar when Motion is active */
+      .tab-bar-actions button.issues-indicator {
+        padding: 0 10px;
+        height: 28px;
+        gap: 6px;
+      }
+      .tab-bar-actions button.issues-indicator[data-level="none"] {
+        background-color: rgba(20, 174, 92, 0.16);
+        border-color: rgba(20, 174, 92, 0.55);
+        color: #34d37d;
+      }
+      .tab-bar-actions button.issues-indicator[data-level="warning"] {
+        background-color: rgba(245, 184, 46, 0.16);
+        border-color: rgba(245, 184, 46, 0.55);
+        color: #f5c242;
+      }
+      .tab-bar-actions button.issues-indicator[data-level="error"] {
+        background-color: rgba(242, 72, 34, 0.16);
+        border-color: rgba(242, 72, 34, 0.55);
+        color: #ff6b4a;
+      }
+      .issues-indicator .issues-label {
+        font-size: 11.5px;
+        font-weight: 500;
+      }
+      /* Image 5: Single-row compact toolbar */
+      #controls {
+        padding: 8px 12px;
+        background-color: var(--dc-bg-surface);
+        border-bottom: 1px solid var(--dc-border);
+        gap: 6px;
+      }
+      .toolbar-row {
+        flex-wrap: wrap;
+        gap: 6px;
+        min-height: 28px;
+      }
+      #controls #play-button {
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        background-color: var(--dc-blue);
+      }
+      #playhead-time-display {
+        font-size: 12px;
+        padding: 0 4px;
+        color: var(--dc-text);
+        font-weight: 600;
+      }
+      #playhead-time-display .time-sep,
+      #playhead-time-display .time-total {
+        color: var(--dc-text-muted);
+        font-weight: 400;
+      }
+      #controls #select-preview-frame-button {
+        height: 28px;
+        padding: 0 10px;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        color: var(--dc-text);
+        font-size: 11.5px;
+      }
+      #controls .more-menu {
+        left: 0;
+        right: auto;
+        background-color: var(--dc-bg-card);
+        border-color: var(--dc-border-strong);
+      }
+      .tab-bar .more-menu {
+        left: auto;
+        right: 0;
+        background-color: var(--dc-bg-card);
+        border-color: var(--dc-border-strong);
+      }
+      .tab-bar .more-menu button {
+        width: 100%;
+        height: 26px;
+        padding: 0 10px;
+        justify-content: flex-start;
+        background: transparent;
+        border-color: transparent;
+        border-radius: 4px;
+        font-weight: 400;
+      }
+      .tab-bar .more-menu button:hover:not(:disabled) {
+        background-color: rgba(255, 255, 255, 0.08);
+      }
+      .tab-bar .motion-more-btn {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        justify-content: center;
+        background: transparent;
+        border-color: transparent;
+        color: var(--dc-text-muted);
+        font-size: 15px;
+        letter-spacing: 1px;
+      }
+      .tab-bar .motion-more-btn:hover:not(:disabled) {
+        color: var(--dc-text);
+        background-color: rgba(255, 255, 255, 0.06);
+      }
+      .motion-issues-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+      }
+      .toolbar-check {
+        height: 28px;
+        padding: 0 11px;
+        border-radius: 6px;
+        border: 1px solid var(--dc-border);
+        background-color: var(--dc-bg-input);
+        color: var(--dc-text-muted);
+        font-size: 11.5px;
+        font-weight: 500;
+      }
+      .toolbar-check:has(input:checked),
+      .toolbar-check.is-active {
+        background-color: rgba(13, 153, 255, 0.22);
+        color: #5eb9ff;
+        border-color: transparent;
+      }
+      .toolbar-check:has(input:checked):hover,
+      .toolbar-check.is-active:hover {
+        background-color: rgba(13, 153, 255, 0.28);
+        color: #7cc9ff;
+      }
+      #controls .toolbar-icon-btn {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        justify-content: center;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        color: var(--dc-text-muted);
+      }
+      #controls .toolbar-icon-btn:hover:not(:disabled) {
+        color: var(--dc-text);
+        border-color: var(--dc-border-strong);
+      }
+      #controls .toolbar-icon-btn.btn-danger-outline:hover:not(:disabled) {
+        color: #ff6b4a;
+        border-color: rgba(242, 72, 34, 0.55);
+      }
+      .compact-route-pill {
+        display: inline-flex;
+        align-items: center;
+        flex: 0 1 auto;
+        min-width: 0;
+        height: 28px;
+        padding: 0 6px;
+        gap: 3px;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        border-radius: 6px;
+      }
+      #controls .compact-route-pill select {
+        height: 24px;
+        border: none;
+        background: transparent;
+        color: var(--dc-text);
+        font-size: 11.5px;
+        font-weight: 500;
+        padding: 0 2px;
+        min-width: 48px;
+        max-width: 108px;
+        flex: 0 1 auto;
+        outline: none;
+        text-overflow: ellipsis;
+      }
+      .compact-rule-pill {
+        display: inline-flex;
+        align-items: center;
+        flex: 0 1 auto;
+        min-width: 0;
+        height: 28px;
+        padding: 0 6px 0 9px;
+        gap: 4px;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        border-radius: 6px;
+      }
+      .compact-rule-prefix {
+        font-size: 11.5px;
+        color: var(--dc-text-muted);
+        white-space: nowrap;
+        flex: 0 0 auto;
+      }
+      #controls .compact-rule-pill select {
+        height: 24px;
+        border: none;
+        background: transparent;
+        color: var(--dc-text);
+        font-size: 11.5px;
+        font-weight: 500;
+        padding: 0 2px;
+        min-width: 64px;
+        max-width: 150px;
+        flex: 0 1 auto;
+        outline: none;
+        text-overflow: ellipsis;
+      }
+      /* Image 3 & 4: Bottom Inspector Cards */
+      #transitions-workspace {
+        flex: 1 1 0%;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      #editor {
+        padding: 12px;
+        background-color: var(--dc-bg-base);
+      }
+      #editor #editor-content {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 12px;
+        align-items: stretch;
+      }
+      @media (max-width: 639px) {
+        #editor #editor-content {
+          grid-template-columns: 1fr;
+        }
+      }
+      #editor .panel {
+        background-color: var(--dc-bg-card);
+        border: 1px solid var(--dc-border);
+        border-radius: 10px;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+      #editor .panel-header {
+        padding: 12px 14px 6px;
+        background: transparent;
+        border-bottom: none;
+      }
+      #editor .panel-header-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      #editor .panel-header h3 {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--dc-text);
+      }
+      .route-pill {
+        padding: 3px 9px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 500;
+        background-color: var(--dc-blue-tint);
+        color: var(--dc-blue-text);
+        border: none;
+      }
+      .route-pill.is-locked {
+        background-color: rgba(255, 255, 255, 0.07);
+        color: var(--dc-text-muted);
+      }
+      .form-grid {
+        grid-template-columns: 60px minmax(0, 1fr) 64px minmax(0, 1fr);
+        gap: 8px 10px;
+        padding: 6px 14px 14px;
+      }
+      #animation-section-properties .form-grid {
+        grid-template-columns: 56px minmax(0, 1fr);
+        gap: 8px 10px;
+        padding: 6px 14px 14px;
+      }
+      #keyframe-properties .form-grid {
+        grid-template-columns: 44px minmax(0, 1fr) 54px minmax(0, 1fr);
+        gap: 10px 10px;
+        padding: 6px 14px 14px;
+      }
+      #editor input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+      #editor select,
+      .readonly-field-box {
+        height: 30px;
+        padding: 0 10px;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        border-radius: 6px;
+        color: var(--dc-text);
+        font-size: 12px;
+        font-family: inherit;
+        box-sizing: border-box;
+      }
+      #editor input[type="number"]::-webkit-inner-spin-button {
+        cursor: pointer;
+        height: 20px;
+        margin-left: 2px;
+      }
+      #initial-delay::-webkit-inner-spin-button,
+      #duration::-webkit-inner-spin-button {
+        opacity: 0.7;
+      }
+      #initial-delay:hover::-webkit-inner-spin-button,
+      #initial-delay:focus::-webkit-inner-spin-button,
+      #duration:hover::-webkit-inner-spin-button,
+      #duration:focus::-webkit-inner-spin-button {
+        opacity: 1;
+      }
+      .readonly-field-box {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        min-height: 30px;
+        height: auto;
+        padding: 4px 10px;
+        min-width: 0;
+        overflow: hidden;
+        font-variant-numeric: tabular-nums;
+      }
+      .range-arrow {
+        color: var(--dc-text-muted);
+        margin: 0 4px;
+      }
+      .kf-remove-btn {
+        height: 26px !important;
+        padding: 0 9px !important;
+        font-size: 11px !important;
+        gap: 5px !important;
+        background-color: var(--dc-bg-input) !important;
+        border: 1px solid var(--dc-border-strong) !important;
+        color: var(--dc-text) !important;
+      }
+      .kf-remove-btn:hover:not(:disabled) {
+        color: #ff6b4a !important;
+        border-color: rgba(242, 72, 34, 0.55) !important;
+      }
+      .kf-value-wrap {
+        grid-column: 1 / -1;
+        min-width: 0;
+      }
+      .panel-hint {
+        margin-top: auto;
+        padding: 8px 14px 10px;
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        font-size: 10.5px;
+        line-height: 15px;
+        color: #7c7c7c;
+        border-top: 1px solid rgba(255, 255, 255, 0.05);
+      }
+      .panel-hint strong {
+        color: #b0b0b0;
+        font-weight: 600;
+      }
+      .panel-hint-icon {
+        width: 13px;
+        height: 13px;
+        flex: 0 0 13px;
+        margin-top: 1px;
+        opacity: 0.75;
+      }
+      #single-keyframe-properties {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+      }
+      .kf-meta-link {
+        font-size: 11px;
+        color: var(--dc-text-muted);
+        cursor: pointer;
+        text-decoration: none;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .kf-meta-link:hover {
+        color: var(--dc-blue-text);
+        text-decoration: underline;
+      }
+      .input-unit-wrap {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        min-width: 0;
+        height: 30px;
+        padding: 0 8px 0 0;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        border-radius: 6px;
+        box-sizing: border-box;
+        overflow: hidden;
+      }
+      .input-unit-wrap:focus-within {
+        outline: 2px solid var(--dc-blue);
+        outline-offset: 1px;
+      }
+      .input-unit-wrap:has(input.input-invalid) {
+        border-color: #f24822 !important;
+        background-color: rgba(242, 72, 34, 0.08) !important;
+      }
+      .input-unit-wrap:has(input:disabled) {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      #editor .input-unit-wrap input:not([type="checkbox"]):not([type="radio"]):not([type="color"]) {
+        flex: 1 1 auto;
+        width: 100%;
+        min-width: 0;
+        height: 100%;
+        border: none !important;
+        background: transparent !important;
+        border-radius: 0 !important;
+        padding: 0 4px 0 10px !important;
+        outline: none !important;
+        box-shadow: none !important;
+        opacity: 1 !important;
+      }
+      .input-unit-suffix {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        line-height: 1;
+        color: var(--dc-text-muted);
+        pointer-events: none;
+        user-select: none;
+        padding-left: 3px;
+      }
+      .input-unit-suffix:empty {
+        display: none;
+      }
+      .easing-select-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+        width: 100%;
+      }
+      .easing-select-wrap select {
+        width: 100%;
+        padding-left: 28px !important;
+      }
+      .easing-curve-icon {
+        position: absolute;
+        left: 9px;
+        width: 14px;
+        height: 14px;
+        color: var(--dc-text-muted);
+        pointer-events: none;
+      }
+      .segment-easing-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        grid-column: 2 / -1;
+      }
+      .segment-easing-row .easing-select-wrap {
+        flex: 1 1 auto;
+      }
+      #section-reset-easing-button {
+        height: 30px !important;
+        padding: 0 12px !important;
+        background-color: var(--dc-bg-input) !important;
+        border: 1px solid var(--dc-border) !important;
+        color: var(--dc-text) !important;
+        white-space: nowrap;
+      }
+      /* Image 4: Rich visual gradient stops editor */
+      .grad-bar-wrap {
+        position: relative;
+        padding-bottom: 18px;
+        margin: 2px 0 8px;
+      }
+      .grad-bar-track {
+        position: relative;
+        height: 14px;
+        border-radius: 4px;
+        border: 1px solid var(--dc-border-strong);
+        background-image:
+          linear-gradient(45deg, #2e2e2e 25%, transparent 25%),
+          linear-gradient(-45deg, #2e2e2e 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, #2e2e2e 75%),
+          linear-gradient(-45deg, transparent 75%, #2e2e2e 75%);
+        background-size: 8px 8px;
+        background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+        overflow: hidden;
+      }
+      .grad-bar-fill {
+        position: absolute;
+        inset: 0;
+      }
+      .grad-pins-layer {
+        position: absolute;
+        left: 6px;
+        right: 6px;
+        top: 15px;
+        height: 15px;
+        pointer-events: none;
+      }
+      .grad-stop-pin {
+        position: absolute;
+        top: 0;
+        width: 12px;
+        height: 15px;
+        transform: translateX(-50%);
+        pointer-events: none;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+      }
+      .gradient-stop.grad-stop-row {
+        display: grid;
+        grid-template-columns: 24px minmax(0, 1fr) 82px 82px 26px;
+        gap: 6px;
+        align-items: center;
+        margin-bottom: 6px;
+      }
+      .grad-stop-row input.grad-hex-input {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11.5px;
+        text-transform: uppercase;
+      }
+      .grad-stop-row input.grad-pos-input,
+      .grad-stop-row input.grad-alpha-input {
+        width: 100%;
+        font-variant-numeric: tabular-nums;
+      }
+      #editor button.grad-remove-btn {
+        width: 26px;
+        height: 28px;
+        padding: 0;
+        justify-content: center;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        color: var(--dc-text-muted);
+        border-radius: 5px;
+        font-size: 13px;
+      }
+      #editor button.grad-remove-btn:hover:not(:disabled) {
+        color: var(--dc-text);
+        border-color: var(--dc-border-strong);
+      }
+      #editor button.grad-add-btn {
+        align-self: flex-start;
+        margin-top: 2px;
+        height: 28px;
+        padding: 0 11px;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        color: var(--dc-text);
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: 500;
+      }
+      #editor button.grad-add-btn:hover:not(:disabled) {
+        border-color: var(--dc-border-strong);
+        background-color: #2c2c2c;
+      }
+      .grad-swatch-input {
+        width: 24px !important;
+        height: 24px !important;
+        padding: 0 !important;
+        border: 1px solid var(--dc-border-strong) !important;
+        border-radius: 5px !important;
+        cursor: pointer;
+        background: transparent !important;
+      }
+      .grad-swatch-input::-webkit-color-swatch-wrapper {
+        padding: 0;
+      }
+      .grad-swatch-input::-webkit-color-swatch {
+        border: none;
+        border-radius: 4px;
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      /* Structured property displays & editors (all supported property types) */
+      .section-value-box {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        padding: 6px 10px;
+      }
+      .section-value-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 6px;
+        min-width: 0;
+      }
+      #section-start-value,
+      #section-end-value {
+        min-width: 0;
+        max-width: 100%;
+      }
+      .section-value-row:has(#section-value-sep[hidden]) #section-start-value {
+        flex: 1 1 auto;
+      }
+      .prop-empty {
+        color: var(--dc-text-muted);
+        font-style: italic;
+        font-size: 11.5px;
+      }
+      .prop-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 7px;
+        border-radius: 5px;
+        background-color: #262626;
+        border: 1px solid var(--dc-border);
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--dc-text);
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .prop-pill.is-positive {
+        background-color: rgba(20, 174, 92, 0.14);
+        border-color: rgba(20, 174, 92, 0.4);
+        color: #34d37d;
+      }
+      .prop-pill.is-muted {
+        color: var(--dc-text-muted);
+      }
+      .prop-swatch {
+        width: 12px;
+        height: 12px;
+        border-radius: 3px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        flex-shrink: 0;
+      }
+      .prop-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11px;
+      }
+      .prop-inline-val {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .prop-muted-tag {
+        font-size: 10px;
+        padding: 0 5px;
+        border-radius: 3px;
+        background-color: rgba(255, 255, 255, 0.06);
+        color: var(--dc-text-muted);
+      }
+      .prop-stack {
+        display: inline-flex;
+        flex-direction: column;
+        gap: 3px;
+        max-width: 100%;
+      }
+      .prop-color-strip {
+        position: relative;
+        height: 6px;
+        border-radius: 3px;
+        overflow: hidden;
+        border: 1px solid var(--dc-border);
+        background-image:
+          linear-gradient(45deg, #2e2e2e 25%, transparent 25%),
+          linear-gradient(-45deg, #2e2e2e 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, #2e2e2e 75%),
+          linear-gradient(-45deg, transparent 75%, #2e2e2e 75%);
+        background-size: 6px 6px;
+      }
+      .prop-color-strip-fill {
+        position: absolute;
+        inset: 0;
+      }
+      .prop-editor-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .prop-color-row {
+        display: grid;
+        grid-template-columns: 24px minmax(0, 1fr) 72px;
+        gap: 6px;
+        align-items: center;
+      }
+      .prop-color-row.has-clear {
+        grid-template-columns: 24px minmax(0, 1fr) 72px 26px;
+      }
+      .prop-shadow-card {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px;
+        border-radius: 7px;
+        background-color: #1f1f1f;
+        border: 1px solid var(--dc-border);
+      }
+      .prop-shadow-top {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .prop-shadow-kind {
+        width: 72px !important;
+        flex-shrink: 0;
+      }
+      .prop-mini-grid {
+        display: grid;
+        gap: 6px;
+      }
+      .prop-mini-grid.cols-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .prop-mini-grid.cols-3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .prop-mini-grid.cols-4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      .prop-mini-field {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+      }
+      #editor .prop-mini-field .input-unit-wrap {
+        padding-right: 6px;
+      }
+      #editor .prop-mini-field .input-unit-wrap input:not([type="checkbox"]):not([type="radio"]):not([type="color"]) {
+        padding: 0 2px 0 7px !important;
+      }
+      #editor .grad-stop-row .input-unit-wrap {
+        padding-right: 6px;
+      }
+      #editor .grad-stop-row .input-unit-wrap input:not([type="checkbox"]):not([type="radio"]):not([type="color"]) {
+        padding: 0 2px 0 7px !important;
+      }
+      .prop-mini-label {
+        font-size: 10px;
+        font-weight: 500;
+        color: var(--dc-text-muted);
+      }
+      .prop-slider-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .prop-slider-row input[type="range"] {
+        flex: 1 1 auto;
+        accent-color: var(--dc-blue);
+        background: transparent;
+        border: none;
+        padding: 0;
+        height: 20px;
+      }
+      .prop-seg-toggle {
+        display: inline-grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 6px;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        width: 100%;
+      }
+      #editor .prop-seg-toggle button {
+        height: 26px;
+        border: none;
+        border-radius: 4px;
+        justify-content: center;
+        background: transparent;
+        color: var(--dc-text-muted);
+        font-weight: 500;
+      }
+      #editor .prop-seg-toggle button.is-active {
+        background-color: var(--dc-blue-tint);
+        color: var(--dc-blue-text);
+      }
+      #editor .prop-inline-toggle {
+        height: 30px;
+        width: 100%;
+        justify-content: center;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        border-radius: 6px;
+        color: var(--dc-text-muted);
+      }
+      #editor .prop-inline-toggle.is-active {
+        background-color: var(--dc-blue-tint);
+        border-color: rgba(13, 153, 255, 0.35);
+        color: var(--dc-blue-text);
+      }
+      .prop-empty-box {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 10px;
+        border-radius: 6px;
+        background-color: var(--dc-bg-input);
+        border: 1px dashed var(--dc-border-strong);
+      }
+      .prop-handle-row {
+        display: grid;
+        grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr);
+        gap: 6px;
+        align-items: end;
+      }
+      .prop-handle-name {
+        font-size: 11px;
+        color: var(--dc-text-muted);
+        padding-bottom: 7px;
+      }
+      .prop-transform-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      /* Image 6: Motion segmented filters & search */
+      .motion-filters {
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        border-radius: 6px;
+        padding: 2px;
+        gap: 2px;
+      }
+      #motion-view button.motion-filter {
+        border: none;
+        border-radius: 4px;
+        height: 24px;
+        padding: 0 10px;
+        background: transparent;
+        color: var(--dc-text-muted);
+      }
+      #motion-view button.motion-filter[aria-pressed="true"] {
+        background-color: var(--dc-blue-tint);
+        color: var(--dc-blue-text);
+      }
+      .motion-search-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        flex: 0 1 200px;
+      }
+      .motion-search-icon {
+        position: absolute;
+        left: 8px;
+        width: 12px;
+        height: 12px;
+        color: var(--dc-text-muted);
+        pointer-events: none;
+      }
+      #motion-search {
+        padding-left: 26px !important;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        border-radius: 6px;
+        height: 28px !important;
+        width: 100%;
+      }
+      .motion-help-btn {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        border: 1px solid var(--dc-border-strong);
+        background: transparent;
+        color: var(--dc-text-muted);
+        font-size: 11px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: help;
+      }
+      .motion-header {
+        display: none;
+      }
+      #motion-issues-panel {
+        top: calc(100% + 8px);
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
+        width: 290px;
+        margin-top: 0;
+        background-color: var(--dc-bg-card);
+        border: 1px solid var(--dc-border-strong);
+        border-radius: 10px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+        overflow: visible;
+      }
+      #motion-issues-panel::before {
+        content: "";
+        position: absolute;
+        top: -6px;
+        left: 50%;
+        width: 10px;
+        height: 10px;
+        transform: translateX(-50%) rotate(45deg);
+        background-color: var(--dc-bg-card);
+        border-top: 1px solid var(--dc-border-strong);
+        border-left: 1px solid var(--dc-border-strong);
+      }
+      #motion-issues-panel .issues-panel-header {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--dc-border);
+        justify-content: space-between;
+      }
+      #motion-issues-panel .issues-panel-body {
+        padding: 12px 14px;
+      }
+      .issues-panel-footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 0 14px 12px;
+      }
+      .issues-empty-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 4px 0;
+      }
+      .issues-empty-icon {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        color: #20c969;
+        margin-top: 1px;
+      }
+      .issues-empty-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--dc-text);
+        margin: 0 0 2px;
+      }
+      .issues-empty-sub {
+        font-size: 11px;
+        line-height: 15px;
+        color: var(--dc-text-muted);
+        margin: 0;
+      }
+      .tab-bar-actions #motion-issues-close {
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        border: none;
+        background: transparent;
+        color: var(--dc-text-muted);
+      }
+      .tab-bar-actions #motion-issues-close:hover {
+        color: var(--dc-text);
+        background-color: rgba(255, 255, 255, 0.08);
+      }
+      .tab-bar-actions button.issues-item-node {
+        display: inline;
+        height: auto;
+        padding: 0;
+        font-weight: 600;
+        text-align: left;
+        white-space: normal;
+        color: var(--dc-blue-text);
+        background: none;
+        border: none;
+        text-decoration: underline;
+      }
+      .motion-list-hint {
+        display: none;
+      }
+      .motion-list-toolbar {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--dc-border);
+        background-color: var(--dc-bg-surface);
+      }
+      .motion-list {
+        padding: 0 12px 24px;
+        background-color: var(--dc-bg-base);
+      }
+      .motion-list-head,
+      .motion-row {
+        grid-template-columns:
+          20px minmax(140px, 1.3fr) minmax(120px, 1.8fr)
+          50px 98px 28px;
+        column-gap: 10px;
+      }
+      .motion-list-head {
+        background-color: var(--dc-bg-base);
+        border-bottom-color: var(--dc-border);
+        padding: 10px 12px 6px;
+        color: var(--dc-text-muted);
+      }
+      .motion-group {
+        background-color: var(--dc-bg-card);
+        border: 1px solid var(--dc-border);
+        border-radius: 8px;
+        margin-top: 10px;
+      }
+      .motion-group-header {
+        background-color: transparent;
+        padding: 9px 12px;
+        gap: 6px;
+      }
+      .motion-group-kind {
+        background-color: rgba(255, 255, 255, 0.06);
+        border: none;
+        padding: 1px 6px;
+        border-radius: 4px;
+        color: var(--dc-text-muted);
+      }
+      .motion-group-count::before {
+        content: "·";
+        margin-right: 6px;
+        opacity: 0.55;
+      }
+      .motion-row {
+        min-height: 40px;
+        padding: 6px 12px;
+        border-top-color: var(--dc-border);
+      }
+      .motion-row:hover {
+        background-color: rgba(255, 255, 255, 0.03);
+      }
+      .motion-row-status-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+      }
+      .motion-repeat-select {
+        height: 26px;
+        padding: 0 8px;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        border-radius: 6px;
+        color: var(--dc-text);
+      }
+      #motion-view button.motion-row-clear {
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        justify-content: center;
+        color: var(--dc-text-muted);
+        border-radius: 4px;
+      }
+      #motion-view .motion-row:hover button.motion-row-clear {
+        border-color: transparent;
+        color: var(--dc-text);
+      }
+      #motion-view button.motion-row-clear:hover {
+        background-color: rgba(255, 255, 255, 0.08);
+      }
+      #motion-view .motion-row button.motion-row-clear[data-confirm="true"] {
+        width: auto;
+        padding: 0 7px;
+        font-size: 10.5px;
+      }
+      .motion-chip {
+        background-color: #2f2f2f;
+        border: none;
+        border-radius: 4px;
+        padding: 2px 7px;
+        font-size: 10.5px;
+      }
+      .tab[aria-selected="true"]::after {
+        bottom: -8px;
+      }
+      /* Image 7: Centered Empty / Incompatible Selection State */
+      .transitions-empty-state {
+        flex: 1 1 0%;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 32px 24px;
+        background-color: var(--dc-bg-base);
+      }
+      .empty-state-illustration {
+        width: 240px;
+        height: 110px;
+        margin-bottom: 14px;
+      }
+      .empty-state-heading {
+        margin: 0 0 8px;
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--dc-text);
+        letter-spacing: -0.01em;
+      }
+      .empty-state-subtitle {
+        margin: 0 0 18px;
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--dc-text-muted);
+        max-width: 560px;
+      }
+      /* Slim dark scrollbars matching the mockup aesthetic */
+      .node-tree,
+      .timeline-grid,
+      #main-scroll-container,
+      .motion-list,
+      .issues-panel-body {
+        scrollbar-width: thin;
+        scrollbar-color: #3e3e3e transparent;
+      }
+      .node-tree::-webkit-scrollbar,
+      .timeline-grid::-webkit-scrollbar,
+      #main-scroll-container::-webkit-scrollbar,
+      .motion-list::-webkit-scrollbar,
+      .issues-panel-body::-webkit-scrollbar {
+        width: 7px;
+        height: 7px;
+      }
+      .node-tree::-webkit-scrollbar-track,
+      .timeline-grid::-webkit-scrollbar-track,
+      #main-scroll-container::-webkit-scrollbar-track,
+      .motion-list::-webkit-scrollbar-track,
+      .issues-panel-body::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      .node-tree::-webkit-scrollbar-thumb,
+      .timeline-grid::-webkit-scrollbar-thumb,
+      #main-scroll-container::-webkit-scrollbar-thumb,
+      .motion-list::-webkit-scrollbar-thumb,
+      .issues-panel-body::-webkit-scrollbar-thumb {
+        background-color: #3e3e3e;
+        border-radius: 4px;
+      }
+      .empty-state-pills {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+      }
+      .empty-state-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 12px;
+        border-radius: 6px;
+        border: 1px solid var(--dc-border);
+        background-color: var(--dc-bg-surface);
+        color: var(--dc-text-muted);
+        font-size: 11px;
+        font-family: inherit;
+      }
+      button.empty-state-pill {
+        cursor: pointer;
+        color: var(--dc-text);
+      }
+      button.empty-state-pill:hover {
+        border-color: var(--dc-border-strong);
+        background-color: #2d2d2d;
+      }
       /* Blocks that are switched off as a whole with the `inert` attribute. */
       [inert] {
         opacity: 0.45;
@@ -1436,6 +2861,11 @@
         aria-controls="panel-transitions"
         title="Variant transitions made with this plugin"
       >
+        <svg class="tab-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="3.5" cy="4" r="1.6" fill="currentColor" />
+          <path d="M5.1 4H10a2.2 2.2 0 0 1 0 4.4H6a2.2 2.2 0 0 0 0 4.4h4.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          <circle cx="12.5" cy="12.8" r="1.6" stroke="currentColor" stroke-width="1.3" />
+        </svg>
         Transitions
       </button>
       <button
@@ -1455,6 +2885,151 @@
           hidden
         ></span>
       </button>
+
+      <div id="tab-bar-transitions-actions" class="tab-bar-actions save-actions-group" aria-label="Save changes">
+        <span id="unsaved-indicator" class="unsaved-pill" role="status" hidden>
+          <span class="unsaved-dot" aria-hidden="true"></span>
+          Unsaved
+        </span>
+        <div id="undo-redo-group" class="undo-redo-group" hidden>
+          <button
+            id="undo-button"
+            class="btn-icon-only"
+            disabled
+            aria-label="Undo"
+            title="Undo last draft edit (⌘Z / Ctrl+Z)"
+          >
+            <svg class="btn-icon" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M4.5 2.5 2 5l2.5 2.5M2.4 5h4.8a2.3 2.3 0 0 1 0 4.6H5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+            </svg>
+          </button>
+          <button
+            id="redo-button"
+            class="btn-icon-only"
+            disabled
+            aria-label="Redo"
+            title="Redo draft edit (⌘⇧Z / Ctrl+Shift+Z)"
+          >
+            <svg class="btn-icon" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M7.5 2.5 10 5 7.5 7.5M9.6 5H4.8a2.3 2.3 0 0 0 0 4.6h1.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+            </svg>
+          </button>
+        </div>
+        <button
+          id="discard-button"
+          title="Discard all unsaved transition settings and custom keyframe edits"
+          hidden
+        >
+          Discard
+        </button>
+        <button
+          id="save-button"
+          class="btn-primary"
+          disabled
+          title="Save transition settings and custom keyframes into Figma"
+        >
+          Save
+        </button>
+      </div>
+
+      <div id="tab-bar-motion-actions" class="tab-bar-actions" aria-label="Figma Motion" hidden>
+        <div class="motion-issues-wrap">
+          <button
+            id="motion-issues-button"
+            class="issues-indicator"
+            data-level="none"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            aria-controls="motion-issues-panel"
+            title="No Motion issues"
+            aria-label="No Motion issues"
+          >
+            <span id="motion-issues-icon" aria-hidden="true">
+              <svg viewBox="0 0 14 14" width="13" height="13" fill="none">
+                <path d="m2.8 7.2 2.8 2.8 5.6-5.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+            <span id="motion-issues-label" class="issues-label">No issues</span>
+            <span id="motion-issues-count" class="issues-badge" hidden>0</span>
+          </button>
+          <div
+            id="motion-issues-panel"
+            class="issues-panel"
+            role="dialog"
+            aria-label="Motion Check"
+            hidden
+          >
+            <div class="issues-panel-header">
+              <span class="issues-panel-title">Motion Check</span>
+              <button
+                id="motion-issues-close"
+                class="btn-quiet btn-icon-only"
+                title="Close (Esc)"
+                aria-label="Close Motion issues"
+              >
+                <svg class="btn-icon" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M2.6 1.5 6 4.9l3.4-3.4 1.1 1.1L7.1 6l3.4 3.4-1.1 1.1L6 7.1l-3.4 3.4-1.1-1.1L4.9 6 1.5 2.6l1.1-1.1Z" />
+                </svg>
+              </button>
+            </div>
+            <div id="motion-issues-list" class="issues-panel-body"></div>
+            <div class="issues-panel-footer">
+              <span id="motion-issues-summary" class="issues-panel-summary" hidden></span>
+              <button
+                id="motion-issues-clear"
+                title="Empty this list of issues. Changes nothing in the document."
+                hidden
+              >
+                Dismiss
+              </button>
+              <button
+                id="motion-issues-recheck"
+                title="Check the whole document again"
+              >
+                Re-check
+              </button>
+            </div>
+          </div>
+        </div>
+        <button
+          id="check-motion-button"
+          title="Check the whole document for Figma Motion that is missing from, or newer than, what was imported. Changes nothing."
+        >
+          Check
+        </button>
+        <div class="more-menu-wrap">
+          <button
+            id="motion-more-button"
+            class="motion-more-btn"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="motion-more-menu"
+            aria-label="More Motion actions"
+            title="More Motion actions"
+          >
+            ⋯
+          </button>
+          <div id="motion-more-menu" class="more-menu" role="menu" hidden>
+            <button
+              id="clear-ambient-button"
+              role="menuitem"
+              title="Remove what was imported from the layers selected on the canvas and from the layers inside them"
+            >
+              Clear selected
+            </button>
+          </div>
+        </div>
+        <button
+          id="import-motion-button"
+          class="btn-primary"
+          title="Import the Figma Motion keyframes of every layer in this document into DesignCompose. Nothing needs to be selected. Press it again after every Motion edit."
+        >
+          <svg class="btn-icon" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M5.25 1h1.5v5.2l1.7-1.7 1.05 1.05L6 9.05 2.5 5.55 3.55 4.5l1.7 1.7V1ZM1.5 10h9v1.5h-9V10Z" />
+          </svg>
+          Import Motion
+        </button>
+      </div>
     </div>
     <div
       id="panel-transitions"
@@ -1462,38 +3037,73 @@
       role="tabpanel"
       aria-labelledby="tab-transitions"
     >
+    <div id="transitions-empty-state" class="transitions-empty-state">
+      <svg class="empty-state-illustration" viewBox="0 0 240 110" fill="none" aria-hidden="true">
+        <rect x="28" y="40" width="48" height="48" rx="8" stroke="#525252" stroke-width="1.3" stroke-dasharray="4 3" />
+        <path d="M52 51 65 64 52 77 39 64 52 51Z" stroke="#7a7a7a" stroke-width="1.3" stroke-linejoin="round" />
+        <text x="52" y="102" text-anchor="middle" fill="#8e8e8e" font-size="10.5" font-family="Inter, -apple-system, sans-serif">Variant A</text>
+
+        <path d="M78 64C120 64 120 34 162 34" stroke="#0d99ff" stroke-width="1.6" stroke-linecap="round" />
+        <circle cx="76" cy="64" r="3.2" fill="#0d99ff" />
+        <circle cx="164" cy="34" r="3.2" fill="#0d99ff" />
+
+        <rect x="164" y="10" width="48" height="48" rx="8" stroke="#666666" stroke-width="1.3" />
+        <path d="M188 21 201 34 188 47 175 34 188 21Z" stroke="#999999" stroke-width="1.3" stroke-linejoin="round" />
+        <text x="188" y="72" text-anchor="middle" fill="#8e8e8e" font-size="10.5" font-family="Inter, -apple-system, sans-serif">Variant B</text>
+      </svg>
+      <h2 class="empty-state-heading">Select a component set or variant</h2>
+      <p id="empty-state-subtitle" class="empty-state-subtitle">
+        Pick any component set on the canvas to choreograph smooth transitions between its states.
+      </p>
+      <div class="empty-state-pills">
+        <span class="empty-state-pill">Works with any Figma Component Set</span>
+        <button id="empty-switch-motion-button" type="button" class="empty-state-pill">
+          Switch to Motion tab for ambient animations →
+        </button>
+      </div>
+    </div>
+    <div id="transitions-workspace" hidden>
     <div id="controls">
       <div
         class="toolbar-row"
         role="toolbar"
-        aria-label="Preview and save controls"
+        aria-label="Preview and transition route controls"
       >
-        <div class="toolbar-group">
-          <button id="play-button" title="Play or pause the preview (Space)">
-            Play
-          </button>
-          <button
-            id="select-preview-frame-button"
-            title="Choose the frame that shows the live preview"
-          >
-            Select Preview Frame
-          </button>
-        </div>
-        <span class="toolbar-separator" aria-hidden="true"></span>
-        <div class="toolbar-group">
-          <label class="toolbar-check" for="continue-checkbox">
-            <input type="checkbox" id="continue-checkbox" checked />
-            Continue
-          </label>
-          <label class="toolbar-check" for="throttle-updates-checkbox">
-            <input type="checkbox" id="throttle-updates-checkbox" checked />
-            Throttle
-          </label>
-        </div>
-        <span id="playhead-time-display">0.00s / 0.00s</span>
+        <button
+          id="play-button"
+          aria-label="Play"
+          title="Play or pause the live preview (Space)"
+        ></button>
+        <span
+          id="playhead-time-display"
+          title="Current playhead time / total transition duration"
+        ><span class="time-current">0.00s</span><span class="time-sep">/</span><span class="time-total">0.00s</span></span>
+        <button
+          id="select-preview-frame-button"
+          title="Choose which frame on the canvas renders the live transition preview"
+        >
+          Select Preview Frame
+        </button>
+        <label
+          class="toolbar-check is-active"
+          for="continue-checkbox"
+          title="Loop playback continuously when the playhead reaches the end of the transition"
+        >
+          <input type="checkbox" id="continue-checkbox" checked />
+          Continue
+        </label>
+        <label
+          class="toolbar-check is-active"
+          for="throttle-updates-checkbox"
+          title="Wait for Figma to finish rendering each preview frame before sending the next (prevents lag on complex documents)"
+        >
+          <input type="checkbox" id="throttle-updates-checkbox" checked />
+          Throttle
+        </label>
         <div class="more-menu-wrap">
           <button
             id="more-actions-button"
+            class="toolbar-icon-btn"
             aria-haspopup="menu"
             aria-expanded="false"
             aria-controls="more-actions-menu"
@@ -1556,73 +3166,54 @@
           </div>
         </div>
         <span class="toolbar-spacer" aria-hidden="true"></span>
-        <div class="save-actions-group" aria-label="Save changes">
-          <span id="unsaved-indicator" class="unsaved-pill" role="status" hidden>
-            <span class="unsaved-dot" aria-hidden="true"></span>
-            Unsaved changes
-          </span>
-          <button
-            id="discard-button"
-            title="Discard unsaved transition settings and custom keyframe edits"
-          >
-            Discard
-          </button>
-          <button
-            id="save-button"
-            class="btn-primary"
-            title="Save transition settings and custom keyframes to Figma"
-          >
-            Save
-          </button>
-        </div>
-      </div>
-
-      <div
-        class="transition-route-bar"
-        role="group"
-        aria-label="Transition route"
-      >
-        <div class="route-pair-group">
-          <label for="from-variant" class="route-label">From</label>
+        <div class="compact-route-pill" role="group" aria-label="Transition route">
           <select
             id="from-variant"
             class="route-select"
+            aria-label="From variant"
             title="Origin state for this transition rule (* applies from any origin)"
           >
             <option value="*">* (Any Origin)</option>
           </select>
           <span class="route-arrow" aria-hidden="true">→</span>
-          <label for="keyframe-select" class="route-label">To</label>
           <select
             id="keyframe-select"
             class="route-select"
+            aria-label="To variant"
             title="Target state that this transition leads into"
           ></select>
         </div>
-        <span class="toolbar-separator" aria-hidden="true"></span>
-        <div class="route-rule-group">
-          <label for="transition-select" class="route-label">Rule</label>
+        <div class="compact-rule-pill">
+          <span class="compact-rule-prefix">Rule:</span>
           <select
             id="transition-select"
             class="route-select route-rule-select"
+            aria-label="Transition rule"
             title="Select an existing transition rule for the To state"
           >
             <option value="0">Default</option>
           </select>
-          <button
-            id="new-rule-button"
-            title="Create a new transition rule for this target state"
-          >
-            + New Rule
-          </button>
-          <button
-            id="delete-transition-button"
-            class="btn-danger-outline"
-            title="Delete the active transition rule"
-          >
-            Delete
-          </button>
         </div>
+        <button
+          id="new-rule-button"
+          class="toolbar-icon-btn"
+          aria-label="New Rule"
+          title="Create a new transition rule for this target state"
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M6 2.2v7.6M2.2 6h7.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button
+          id="delete-transition-button"
+          class="toolbar-icon-btn btn-danger-outline"
+          aria-label="Delete rule"
+          title="Delete the active transition rule"
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M2.5 3.5h7M4.5 3.5V2.4c0-.3.2-.5.5-.5h2c.3 0 .5.2.5.5v1.1M3.5 3.5l.4 6c0 .4.3.6.7.6h2.8c.4 0 .7-.2.7-.6l.4-6M5 5.5v2.8M7 5.5v2.8" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
       </div>
 
       <div id="wildcard-preview-row" class="wildcard-preview-row" hidden>
@@ -1657,66 +3248,58 @@
       <div id="transition-hint" class="transition-hint" role="status" hidden></div>
     </div>
     <div id="main-scroll-container">
-    <div
-      id="test-runner-container"
-      style="
-        display: none;
-        padding: var(--size-4);
-        border-bottom: 1px solid var(--figma-color-border);
-        max-height: 150px;
-        overflow-y: auto;
-        background: var(--figma-color-bg-secondary);
-      "
-    >
-      <div
-        style="
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          margin-bottom: 8px;
-        "
-      >
-        <h4 style="margin: 0">Test Results</h4>
-        <button id="close-tests-button">Close</button>
+    <div id="test-runner-container" role="dialog" aria-label="Plugin Test Results">
+      <div class="test-runner-header">
+        <h4 class="test-runner-title">Plugin Test Results</h4>
+        <button id="close-tests-button" class="btn-quiet" title="Close test results">Close</button>
       </div>
       <div id="test-logs"></div>
     </div>
-    <div id="timeline-container"></div>
+    <div id="timeline-container" inert></div>
     <div id="timeline-resizer"></div>
     <div id="editor">
       <div id="editor-content">
-        <div class="panel" id="animation-properties">
+        <div class="panel" id="animation-properties" inert>
           <div class="panel-header">
             <h3>Transition Settings</h3>
             <span id="transition-route-badge" class="route-pill"></span>
           </div>
           <div class="form-grid">
-            <label for="animation-name" class="figma-label">Name</label>
+            <label for="animation-name" class="figma-label" title="Optional label to identify this transition rule">Name</label>
             <input
               type="text"
               id="animation-name"
               class="editor-span-full"
               value="Default"
               placeholder="Default"
+              title="Display name for this transition rule"
             />
 
-            <label for="initial-delay" class="figma-label">Delay (s)</label>
-            <input
-              type="number"
-              id="initial-delay"
-              step="0.05"
-              min="0"
-              value="0"
-            />
+            <label for="initial-delay" class="figma-label" title="Wait time in seconds before the transition begins (≥ 0)">Delay</label>
+            <div class="input-unit-wrap">
+              <input
+                type="number"
+                id="initial-delay"
+                step="0.05"
+                min="0"
+                value="0"
+                title="Delay in seconds before the transition starts (minimum 0)"
+              />
+              <span class="input-unit-suffix" aria-hidden="true">s</span>
+            </div>
 
-            <label for="duration" class="figma-label">Duration (s)</label>
-            <input
-              type="number"
-              id="duration"
-              step="0.05"
-              min="0"
-              value="0.3"
-            />
+            <label for="duration" class="figma-label" title="Active transition length in seconds (≥ 0.01)">Duration</label>
+            <div class="input-unit-wrap">
+              <input
+                type="number"
+                id="duration"
+                step="0.05"
+                min="0.01"
+                value="0.3"
+                title="Duration of the transition in seconds (minimum 0.01)"
+              />
+              <span class="input-unit-suffix" aria-hidden="true">s</span>
+            </div>
 
             <!-- Hidden until other animation types are supported -->
             <div style="display: none">
@@ -1727,33 +3310,56 @@
               </select>
             </div>
 
-            <label for="easing" class="figma-label">Easing</label>
-            <select id="easing">
-              <option value="Linear">Linear</option>
-              <option value="EaseInOut">Ease In Out</option>
-              <option value="EaseIn">Ease In</option>
-              <option value="EaseOut">Ease Out</option>
-              <option value="EaseInCubic">Ease In Cubic</option>
-              <option value="EaseOutCubic">Ease Out Cubic</option>
-              <option value="EaseInOutCubic">Ease In Out Cubic</option>
-            </select>
+            <label for="easing" class="figma-label" title="Default timing curve inherited by all tracks in this transition">Easing</label>
+            <div class="easing-select-wrap">
+              <svg id="easing-curve-icon" class="easing-curve-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2.5 13.5L13.5 2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+              <select id="easing" title="Default easing curve for tracks set to Inherit">
+                <option value="Linear">Linear</option>
+                <option value="EaseInOut">Ease In Out</option>
+                <option value="EaseIn">Ease In</option>
+                <option value="EaseOut">Ease Out</option>
+                <option value="EaseInCubic">Ease In Cubic</option>
+                <option value="EaseOutCubic">Ease Out Cubic</option>
+                <option value="EaseInOutCubic">Ease In Out Cubic</option>
+              </select>
+            </div>
 
-            <label for="interrupt-type" class="figma-label">Interrupt</label>
-            <select id="interrupt-type">
+            <label for="interrupt-type" class="figma-label" title="How runtime handles a new state change while this transition is still playing">Interrupt</label>
+            <select id="interrupt-type" title="Behavior when interrupted mid-transition (None, ResetToStart, Complete, Stop)">
               <option value="None">None</option>
               <option value="ResetToStart">Reset To Start</option>
               <option value="Complete">Complete</option>
               <option value="Stop">Stop</option>
             </select>
           </div>
-          <div class="panel-footer-note">
-            Changes preview immediately. Click <strong>Save</strong> above to
-            write to Figma.
+          <div class="panel-hint">
+            <svg class="panel-hint-icon" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2" />
+              <path d="M7 6.3v3.3M7 4.2h.01" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+            </svg>
+            <span>Changes preview immediately. Click <strong>Save</strong> above to write to Figma.</span>
           </div>
         </div>
         <div class="panel" id="keyframe-properties">
           <div class="panel-header">
-            <h3 id="keyframe-panel-title">Keyframe / Segment</h3>
+            <div class="panel-header-left">
+              <h3 id="keyframe-panel-title">Keyframe / Segment</h3>
+              <span id="keyframe-kind-badge" class="route-pill" hidden></span>
+            </div>
+            <button
+              id="remove-keyframe-button"
+              class="btn-danger-outline kf-remove-btn"
+              aria-label="Remove Keyframe"
+              title="Delete this custom intermediate keyframe"
+              hidden
+            >
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M2.5 3.5h7M4.5 3.5V2.4c0-.3.2-.5.5-.5h2c.3 0 .5.2.5.5v1.1M3.5 3.5l.4 6c0 .4.3.6.7.6h2.8c.4 0 .7-.2.7-.6l.4-6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              Remove
+            </button>
           </div>
           <div id="keyframe-empty-state" class="empty-inspector-state">
             <svg
@@ -1778,55 +3384,39 @@
             </p>
           </div>
           <div id="single-keyframe-properties" hidden>
-            <div class="form-grid">
-              <label for="keyframe-node-name" class="figma-label">Node</label>
-              <span
-                id="keyframe-node-name"
-                class="editor-static-value clickable"
-              ></span>
-              <label for="keyframe-id" class="figma-label">ID</label>
-              <span
-                id="keyframe-id"
-                class="editor-static-value editor-static-muted"
-              ></span>
-
-              <label for="keyframe-variant-name" class="figma-label"
-                >Variant</label
-              >
-              <span
-                id="keyframe-variant-name"
-                class="editor-static-value editor-span-full"
-              ></span>
-
-              <label for="keyframe-property-name" class="figma-label"
-                >Property</label
-              >
-              <span
-                id="keyframe-property-name"
-                class="editor-static-value"
-              ></span>
-              <label class="figma-label">Locked</label>
+            <div hidden>
+              <span id="keyframe-id"></span>
+              <span id="keyframe-variant-name"></span>
+              <span id="keyframe-property-name"></span>
               <input type="checkbox" id="keyframe-locked-status" disabled />
+              <input type="number" id="keyframe-fraction-input" step="0.001" min="0" max="1" />
+            </div>
+            <div class="form-grid">
+              <label for="keyframe-time-input" class="figma-label" title="Timestamp of this keyframe in seconds">Time</label>
+              <div class="input-unit-wrap">
+                <input type="number" id="keyframe-time-input" step="0.01" title="Timestamp of this keyframe in seconds" />
+                <span class="input-unit-suffix" aria-hidden="true">s</span>
+              </div>
 
-              <label for="keyframe-time-input" class="figma-label"
-                >Time (s)</label
-              >
-              <input type="number" id="keyframe-time-input" step="0.01" />
+              <label for="keyframe-position-percent-input" class="figma-label" title="Normalized position (0% to 100%) along the active transition">Position</label>
+              <div class="input-unit-wrap">
+                <input
+                  type="number"
+                  id="keyframe-position-percent-input"
+                  step="1"
+                  min="0"
+                  max="100"
+                  title="Position (0% to 100%) along the active transition"
+                />
+                <span class="input-unit-suffix" aria-hidden="true">%</span>
+              </div>
 
-              <label for="keyframe-fraction-input" class="figma-label"
-                >Fraction</label
-              >
-              <input
-                type="number"
-                id="keyframe-fraction-input"
-                step="0.001"
-                min="0"
-                max="1"
-              />
-
-              <label class="figma-label">Value</label>
-              <div class="editor-span-full">
-                <input type="number" id="keyframe-property-value" step="0.1" />
+              <div class="kf-value-wrap">
+                <div id="keyframe-scalar-wrap" class="input-unit-wrap">
+                  <input type="number" id="keyframe-property-value" step="0.1" placeholder="None" />
+                  <span id="keyframe-value-unit" class="input-unit-suffix" aria-hidden="true"></span>
+                </div>
+                <div id="keyframe-property-structured-editor" style="display: none"></div>
                 <input
                   type="color"
                   id="keyframe-property-color-value"
@@ -1844,46 +3434,65 @@
                   id="keyframe-property-corner-radius-editor"
                   style="display: none"
                 >
-                  <div class="form-grid">
-                    <label for="corner-radius-top-left" class="figma-label"
-                      >TL</label
-                    >
-                    <input type="number" id="corner-radius-top-left" step="1" />
-                    <label for="corner-radius-top-right" class="figma-label"
-                      >TR</label
-                    >
-                    <input
-                      type="number"
-                      id="corner-radius-top-right"
-                      step="1"
-                    />
-                    <label for="corner-radius-bottom-right" class="figma-label"
-                      >BR</label
-                    >
-                    <input
-                      type="number"
-                      id="corner-radius-bottom-right"
-                      step="1"
-                    />
-                    <label for="corner-radius-bottom-left" class="figma-label"
-                      >BL</label
-                    >
-                    <input
-                      type="number"
-                      id="corner-radius-bottom-left"
-                      step="1"
-                    />
+                  <div class="prop-mini-grid cols-4">
+                    <label class="prop-mini-field">
+                      <span class="prop-mini-label">TL</span>
+                      <div class="input-unit-wrap">
+                        <input type="number" id="corner-radius-top-left" step="1" min="0" />
+                        <span class="input-unit-suffix" aria-hidden="true">px</span>
+                      </div>
+                    </label>
+                    <label class="prop-mini-field">
+                      <span class="prop-mini-label">TR</span>
+                      <div class="input-unit-wrap">
+                        <input type="number" id="corner-radius-top-right" step="1" min="0" />
+                        <span class="input-unit-suffix" aria-hidden="true">px</span>
+                      </div>
+                    </label>
+                    <label class="prop-mini-field">
+                      <span class="prop-mini-label">BR</span>
+                      <div class="input-unit-wrap">
+                        <input type="number" id="corner-radius-bottom-right" step="1" min="0" />
+                        <span class="input-unit-suffix" aria-hidden="true">px</span>
+                      </div>
+                    </label>
+                    <label class="prop-mini-field">
+                      <span class="prop-mini-label">BL</span>
+                      <div class="input-unit-wrap">
+                        <input type="number" id="corner-radius-bottom-left" step="1" min="0" />
+                        <span class="input-unit-suffix" aria-hidden="true">px</span>
+                      </div>
+                    </label>
                   </div>
                 </div>
               </div>
+              <span
+                id="keyframe-node-name"
+                class="kf-meta-link kf-value-wrap"
+                title="Click to select this layer on the Figma canvas"
+              ></span>
             </div>
-            <div class="editor-actions">
-              <button
-                id="remove-keyframe-button"
-                class="btn-danger-outline"
-              >
-                Remove Keyframe
-              </button>
+            <div
+              id="keyframe-anchor-hint"
+              class="panel-hint"
+              hidden
+            >
+              <svg class="panel-hint-icon" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2" />
+                <path d="M7 6.3v3.3M7 4.2h.01" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+              </svg>
+              <span>Variant anchor — synced to the Figma variant's start/end state. Edit the layer in Figma to change it, or double-click the track to add an editable intermediate keyframe.</span>
+            </div>
+            <div
+              id="keyframe-custom-hint"
+              class="panel-hint"
+              hidden
+            >
+              <svg class="panel-hint-icon" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2" />
+                <path d="M7 6.3v3.3M7 4.2h.01" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+              </svg>
+              <span>Drag the diamond on the timeline to move it, or double-click it / press <strong>Remove</strong> to delete.</span>
             </div>
           </div>
           <div id="multi-keyframes-list" hidden>
@@ -1903,43 +3512,66 @@
           hidden
         >
           <div class="panel-header">
-            <h3>Animation Section Properties</h3>
+            <h3>Segment Properties</h3>
+            <span id="section-route-badge" class="route-pill"></span>
+          </div>
+          <div hidden>
+            <span id="section-type"></span>
+            <span id="section-duration"></span>
           </div>
           <div class="form-grid">
-            <label class="figma-label">Type</label>
-            <span id="section-type" class="editor-static-value"></span>
-
-            <label class="figma-label">Duration</label>
-            <span id="section-duration" class="editor-static-value"></span>
-
-            <label class="figma-label">Time</label>
-            <div class="editor-static-value editor-span-full">
-              <span id="section-start-time"></span> -
-              <span id="section-end-time"></span>
+            <label class="figma-label" title="Start and end timestamps of this segment in seconds">Range</label>
+            <div class="readonly-field-box" title="Start and end timestamps of this segment in seconds">
+              <span><span id="section-start-time"></span>s</span>
+              <span class="range-arrow" aria-hidden="true">→</span>
+              <span><span id="section-end-time"></span>s</span>
             </div>
 
-            <label class="figma-label">Value</label>
-            <div class="editor-static-value editor-span-full">
-              <span id="section-start-value"></span> -
-              <span id="section-end-value"></span>
+            <label class="figma-label" title="Interpolated property values at the start and end of this segment">Value</label>
+            <div class="readonly-field-box section-value-box" title="Start and end values for this segment">
+              <div class="section-value-row">
+                <span id="section-start-value"></span><span id="section-value-sep" class="range-arrow">→</span><span id="section-end-value"></span>
+              </div>
+              <div id="section-value-extra" hidden></div>
             </div>
 
-            <label for="section-easing" class="figma-label">Easing</label>
-            <select id="section-easing" class="editor-span-full">
-              <option value="Inherit">Inherit</option>
-              <option value="Linear">Linear</option>
-              <option value="Instant">Instant</option>
-              <option value="EaseIn">EaseIn</option>
-              <option value="EaseOut">EaseOut</option>
-              <option value="EaseInOut">EaseInOut</option>
-              <option value="EaseInCubic">EaseInCubic</option>
-              <option value="EaseOutCubic">EaseOutCubic</option>
-              <option value="EaseInOutCubic">EaseInOutCubic</option>
-            </select>
+            <label for="section-easing" class="figma-label" title="Timing curve for this segment (Inherit uses the transition rule's default Easing)">Easing</label>
+            <div id="section-easing-row" class="segment-easing-row">
+              <div class="easing-select-wrap">
+                <svg id="section-easing-curve-icon" class="easing-curve-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2.5 13.5L13.5 2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+                <select id="section-easing" title="Override easing for this segment, or choose Inherit to use Transition Settings">
+                  <option value="Inherit">Inherit</option>
+                  <option value="Linear">Linear</option>
+                  <option value="Instant">Instant</option>
+                  <option value="EaseIn">EaseIn</option>
+                  <option value="EaseOut">EaseOut</option>
+                  <option value="EaseInOut">EaseInOut</option>
+                  <option value="EaseInCubic">EaseInCubic</option>
+                  <option value="EaseOutCubic">EaseOutCubic</option>
+                  <option value="EaseInOutCubic">EaseInOutCubic</option>
+                </select>
+              </div>
+              <button
+                id="section-reset-easing-button"
+                type="button"
+                title="Reset this segment back to the inherited Transition Settings easing"
+              >
+                Reset to inherited
+              </button>
+            </div>
           </div>
-          <div id="section-easing-hint" class="panel-footer-note" hidden></div>
+          <div id="section-easing-hint" class="panel-hint">
+            <svg class="panel-hint-icon" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2" />
+              <path d="M7 6.3v3.3M7 4.2h.01" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+            </svg>
+            <span id="section-easing-hint-text">Double-click a segment to insert a custom keyframe. <strong>Inherit</strong> follows Transition Settings easing.</span>
+          </div>
         </div>
       </div>
+    </div>
     </div>
     </div>
     </div>
@@ -1952,55 +3584,7 @@
     >
       <div id="motion-view">
         <div class="motion-header toolbar-motion">
-          <p class="motion-caption">
-            Animate layers in Figma's Motion panel. Import Motion copies the
-            animations of this document to DesignCompose; it does not change
-            them.
-          </p>
-          <div class="toolbar-row" role="toolbar" aria-label="Figma Motion">
-            <button
-              id="import-motion-button"
-              class="btn-primary"
-              title="Import the Figma Motion keyframes of every layer in this document into DesignCompose. Nothing needs to be selected. Press it again after every Motion edit."
-            >
-              <svg class="btn-icon" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M5.25 1h1.5v5.2l1.7-1.7 1.05 1.05L6 9.05 2.5 5.55 3.55 4.5l1.7 1.7V1ZM1.5 10h9v1.5h-9V10Z" />
-              </svg>
-              Import Motion
-            </button>
-            <button
-              id="check-motion-button"
-              title="Check the whole document for Figma Motion that is missing from, or newer than, what was imported. Changes nothing."
-            >
-              Check
-            </button>
-            <button
-              id="motion-issues-button"
-              class="issues-indicator"
-              data-level="none"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              aria-controls="motion-issues-panel"
-              title="No Motion issues"
-              aria-label="No Motion issues"
-            >
-              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M8 2.2 14.3 13.5H1.7L8 2.2Z"
-                  stroke="currentColor"
-                  stroke-width="1.3"
-                  stroke-linejoin="round"
-                />
-                <path
-                  d="M8 6.4v3.4"
-                  stroke="currentColor"
-                  stroke-width="1.4"
-                  stroke-linecap="round"
-                />
-                <circle cx="8" cy="11.6" r="0.8" fill="currentColor" />
-              </svg>
-              <span id="motion-issues-count" class="issues-badge">0</span>
-            </button>
+          <div class="toolbar-row" role="toolbar" aria-label="Figma Motion options">
             <!-- Controls of the Entry export mode; shown only when that mode is switched on. -->
             <span id="motion-options" class="toolbar-group" hidden>
               <label class="toolbar-field" for="motion-mode-select">
@@ -2029,50 +3613,8 @@
                 </select>
               </label>
             </span>
-            <span class="toolbar-spacer" aria-hidden="true"></span>
-            <button
-              id="clear-ambient-button"
-              title="Remove what was imported from the layers selected on the canvas and from the layers inside them"
-            >
-              Clear selected
-            </button>
           </div>
           <div id="motion-status" role="status"></div>
-          <div
-            id="motion-issues-panel"
-            class="issues-panel"
-            role="dialog"
-            aria-label="Motion issues"
-            hidden
-          >
-            <div class="issues-panel-header">
-              <span class="issues-panel-title">Motion issues</span>
-              <span id="motion-issues-summary" class="issues-panel-summary"></span>
-              <button
-                id="motion-issues-recheck"
-                title="Check the whole document again"
-              >
-                Re-check
-              </button>
-              <button
-                id="motion-issues-clear"
-                title="Empty this list of issues. Changes nothing in the document."
-              >
-                Dismiss
-              </button>
-              <button
-                id="motion-issues-close"
-                class="btn-quiet btn-icon-only"
-                title="Close (Esc)"
-                aria-label="Close Motion issues"
-              >
-                <svg class="btn-icon" viewBox="0 0 12 12" aria-hidden="true">
-                  <path d="M2.6 1.5 6 4.9l3.4-3.4 1.1 1.1L7.1 6l3.4 3.4-1.1 1.1L6 7.1l-3.4 3.4-1.1-1.1L4.9 6 1.5 2.6l1.1-1.1Z" />
-                </svg>
-              </button>
-            </div>
-            <div id="motion-issues-list" class="issues-panel-body"></div>
-          </div>
         </div>
         <div class="motion-list-toolbar">
           <div class="motion-filters" role="group" aria-label="Show">
@@ -2101,12 +3643,25 @@
               Not imported <span class="motion-filter-count">0</span>
             </button>
           </div>
-          <input
-            type="search"
-            id="motion-search"
-            placeholder="Filter by layer name"
-            aria-label="Filter by layer name"
-          />
+          <div class="motion-search-wrap">
+            <svg class="motion-search-icon" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <circle cx="6.2" cy="6.2" r="4.2" stroke="currentColor" stroke-width="1.3" />
+              <path d="m9.4 9.4 2.8 2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+            </svg>
+            <input
+              type="search"
+              id="motion-search"
+              placeholder="Filter layers..."
+              aria-label="Filter by layer name"
+            />
+          </div>
+          <span
+            class="motion-help-btn"
+            tabindex="0"
+            role="note"
+            aria-label="About Motion layers"
+            title="Animate layers in Figma's Motion panel. Import Motion copies them into DesignCompose without altering Figma. One row is one layer; Repeat applies to all its properties."
+          >?</span>
           <span id="motion-list-summary" class="motion-list-summary"></span>
         </div>
         <p class="motion-list-hint">

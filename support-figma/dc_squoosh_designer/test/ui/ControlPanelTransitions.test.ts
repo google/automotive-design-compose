@@ -330,7 +330,8 @@ describe("ControlPanel: Transitions tab and the selection", () => {
 
   it("leaves the controls on until the plugin has said what is selected", () => {
     // A panel that was just made; the plugin main thread reports the selection right after.
-    expect(disabledIds(SELECTION_DEPENDENT)).toEqual([]);
+    // Save starts disabled until there are unsaved changes.
+    expect(disabledIds(SELECTION_DEPENDENT)).toEqual(["save-button"]);
     expect(document.getElementById("transition-hint")!.hidden).toBe(true);
   });
 
@@ -497,7 +498,7 @@ describe("ControlPanel: Transitions tab and the selection", () => {
     );
     expect(panel.hasUnsavedChanges()).toBe(false);
     expect(document.getElementById("transition-route-badge")!.textContent).toBe(
-      "State=Mid → State=On (via *)",
+      "Mid → On (via *)",
     );
     expect(document.getElementById("wildcard-preview-row")!.hidden).toBe(true);
 
@@ -507,7 +508,7 @@ describe("ControlPanel: Transitions tab and the selection", () => {
     dur.dispatchEvent(new Event("input"));
     expect(panel.hasUnsavedChanges()).toBe(true);
     expect(document.getElementById("transition-route-badge")!.textContent).toBe(
-      "State=Mid → State=On",
+      "Mid → On",
     );
 
     // Reverting duration restores clean state and the (via *) badge.
@@ -515,14 +516,14 @@ describe("ControlPanel: Transitions tab and the selection", () => {
     dur.dispatchEvent(new Event("input"));
     expect(panel.hasUnsavedChanges()).toBe(false);
     expect(document.getElementById("transition-route-badge")!.textContent).toBe(
-      "State=Mid → State=On (via *)",
+      "Mid → On (via *)",
     );
 
     // Timeline dirty also marks dirty and drops (via *).
     panel.setTimelineDirty(true);
     expect(panel.hasUnsavedChanges()).toBe(true);
     expect(document.getElementById("transition-route-badge")!.textContent).toBe(
-      "State=Mid → State=On",
+      "Mid → On",
     );
   });
 
@@ -563,7 +564,7 @@ describe("ControlPanel: Transitions tab and the selection", () => {
     );
     expect(panel.hasUnsavedChanges()).toBe(false);
     expect(document.getElementById("transition-route-badge")!.textContent).toBe(
-      "State=Orphan → State=On",
+      "Orphan → On",
     );
   });
 });

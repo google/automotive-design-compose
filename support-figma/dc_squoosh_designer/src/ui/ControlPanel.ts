@@ -31,6 +31,7 @@ import {
   resolvePreviewFromIndex,
   TransitionRuleSettings,
 } from "../plugin/transition_pair";
+import { getEasingCurvePath } from "./properties/PropertyElementBuilder";
 
 /**
  * Settings for the animation configuration.
@@ -45,6 +46,8 @@ export class ControlPanel extends EventEmitter {
   private playbackController: PlaybackController;
 
   private playButton: HTMLButtonElement;
+  private undoButton: HTMLButtonElement | null;
+  private redoButton: HTMLButtonElement | null;
   private saveButton: HTMLButtonElement;
   private discardButton: HTMLButtonElement;
   private pingButton: HTMLButtonElement;
@@ -75,6 +78,9 @@ export class ControlPanel extends EventEmitter {
   private newRuleButton: HTMLButtonElement | null;
   private moreActionsButton: HTMLButtonElement | null;
   private moreActionsMenu: HTMLElement | null;
+  private motionMoreButton: HTMLButtonElement | null;
+  private motionMoreMenu: HTMLElement | null;
+  private easingCurveIcon: SVGElement | null;
   private unsavedIndicator: HTMLElement | null;
   private wildcardPreviewRow: HTMLElement | null;
   private previewFromSelect: HTMLSelectElement | null;
@@ -93,6 +99,8 @@ export class ControlPanel extends EventEmitter {
   private listeners = new AbortController();
   /** True while one component or variant is selected, so that there is something to edit. */
   private transitionsAvailable = true;
+  /** True when Delay or Duration input contains an empty, negative, or non-numeric value. */
+  private hasInvalidSettings = false;
   /** True when custom keyframes, section easings, or custom timelines differ from saved data. */
   private timelineDirty = false;
   /** True when either form settings, new-rule state, or timeline edits are unsaved. */
@@ -120,6 +128,12 @@ export class ControlPanel extends EventEmitter {
     this.playButton = document.getElementById(
       "play-button",
     ) as HTMLButtonElement;
+    this.undoButton = document.getElementById(
+      "undo-button",
+    ) as HTMLButtonElement | null;
+    this.redoButton = document.getElementById(
+      "redo-button",
+    ) as HTMLButtonElement | null;
     this.saveButton = document.getElementById(
       "save-button",
     ) as HTMLButtonElement;
@@ -205,6 +219,13 @@ export class ControlPanel extends EventEmitter {
       "more-actions-button",
     ) as HTMLButtonElement | null;
     this.moreActionsMenu = document.getElementById("more-actions-menu");
+    this.motionMoreButton = document.getElementById(
+      "motion-more-button",
+    ) as HTMLButtonElement | null;
+    this.motionMoreMenu = document.getElementById("motion-more-menu");
+    this.easingCurveIcon = document.getElementById(
+      "easing-curve-icon",
+    ) as SVGElement | null;
     this.unsavedIndicator = document.getElementById("unsaved-indicator");
     this.wildcardPreviewRow = document.getElementById("wildcard-preview-row");
     this.previewFromSelect = document.getElementById(
@@ -237,35 +258,105 @@ export class ControlPanel extends EventEmitter {
     this.playbackController.setThrottleUpdates(
       this.throttleUpdatesCheckbox.checked,
     );
+    this.syncTogglePill(this.continueCheckbox);
+    this.syncTogglePill(this.throttleUpdatesCheckbox);
+    this.updateEasingCurveIcon();
   }
 
-  private setupOverflowMenu() {
-    if (!this.moreActionsButton || !this.moreActionsMenu) return;
+  private updateEasingCurveIcon() {
+    if (!this.easingCurveIcon) return;
+    const path = this.easingCurveIcon.querySelector("path");
+    if (path) {
+      path.setAttribute("d", getEasingCurvePath(this.easingSelect.value));
+    }
+  }
 
-    this.moreActionsButton.addEventListener("click", (e) => {
+  private syncTogglePill(checkbox: HTMLInputElement) {
+    checkbox.closest(".toolbar-check")?.classList.toggle("is-active", checkbox.checked);
+  }
+
+  /** Strips a single shared `prop=` prefix (e.g. `state=Start` -> `Start`) for cleaner UI labels. */
+  private formatShortVariantName(
+    name: string,
+    variants: Variant[] = this.allVariants,
+  ): string {
+    if (!name || name === "*") return name;
+    if (variants.length === 0) return name;
+    let sharedPrefix: string | null = null;
+    for (const v of variants) {
+      const parts = v.name.split(",");
+      if (parts.length !== 1) return name;
+      const eq = v.name.indexOf("=");
+      if (eq <= 0) return name;
+      const prefix = v.name.slice(0, eq + 1);
+      if (sharedPrefix === null) {
+        sharedPrefix = prefix;
+      } else if (sharedPrefix !== prefix) {
+        return name;
+      }
+    }
+    if (sharedPrefix && name.startsWith(sharedPrefix)) {
+      return name.slice(sharedPrefix.length);
+    }
+    return name;
+  }
+
+  private parseStrictNonNegativeNumber(raw: string): number | null {
+    const normalized = raw.trim().replace(",", ".");
+    if (!/^\d+(\.\d+)?$/.test(normalized)) return null;
+    const val = Number(normalized);
+    return Number.isFinite(val) ? val : null;
+  }
+
+  private validateNumericFields(): boolean {
+    const delayVal = this.parseStrictNonNegativeNumber(this.initialDelayInput.value);
+    const delayValid = delayVal !== null && delayVal >= 0;
+    this.initialDelayInput.classList.toggle("input-invalid", !delayValid);
+    this.initialDelayInput.title = delayValid
+      ? "Delay in seconds before the transition starts (minimum 0)"
+      : "Invalid delay — enter a number ≥ 0";
+
+    const durVal = this.parseStrictNonNegativeNumber(this.durationInput.value);
+    const durValid = durVal !== null && durVal >= 0.01;
+    this.durationInput.classList.toggle("input-invalid", !durValid);
+    this.durationInput.title = durValid
+      ? "Duration of the transition in seconds (minimum 0.01)"
+      : "Invalid duration — enter a number ≥ 0.01";
+
+    this.hasInvalidSettings = !delayValid || !durValid;
+    return !this.hasInvalidSettings;
+  }
+
+  private bindOverflowMenu(
+    button: HTMLButtonElement | null,
+    menu: HTMLElement | null,
+  ) {
+    if (!button || !menu) return;
+
+    const setOpen = (open: boolean) => {
+      menu.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+    };
+
+    button.addEventListener("click", (e) => {
       e.stopPropagation();
-      const willOpen = this.moreActionsMenu!.hidden;
-      this.setOverflowMenuOpen(willOpen);
+      setOpen(menu.hidden);
     });
 
-    this.moreActionsMenu.addEventListener("click", (e) => {
+    menu.addEventListener("click", (e) => {
       const target = e.target as HTMLElement;
       if (target && target.closest("button")) {
-        this.setOverflowMenuOpen(false);
+        setOpen(false);
       }
     });
 
     document.addEventListener(
       "click",
       (e) => {
-        if (this.moreActionsMenu?.hidden) return;
+        if (menu.hidden) return;
         const target = e.target as HTMLElement;
-        if (
-          target &&
-          !this.moreActionsMenu?.contains(target) &&
-          !this.moreActionsButton?.contains(target)
-        ) {
-          this.setOverflowMenuOpen(false);
+        if (target && !menu.contains(target) && !button.contains(target)) {
+          setOpen(false);
         }
       },
       { signal: this.listeners.signal },
@@ -274,17 +365,18 @@ export class ControlPanel extends EventEmitter {
     window.addEventListener(
       "keydown",
       (e: KeyboardEvent) => {
-        if (
-          e.key === "Escape" &&
-          this.moreActionsMenu &&
-          !this.moreActionsMenu.hidden
-        ) {
-          this.setOverflowMenuOpen(false);
-          this.moreActionsButton?.focus();
+        if (e.key === "Escape" && !menu.hidden) {
+          setOpen(false);
+          button.focus();
         }
       },
       { signal: this.listeners.signal },
     );
+  }
+
+  private setupOverflowMenu() {
+    this.bindOverflowMenu(this.moreActionsButton, this.moreActionsMenu);
+    this.bindOverflowMenu(this.motionMoreButton, this.motionMoreMenu);
   }
 
   /** Detaches global document/window listeners registered by this panel. */
@@ -368,6 +460,21 @@ export class ControlPanel extends EventEmitter {
         ) {
           return;
         }
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+          if (
+            document.getElementById("panel-transitions")?.hidden ||
+            !this.transitionsAvailable
+          ) {
+            return;
+          }
+          e.preventDefault();
+          if (e.shiftKey) {
+            this.emit("redo");
+          } else {
+            this.emit("undo");
+          }
+          return;
+        }
         if (e.code === "Space" || e.key === " ") {
           // Space plays the transition preview only while the Transitions tab is shown, and never
           // when it is pressed on a tab, where it selects that tab.
@@ -393,17 +500,31 @@ export class ControlPanel extends EventEmitter {
     );
 
     this.continueCheckbox.onchange = () => {
+      this.syncTogglePill(this.continueCheckbox);
       this.playbackController.setContinue(this.continueCheckbox.checked);
     };
 
     this.throttleUpdatesCheckbox.onchange = () => {
+      this.syncTogglePill(this.throttleUpdatesCheckbox);
       this.playbackController.setThrottleUpdates(
         this.throttleUpdatesCheckbox.checked,
       );
     };
 
-    this.saveButton.onclick = () =>
+    if (this.undoButton) {
+      this.undoButton.onclick = () => this.emit("undo");
+    }
+    if (this.redoButton) {
+      this.redoButton.onclick = () => this.emit("redo");
+    }
+
+    this.saveButton.onclick = () => {
+      if (!this.validateNumericFields()) {
+        this.checkPropertiesChanged();
+        return;
+      }
       this.emit("save", this.getCurrentSettings());
+    };
     this.discardButton.onclick = () => this.emit("discard");
     if (this.deleteTransitionButton) {
       this.deleteTransitionButton.onclick = () =>
@@ -478,13 +599,32 @@ export class ControlPanel extends EventEmitter {
     });
 
     const onSettingEdited = () => {
+      const valid = this.validateNumericFields();
       this.checkPropertiesChanged();
-      this.emit("settings-draft-changed", this.getCurrentSettings());
+      if (valid) {
+        this.emit("settings-draft-changed", this.getCurrentSettings());
+      }
+    };
+    const clampOnBlur = (input: HTMLInputElement, minVal: number) => {
+      const parsed = this.parseStrictNonNegativeNumber(input.value);
+      if (parsed === null || parsed < minVal) {
+        input.value = minVal.toFixed(2);
+        onSettingEdited();
+      }
     };
     this.animationNameInput.addEventListener("input", onSettingEdited);
     this.initialDelayInput.addEventListener("input", onSettingEdited);
+    this.initialDelayInput.addEventListener("blur", () =>
+      clampOnBlur(this.initialDelayInput, 0),
+    );
     this.durationInput.addEventListener("input", onSettingEdited);
-    this.easingSelect.addEventListener("change", onSettingEdited);
+    this.durationInput.addEventListener("blur", () =>
+      clampOnBlur(this.durationInput, 0.01),
+    );
+    this.easingSelect.addEventListener("change", () => {
+      this.updateEasingCurveIcon();
+      onSettingEdited();
+    });
     this.interruptTypeSelect.addEventListener("change", onSettingEdited);
   }
 
@@ -529,7 +669,8 @@ export class ControlPanel extends EventEmitter {
       if (v.name !== this.currentVariantName) {
         const option = document.createElement("option");
         option.value = v.name;
-        option.textContent = v.name;
+        option.textContent = this.formatShortVariantName(v.name, allVariants);
+        option.title = v.name;
         this.fromVariantSelect.appendChild(option);
       }
     });
@@ -602,7 +743,8 @@ export class ControlPanel extends EventEmitter {
     otherVariants.forEach((v) => {
       const opt = document.createElement("option");
       opt.value = v.name;
-      opt.textContent = v.name;
+      opt.textContent = this.formatShortVariantName(v.name, allVariants);
+      opt.title = v.name;
       this.previewFromSelect!.appendChild(opt);
     });
     if (otherVariants.length > 0) {
@@ -767,6 +909,8 @@ export class ControlPanel extends EventEmitter {
     this.durationInput.value = settings.duration.toFixed(2);
     this.easingSelect.value = settings.easing;
     this.interruptTypeSelect.value = settings.interruptType;
+    this.updateEasingCurveIcon();
+    this.validateNumericFields();
   }
 
   /**
@@ -813,10 +957,13 @@ export class ControlPanel extends EventEmitter {
     );
 
     const isDirty =
-      formChanged || this.timelineDirty || this.selectedTransitionIndex < 0;
+      formChanged ||
+      this.timelineDirty ||
+      this.selectedTransitionIndex < 0 ||
+      this.hasInvalidSettings;
     this.dirty = isDirty;
 
-    this.saveButton.disabled = !isDirty;
+    this.saveButton.disabled = !isDirty || this.hasInvalidSettings;
     this.discardButton.disabled = !isDirty;
     if (this.unsavedIndicator) {
       this.unsavedIndicator.hidden = !isDirty || !this.transitionsAvailable;
@@ -828,18 +975,25 @@ export class ControlPanel extends EventEmitter {
 
   private updateRouteBadge() {
     if (!this.transitionRouteBadge) return;
-    const fromVal = this.fromVariantSelect.value || "*";
-    const toVal = this.currentVariantName || "—";
+    if (!this.transitionsAvailable || !this.currentVariantName) {
+      this.transitionRouteBadge.textContent = "";
+      this.transitionRouteBadge.title = "";
+      return;
+    }
+    const rawFrom = this.fromVariantSelect.value || "*";
+    const rawTo = this.currentVariantName;
+    const shortFrom = this.formatShortVariantName(rawFrom);
+    const shortTo = this.formatShortVariantName(rawTo);
     if (
       this.browsedOrigin &&
       !this.dirty &&
       this.initialSettings.fromVariant === "*"
     ) {
-      this.transitionRouteBadge.textContent = `${fromVal} → ${toVal} (via *)`;
-      this.transitionRouteBadge.title = `Previewing ${fromVal} → ${toVal} using inherited * rule. Edit any setting or keyframe and click Save to create an override.`;
+      this.transitionRouteBadge.textContent = `${shortFrom} → ${shortTo} (via *)`;
+      this.transitionRouteBadge.title = `Previewing ${rawFrom} → ${rawTo} using inherited * rule. Edit any setting or keyframe and click Save to create an override.`;
     } else {
-      this.transitionRouteBadge.textContent = `${fromVal} → ${toVal}`;
-      this.transitionRouteBadge.title = `Transition rule: ${fromVal} → ${toVal}`;
+      this.transitionRouteBadge.textContent = `${shortFrom} → ${shortTo}`;
+      this.transitionRouteBadge.title = `Transition rule: ${rawFrom} → ${rawTo}`;
     }
   }
 
@@ -877,7 +1031,8 @@ export class ControlPanel extends EventEmitter {
     variants.forEach((variant, index) => {
       const option = document.createElement("option");
       option.value = String(index);
-      option.textContent = variant.name;
+      option.textContent = this.formatShortVariantName(variant.name, variants);
+      option.title = variant.name;
       this.keyframeSelect.appendChild(option);
     });
     this.keyframeSelect.value = String(currentIndex);
@@ -895,9 +1050,12 @@ export class ControlPanel extends EventEmitter {
     } else {
       this.selectPreviewFrameButton.classList.remove("selecting");
       if (name) {
-        this.selectPreviewFrameButton.textContent = `Preview: ${name}`;
+        this.selectPreviewFrameButton.textContent = name;
+        this.selectPreviewFrameButton.title = `Preview frame: ${name}. Click to change.`;
       } else {
         this.selectPreviewFrameButton.textContent = "Select Preview Frame";
+        this.selectPreviewFrameButton.title =
+          "Choose which frame on the canvas renders the live transition preview";
       }
     }
   }
@@ -908,7 +1066,18 @@ export class ControlPanel extends EventEmitter {
    */
   public setContinue(checked: boolean) {
     this.continueCheckbox.checked = checked;
+    this.syncTogglePill(this.continueCheckbox);
     this.playbackController.setContinue(checked);
+  }
+
+  /** Enables or disables the Undo and Redo draft history buttons. */
+  public setUndoRedoState(canUndo: boolean, canRedo: boolean) {
+    if (this.undoButton) {
+      this.undoButton.disabled = !canUndo || !this.transitionsAvailable;
+    }
+    if (this.redoButton) {
+      this.redoButton.disabled = !canRedo || !this.transitionsAvailable;
+    }
   }
 
   /**
@@ -959,14 +1128,30 @@ export class ControlPanel extends EventEmitter {
     customHint?: string,
   ) {
     this.transitionsAvailable = state.valid;
+    const hintText = state.valid
+      ? ""
+      : customHint || transitionSelectionHint(state);
     if (this.transitionHint) {
-      this.transitionHint.textContent = state.valid
-        ? ""
-        : customHint || transitionSelectionHint(state);
+      this.transitionHint.textContent = hintText;
       this.transitionHint.hidden = state.valid;
     }
+    const workspace = document.getElementById("transitions-workspace");
+    if (workspace) workspace.hidden = !state.valid;
+    const emptyState = document.getElementById("transitions-empty-state");
+    if (emptyState) emptyState.hidden = state.valid;
+    const emptySubtitle = document.getElementById("empty-state-subtitle");
+    if (emptySubtitle && !state.valid) {
+      emptySubtitle.textContent =
+        !customHint && state.count === 0
+          ? "Pick any component set on the canvas to choreograph smooth transitions between its states."
+          : hintText;
+    }
+    const undoRedoGroup = document.getElementById("undo-redo-group");
+    if (undoRedoGroup) undoRedoGroup.hidden = !state.valid;
+    this.discardButton.hidden = !state.valid;
     for (const id of [
       "timeline-container",
+      "animation-properties",
       "keyframe-properties",
       "animation-section-properties",
     ]) {
@@ -993,6 +1178,7 @@ export class ControlPanel extends EventEmitter {
       if (this.wildcardPreviewRow) {
         this.wildcardPreviewRow.hidden = true;
       }
+      this.updateRouteBadge();
       this.enforceTransitionAvailability();
     }
   }
@@ -1024,6 +1210,8 @@ export class ControlPanel extends EventEmitter {
       this.interruptTypeSelect,
       this.saveButton,
       this.discardButton,
+      this.undoButton,
+      this.redoButton,
       this.deleteTransitionButton,
     ];
     return controls.filter(
@@ -1059,9 +1247,13 @@ export class ControlPanel extends EventEmitter {
         : `Remove what was imported from the ${count === 1 ? "selected layer" : `${count} selected layers`} and from the layers inside ${count === 1 ? "it" : "them"}`;
   }
 
-  /** Sets the label of the play button; its icon follows the `is-playing` class. */
+  /** Sets the icon state and accessible label of the icon-only play button. */
   private setPlayButtonState(playing: boolean) {
-    this.playButton.textContent = playing ? "Pause" : "Play";
+    this.playButton.textContent = "";
+    this.playButton.setAttribute("aria-label", playing ? "Pause" : "Play");
+    this.playButton.title = playing
+      ? "Pause live preview (Space)"
+      : "Play live preview (Space)";
     this.playButton.classList.toggle("is-playing", playing);
   }
 

@@ -71,6 +71,8 @@ export interface Node {
   figmaId: string;
   /** The name of the node, typically matching the Figma layer name. */
   name: string;
+  /** Optional Figma node type (e.g. FRAME, TEXT, RECTANGLE, ELLIPSE, COMPONENT). */
+  nodeType?: string;
   /** An array of timelines for the animatable properties of this node. */
   timelines: Timeline[];
   /** An array of child nodes, representing the layer hierarchy. */
@@ -99,6 +101,59 @@ export interface KeyframeTime {
   index: number;
   /** If true, this keyframe represents the loop-back point to the beginning of the animation. */
   isLoop?: boolean;
+}
+
+/**
+ * Represents per-edge stroke weights.
+ */
+export interface StrokeWeights {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/**
+ * Represents a box or text shadow.
+ */
+export interface ShadowValue {
+  offsetX: number;
+  offsetY: number;
+  blurRadius: number;
+  spreadRadius: number;
+  color: string;
+  inset?: boolean;
+}
+
+/**
+ * Represents a 2x3 2D affine transform matrix (e.g. image fill transform).
+ */
+export type Transform2DMatrix = [
+  [number, number, number],
+  [number, number, number],
+];
+
+export interface Transform2DObject {
+  m00: number;
+  m01: number;
+  m02: number;
+  m10: number;
+  m11: number;
+  m12: number;
+}
+
+export type Transform2D = Transform2DMatrix | Transform2DObject;
+
+/**
+ * Represents meter/dial/progress parameters (angles in degrees).
+ */
+export interface MeterData {
+  value: number;
+  startAngle: number;
+  endAngle: number;
+  cornerRadius: number;
+  discrete: boolean;
+  discreteValue: number;
 }
 
 /**

@@ -1006,7 +1006,10 @@ private fun applyAmbientStyle(
                         val cy = effectiveH * pivotY
                         val pivotLocal = Matrix()
                         pivotLocal.translate(cx + tx, cy + ty, 0f)
-                        pivotLocal.rotateZ(rotDeg)
+                        // Negate rotDeg: Compose Matrix.rotateZ is CW in Y-down, while
+                        // animationspec.proto / Figma Rotation is CCW-positive (+90:
+                        // (1,0)->(0,-1)).
+                        pivotLocal.rotateZ(-rotDeg)
                         pivotLocal.scale(sx, sy, 1f)
                         pivotLocal.translate(-cx, -cy, 0f)
                         pivotLocal.timesAssign(baseMatrix)

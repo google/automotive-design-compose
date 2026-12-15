@@ -18,5 +18,9 @@ package com.android.designcompose.common
 
 // LINT.IfChange
 // Current serialized doc version
-const val FSAAS_DOC_VERSION = 28
+const val FSAAS_DOC_VERSION = 29
 // LINT.ThenChange(crates/dc_bundle/src/definition.rs)
+
+// Minimum .dcf version where Figma REST Smart Animate variant transitions are importer-resolved
+// into AnimationOverride matrices so runtimes do not invoke legacy runtime REST fallbacks.
+const val MIN_IMPORTER_RESOLVED_OVERRIDE_DC_VERSION = 29

@@ -34,6 +34,7 @@ import {
   getPropertyMeta,
   isMissingValue,
   renderSegmentValue,
+  renderSingleSegmentEndpoint,
 } from "./properties/PropertyValueUI";
 
 /**
@@ -72,6 +73,8 @@ export class PropertiesPanel {
     start: number;
     end: number;
   } | null = null;
+  private lastSectionPlayheadKey: string | null = null;
+  private lastJumpTargetTime: number = 0;
 
   constructor(
     timelineEditor: TimelineEditor,
@@ -117,6 +120,7 @@ export class PropertiesPanel {
    */
   public setCurrentVariants(variants: Variant[]) {
     this.currentVariants = variants;
+    this.lastSectionPlayheadKey = null;
   }
 
   private setupEventListeners() {
@@ -315,6 +319,12 @@ export class PropertiesPanel {
         inheritOption && !inheritOption.hidden ? "Inherit" : "Linear";
       this.sectionEasingSelect.dispatchEvent(new Event("change"));
     });
+
+    document
+      .getElementById("section-playhead-jump")
+      ?.addEventListener("click", () => {
+        this.playbackController.seek(this.lastJumpTargetTime);
+      });
 
     // Event listeners for gradient editor
     const gradientEditor = document.getElementById(
@@ -594,6 +604,7 @@ export class PropertiesPanel {
   public resetKeyframePropertiesPanel() {
     this.selectedKeyframeInfo = null;
     this.selectedSectionInfo = null;
+    this.lastSectionPlayheadKey = null;
     const kfPanel = document.getElementById("keyframe-properties");
     if (kfPanel) kfPanel.hidden = false;
     const title = document.getElementById("keyframe-panel-title");
@@ -877,6 +888,75 @@ export class PropertiesPanel {
       this.sectionResetEasingButton.disabled =
         this.sectionEasingSelect.disabled || isInherited;
     }
+
+    this.updateSectionPlayheadValue(this.playbackController.currentTime, true);
+  }
+
+  /**
+   * Updates the live `At <t>s` playhead readout row inside Segment Properties.
+   * Shows the interpolated value when the playhead is inside the selected segment,
+   * or an explicit `Outside this segment` state with a one-click jump otherwise.
+   */
+  public updateSectionPlayheadValue(time?: number, force = false) {
+    const sectionPanel = document.getElementById(
+      "animation-section-properties",
+    );
+    if (!this.selectedSectionInfo || !sectionPanel || sectionPanel.hidden) {
+      return;
+    }
+    const timeEl = document.getElementById("section-playhead-time");
+    const valEl = document.getElementById("section-playhead-value");
+    const outsideEl = document.getElementById("section-playhead-outside");
+    const jumpBtn = document.getElementById("section-playhead-jump");
+    if (!timeEl || !valEl || !outsideEl) return;
+
+    const data = this.timelineEditor.getData();
+    const totalDuration = data?.duration ?? 0;
+    const { timelineId, start, end } = this.selectedSectionInfo;
+    const startTime = start * totalDuration;
+    const endTime = end * totalDuration;
+    const rawTime =
+      typeof time === "number" && Number.isFinite(time)
+        ? time
+        : this.playbackController.currentTime;
+    const t = Math.max(0, rawTime);
+    const eps = 0.0005;
+    const inside = t >= startTime - eps && t <= endTime + eps;
+    const displayTime = t.toFixed(2);
+    const key = `${timelineId}|${startTime.toFixed(4)}|${endTime.toFixed(4)}|${displayTime}|${inside ? 1 : 0}`;
+    if (!force && this.lastSectionPlayheadKey === key) return;
+    this.lastSectionPlayheadKey = key;
+
+    timeEl.textContent = displayTime;
+    if (!inside) {
+      valEl.innerHTML = "";
+      valEl.hidden = true;
+      const target = t < startTime ? startTime : endTime;
+      this.lastJumpTargetTime = target;
+      if (jumpBtn) {
+        jumpBtn.textContent = `Jump to ${target.toFixed(2)}s`;
+      }
+      outsideEl.hidden = false;
+      return;
+    }
+
+    outsideEl.hidden = true;
+    valEl.hidden = false;
+    const clampedT = Math.max(startTime, Math.min(endTime, t));
+    const timelineData = this.findTimelineData(timelineId);
+    const prop = timelineData?.property ?? "";
+    const currentValue = this.playbackController.getInterpolatedValue(
+      timelineId,
+      clampedT,
+    );
+    if (
+      (prop.startsWith("fills.") || prop.startsWith("strokes.")) &&
+      prop.endsWith(".gradient.stops")
+    ) {
+      PropertyElementBuilder.buildGradientSwatch(valEl, currentValue);
+    } else {
+      renderSingleSegmentEndpoint(valEl, prop, currentValue);
+    }
   }
 
   /**
@@ -951,6 +1031,7 @@ export class PropertiesPanel {
    */
   public updateKeyframeProperties(keyframe: Keyframe) {
     this.selectedSectionInfo = null;
+    this.lastSectionPlayheadKey = null;
     document.getElementById("keyframe-properties")!.hidden = false;
     const emptyState = document.getElementById("keyframe-empty-state");
     if (emptyState) emptyState.hidden = true;

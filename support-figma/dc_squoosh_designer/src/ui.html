@@ -1322,7 +1322,9 @@
         padding: 0;
         border-bottom: none;
         overflow: hidden;
-        height: 290px;
+        flex: 1 1 0%;
+        min-height: 140px;
+        height: auto;
         display: flex;
         flex-direction: column;
       }
@@ -1352,16 +1354,18 @@
       #main-scroll-container {
         flex: 1 1 0%;
         min-height: 0;
-        overflow-y: auto;
-        overflow-x: auto;
+        overflow: hidden;
         display: flex;
         flex-direction: column;
       }
       #editor {
-        flex-shrink: 0;
+        flex: 0 0 auto;
+        min-height: 170px;
+        max-height: 55%;
         padding: var(--size-4);
         border-bottom: none;
-        overflow: visible;
+        overflow-y: auto;
+        overflow-x: hidden;
         font-size: 11px;
         line-height: 16px;
       }
@@ -1942,8 +1946,8 @@
         padding: 6px 14px 14px;
       }
       #animation-section-properties .form-grid {
-        grid-template-columns: 56px minmax(0, 1fr);
-        gap: 8px 10px;
+        grid-template-columns: 76px minmax(0, 1fr);
+        gap: 6px 10px;
         padding: 6px 14px 14px;
       }
       #keyframe-properties .form-grid {
@@ -1952,8 +1956,7 @@
         padding: 6px 14px 14px;
       }
       #editor input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
-      #editor select,
-      .readonly-field-box {
+      #editor select {
         height: 30px;
         padding: 0 10px;
         background-color: var(--dc-bg-input);
@@ -1984,12 +1987,68 @@
         align-items: center;
         flex-wrap: wrap;
         gap: 4px;
-        min-height: 30px;
+        min-height: 22px;
         height: auto;
-        padding: 4px 10px;
+        padding: 2px 0;
+        background: transparent;
+        border: none;
+        border-radius: 0;
+        color: var(--dc-text);
+        font-size: 11px;
+        line-height: 16px;
         min-width: 0;
         overflow: hidden;
         font-variant-numeric: tabular-nums;
+      }
+      .section-playhead-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .playhead-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #f24822;
+        flex-shrink: 0;
+      }
+      .section-playhead-box {
+        min-height: 22px;
+      }
+      #section-playhead-value {
+        display: inline-flex;
+        align-items: center;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .section-playhead-outside {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--dc-text-muted);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      .inline-jump-link {
+        padding: 0 !important;
+        margin: 0 !important;
+        height: auto !important;
+        min-height: 0 !important;
+        border: none !important;
+        background: transparent !important;
+        color: var(--dc-blue-text) !important;
+        font: inherit;
+        font-size: 11px !important;
+        line-height: 16px !important;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      .inline-jump-link:hover {
+        background: transparent !important;
+        border: none !important;
+        text-decoration: underline;
       }
       .range-arrow {
         color: var(--dc-text-muted);
@@ -2122,6 +2181,190 @@
         height: 14px;
         color: var(--dc-text-muted);
         pointer-events: none;
+      }
+      .easing-select-wrap.is-open select {
+        border-color: var(--dc-blue) !important;
+      }
+      .easing-popover {
+        position: fixed;
+        z-index: 12000;
+        display: grid;
+        grid-template-columns: 164px 172px;
+        background: var(--dc-bg-card);
+        border: 1px solid var(--dc-border-strong);
+        border-radius: 10px;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.32);
+        overflow: hidden;
+        user-select: none;
+      }
+      .easing-popover[hidden] {
+        display: none !important;
+      }
+      .easing-popover-list {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        padding: 6px;
+        max-height: 264px;
+        overflow-y: auto;
+        border-right: 1px solid var(--dc-border);
+      }
+      .easing-popover-item {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        height: 26px;
+        padding: 0 7px;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--dc-text);
+        font: inherit;
+        font-size: 11px;
+        text-align: left;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .easing-popover-item.is-highlighted {
+        background: var(--figma-color-bg-hover, rgba(255, 255, 255, 0.08));
+      }
+      .easing-popover-item.is-selected {
+        background: var(--dc-blue-tint);
+        color: var(--dc-blue-text);
+      }
+      .easing-popover-icon {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+        color: var(--dc-text-muted);
+      }
+      .easing-popover-item.is-selected .easing-popover-icon {
+        color: var(--dc-blue-text);
+      }
+      .easing-popover-label {
+        flex: 1 1 auto;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .easing-popover-check {
+        width: 12px;
+        text-align: right;
+        font-size: 11px;
+        color: var(--dc-blue-text);
+        flex-shrink: 0;
+      }
+      .easing-popover-sep {
+        height: 1px;
+        margin: 4px 4px;
+        background: var(--dc-border);
+        flex-shrink: 0;
+      }
+      .easing-popover-preview {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        cursor: pointer;
+      }
+      .easing-popover-head {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .easing-popover-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--dc-text);
+        line-height: 1.25;
+      }
+      .easing-popover-sub {
+        font-size: 10px;
+        color: var(--dc-text-muted);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .easing-popover-plot {
+        width: 100%;
+        height: auto;
+        display: block;
+        background: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        border-radius: 7px;
+      }
+      .easing-plot-axis {
+        stroke: var(--dc-border-strong);
+        stroke-width: 1;
+      }
+      .easing-plot-diag {
+        stroke: var(--dc-border);
+        stroke-width: 1;
+        stroke-dasharray: 2.5 2.5;
+      }
+      .easing-plot-guide-x {
+        stroke: rgba(242, 72, 34, 0.45);
+        stroke-width: 1;
+      }
+      .easing-plot-guide-y {
+        stroke: rgba(13, 153, 255, 0.35);
+        stroke-width: 1;
+      }
+      .easing-plot-curve {
+        stroke: var(--dc-blue);
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .easing-plot-dot {
+        fill: var(--dc-blue);
+        stroke: #ffffff;
+        stroke-width: 1.6;
+      }
+      .easing-popover-track-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .easing-popover-track {
+        position: relative;
+        height: 4px;
+        margin: 4px 5px 0;
+        border-radius: 999px;
+        background: var(--dc-border);
+      }
+      .easing-popover-track-fill {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 0%;
+        border-radius: 999px;
+        background: var(--dc-blue);
+      }
+      .easing-popover-track-bead {
+        position: absolute;
+        top: 50%;
+        left: 0%;
+        width: 10px;
+        height: 10px;
+        transform: translate(-50%, -50%) rotate(45deg);
+        border-radius: 2px;
+        background: var(--dc-blue);
+        border: 1.5px solid #ffffff;
+        box-shadow: 0 1px 6px rgba(13, 153, 255, 0.55);
+      }
+      .easing-popover-meta {
+        display: flex;
+        justify-content: space-between;
+        font-size: 9.5px;
+        color: var(--dc-text-muted);
+        font-variant-numeric: tabular-nums;
       }
       .segment-easing-row {
         display: flex;
@@ -2261,7 +2504,7 @@
         flex-direction: column;
         align-items: stretch;
         gap: 6px;
-        padding: 6px 10px;
+        padding: 2px 0;
       }
       .section-value-row {
         display: flex;
@@ -2782,6 +3025,7 @@
       .node-tree,
       .timeline-grid,
       #main-scroll-container,
+      #editor,
       .motion-list,
       .issues-panel-body {
         scrollbar-width: thin;
@@ -2790,6 +3034,7 @@
       .node-tree::-webkit-scrollbar,
       .timeline-grid::-webkit-scrollbar,
       #main-scroll-container::-webkit-scrollbar,
+      #editor::-webkit-scrollbar,
       .motion-list::-webkit-scrollbar,
       .issues-panel-body::-webkit-scrollbar {
         width: 7px;
@@ -2798,6 +3043,7 @@
       .node-tree::-webkit-scrollbar-track,
       .timeline-grid::-webkit-scrollbar-track,
       #main-scroll-container::-webkit-scrollbar-track,
+      #editor::-webkit-scrollbar-track,
       .motion-list::-webkit-scrollbar-track,
       .issues-panel-body::-webkit-scrollbar-track {
         background: transparent;
@@ -2805,6 +3051,7 @@
       .node-tree::-webkit-scrollbar-thumb,
       .timeline-grid::-webkit-scrollbar-thumb,
       #main-scroll-container::-webkit-scrollbar-thumb,
+      #editor::-webkit-scrollbar-thumb,
       .motion-list::-webkit-scrollbar-thumb,
       .issues-panel-body::-webkit-scrollbar-thumb {
         background-color: #3e3e3e;
@@ -3533,6 +3780,19 @@
                 <span id="section-start-value"></span><span id="section-value-sep" class="range-arrow">→</span><span id="section-end-value"></span>
               </div>
               <div id="section-value-extra" hidden></div>
+            </div>
+
+            <label class="figma-label section-playhead-label" id="section-playhead-label" title="Interpolated value at the current playhead position">
+              <span class="playhead-dot" aria-hidden="true"></span>
+              <span>At <span id="section-playhead-time">0.00</span>s</span>
+            </label>
+            <div class="readonly-field-box section-playhead-box" id="section-playhead-value-box" title="Live interpolated value at the current playhead position">
+              <span id="section-playhead-value"></span>
+              <span id="section-playhead-outside" class="section-playhead-outside" hidden>
+                <span>Outside this segment</span>
+                <span aria-hidden="true">·</span>
+                <button id="section-playhead-jump" type="button" class="inline-jump-link">Jump to 0.00s</button>
+              </span>
             </div>
 
             <label for="section-easing" class="figma-label" title="Timing curve for this segment (Inherit uses the transition rule's default Easing)">Easing</label>

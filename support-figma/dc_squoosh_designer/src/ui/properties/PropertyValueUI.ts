@@ -373,7 +373,7 @@ function makeTransformEl(matrix: Transform2DMatrix): HTMLElement {
   return span;
 }
 
-function renderSingleSegmentEndpoint(
+export function renderSingleSegmentEndpoint(
   container: HTMLElement,
   property: string,
   value: unknown,

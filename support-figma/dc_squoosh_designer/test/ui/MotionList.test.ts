@@ -234,7 +234,7 @@ describe("MotionList", () => {
       );
       expect(shownRowIds()).toEqual([]);
       expect(text(document, "#motion-list-summary")).toBe(
-        "0 animated layers, 0 imported",
+        "0 of 0 imported",
       );
     });
 
@@ -278,7 +278,7 @@ describe("MotionList", () => {
         "2:3",
       ]);
       expect(text(document, "#motion-list-summary")).toBe(
-        "6 animated layers, 5 imported",
+        "5 of 6 imported",
       );
     });
 
@@ -500,19 +500,22 @@ describe("MotionList", () => {
       expect(clearButton("1:2")!.textContent).toBe("Remove?");
       expect(clearButton("1:2")!.dataset.confirm).toBe("true");
       // Only this row asks.
-      expect(clearButton("1:3")!.textContent).toBe("Clear");
+      expect(clearButton("1:3")!.dataset.confirm).toBe("false");
+      expect(clearButton("1:3")!.querySelector("svg")).not.toBeNull();
 
       clearButton("1:2")!.click();
 
       expect(events).toEqual([["clear-row", "1:2"]]);
-      expect(clearButton("1:2")!.textContent).toBe("Clear");
+      expect(clearButton("1:2")!.dataset.confirm).toBe("false");
+      expect(clearButton("1:2")!.querySelector("svg")).not.toBeNull();
     });
 
     it("gives up the question after a while", () => {
       clearButton("1:2")!.click();
       jest.advanceTimersByTime(4000);
 
-      expect(clearButton("1:2")!.textContent).toBe("Clear");
+      expect(clearButton("1:2")!.dataset.confirm).toBe("false");
+      expect(clearButton("1:2")!.querySelector("svg")).not.toBeNull();
       clearButton("1:2")!.click();
       expect(events).toEqual([]);
     });
@@ -521,7 +524,8 @@ describe("MotionList", () => {
       clearButton("1:2")!.click();
       clearButton("1:3")!.click();
 
-      expect(clearButton("1:2")!.textContent).toBe("Clear");
+      expect(clearButton("1:2")!.dataset.confirm).toBe("false");
+      expect(clearButton("1:2")!.querySelector("svg")).not.toBeNull();
       expect(clearButton("1:3")!.textContent).toBe("Remove?");
       expect(events).toEqual([]);
     });

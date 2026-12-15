@@ -284,12 +284,14 @@ export class DataMapper {
       id: string,
       name: string,
       figmaId: string,
+      nodeType?: string,
     ): Node => {
       if (!nodesMap.has(id)) {
         nodesMap.set(id, {
           id,
           figmaId,
           name,
+          nodeType,
           children: [],
           timelines: [],
         });
@@ -300,7 +302,12 @@ export class DataMapper {
     serializedVariants.forEach((variantRoot) => {
       const traverse = (node: SerializedNode, parentId: string | null) => {
         const effectiveId = parentId === null ? "__ROOT__" : node.name;
-        const timelineNode = getOrCreateNode(effectiveId, node.name, node.id);
+        const timelineNode = getOrCreateNode(
+          effectiveId,
+          node.name,
+          node.id,
+          node.type,
+        );
 
         if (parentId) {
           const parentNode = nodesMap.get(parentId);
@@ -326,18 +333,6 @@ export class DataMapper {
     if (options.rootName) {
       rootNode.name = options.rootName;
     }
-
-    const variantChangeTimeline: Timeline = {
-      id: "variant-change",
-      property: "variant-change",
-      keyframes: keyframeTimes.map((kt) => ({
-        id: kt.isLoop ? "variant-change-loop" : `variant-change-${kt.index}`,
-        position: kt.time / totalTime,
-        value: kt.index,
-        locked: true,
-      })),
-    };
-    rootNode.timelines.push(variantChangeTimeline);
 
     const flattenNodes = (nodes: Node[]): Node[] => {
       let flat: Node[] = [];

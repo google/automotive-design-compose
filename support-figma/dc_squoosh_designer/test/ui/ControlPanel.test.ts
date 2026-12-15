@@ -457,16 +457,16 @@ describe("ControlPanel", () => {
     );
 
     handlers["play"]();
-    expect(playBtn.textContent).toBe("Pause");
+    expect(playBtn.getAttribute("aria-label")).toBe("Pause");
     expect(playBtn.classList.contains("is-playing")).toBe(true);
 
     handlers["pause"]();
-    expect(playBtn.textContent).toBe("Play");
+    expect(playBtn.getAttribute("aria-label")).toBe("Play");
     expect(playBtn.classList.contains("is-playing")).toBe(false);
 
     handlers["play"]();
     handlers["stop"]();
-    expect(playBtn.textContent).toBe("Play");
+    expect(playBtn.getAttribute("aria-label")).toBe("Play");
     expect(playBtn.classList.contains("is-playing")).toBe(false);
   });
 });

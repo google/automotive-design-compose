@@ -49,15 +49,28 @@ internal data class TextMeasureData(
     val annotatedText: AnnotatedString? = null,
     val baseTextStyle: TextStyle? = null,
     val fontResolver: FontFamily.Resolver? = null,
+    val textStyleHash: Int = 0,
+    val builtWithVariableState: VariableState? = null,
+    val dynamicParagraphBuilder: ((VariableState) -> ParagraphIntrinsics)? = null,
 ) {
+    fun matchesDrawVariableState(drawState: VariableState): Boolean {
+        val builtState = builtWithVariableState ?: return false
+        if (drawState === builtState) return true
+        return drawState.transition == null &&
+            builtState.transition == null &&
+            drawState.hasSameVariables(builtState)
+    }
+
     override fun hashCode(): Int {
         // Don't hash all of TextLayoutData because it's derived from style, which is
-        // already hashed everywhere we use TextMeasureData's hashCode.
+        // already hashed everywhere we use TextMeasureData's hashCode. Include textStyleHash so
+        // variable-driven fontSize/fontWeight changes invalidate native layout caching.
         var result = density.hashCode()
         result = 31 * result + textHash
         result = 31 * result + maxLines.hashCode()
         result = 31 * result + autoWidth.hashCode()
         result = 31 * result + hyperlinkOffsetMap.hashCode()
+        result = 31 * result + textStyleHash
         return result
     }
 
@@ -72,6 +85,7 @@ internal data class TextMeasureData(
         if (maxLines != other.maxLines) return false
         if (autoWidth != other.autoWidth) return false
         if (hyperlinkOffsetMap != other.hyperlinkOffsetMap) return false
+        if (textStyleHash != other.textStyleHash) return false
 
         return true
     }

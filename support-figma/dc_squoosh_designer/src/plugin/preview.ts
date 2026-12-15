@@ -175,7 +175,9 @@ export async function updateFigmaPreview(
 
           let angleInRadians = Math.atan2(transform[1][0], transform[0][0]);
           if (props.rotation !== undefined) {
-            angleInRadians = (props.rotation * Math.PI) / 180;
+            // props.rotation is CCW-positive degrees (matching Figma node.rotation and decomposeMatrix);
+            // relativeTransform [[cos, -sin], [sin, cos]] uses CW-positive screen radians.
+            angleInRadians = -(props.rotation * Math.PI) / 180;
           }
           const cos = Math.cos(angleInRadians);
           const sin = Math.sin(angleInRadians);
@@ -192,7 +194,14 @@ export async function updateFigmaPreview(
           ];
           node.relativeTransform = newTransform;
         }
+        const isAutoResizingAnimatedText =
+          node.type === "TEXT" &&
+          node.textAutoResize === "WIDTH_AND_HEIGHT" &&
+          (props.fontSize !== undefined ||
+            props.fontWeight !== undefined ||
+            props.letterSpacing !== undefined);
         if (
+          !isAutoResizingAnimatedText &&
           props.width !== undefined &&
           props.height !== undefined &&
           "resize" in node
@@ -268,7 +277,8 @@ export async function updateFigmaPreview(
               gradStopsVal !== undefined || gradOpacityVal !== undefined || gradPosVal !== undefined;
 
             if (hasSolidUpdate && hasGradUpdate) {
-              // Cross-variant SOLID <-> GRADIENT transition: composite fading solid + fading gradient.
+              // Cross-variant SOLID <-> GRADIENT transition: always emit exactly 1 fill
+              // so node.fills.length never grows across frames and scrubbing back to t=0 restores SOLID.
               const solidRgba = typeof solidVal === "string" ? hexToRgba(solidVal) : null;
               const solidOpacity =
                 typeof solidOpacityVal === "number"
@@ -276,35 +286,28 @@ export async function updateFigmaPreview(
                   : solidRgba
                     ? solidRgba.a / 255
                     : (baseFill.opacity ?? 1);
-              if (solidRgba && solidOpacity > 0.001 && solidRgba.a > 0) {
-                updatedFills.push({
-                  type: "SOLID",
-                  color: {
-                    r: solidRgba.r / 255,
-                    g: solidRgba.g / 255,
-                    b: solidRgba.b / 255,
-                  },
-                  opacity:
-                    typeof solidOpacityVal === "number"
-                      ? solidOpacityVal * (solidRgba.a / 255)
-                      : solidRgba.a / 255,
-                });
-              }
               const convertedStops = toFigmaGradientStops(gradStopsVal);
               const gradOpacity =
                 typeof gradOpacityVal === "number" ? gradOpacityVal : 1;
-              if (convertedStops && gradOpacity > 0.001) {
+
+              const buildGradPaint = (
+                stops: Array<{
+                  position: number;
+                  color: { r: number; g: number; b: number; a: number };
+                }>,
+                opacity: number,
+              ): Paint => {
                 const gradFill: Paint = {
                   type:
                     baseFill.type && baseFill.type.startsWith("GRADIENT_")
                       ? baseFill.type
                       : "GRADIENT_LINEAR",
-                  gradientStops: convertedStops,
+                  gradientStops: stops,
                   gradientTransform: baseFill.gradientTransform || [
                     [1, 0, 0],
                     [0, 1, 0],
                   ],
-                  opacity: gradOpacity,
+                  opacity,
                 };
                 if (gradPosVal !== undefined) {
                   try {
@@ -314,7 +317,43 @@ export async function updateFigmaPreview(
                     console.error("Error parsing gradient positions from preview", e);
                   }
                 }
-                updatedFills.push(gradFill);
+                return gradFill;
+              };
+
+              if (!convertedStops || gradOpacity <= 0.001) {
+                if (solidRgba) {
+                  updatedFills.push({
+                    type: "SOLID",
+                    color: {
+                      r: solidRgba.r / 255,
+                      g: solidRgba.g / 255,
+                      b: solidRgba.b / 255,
+                    },
+                    opacity: Math.max(0, Math.min(1, solidOpacity)),
+                  });
+                } else {
+                  updatedFills.push(baseFill);
+                }
+              } else if (!solidRgba || solidOpacity <= 0.001) {
+                updatedFills.push(
+                  buildGradPaint(convertedStops, Math.max(0, Math.min(1, gradOpacity))),
+                );
+              } else {
+                const sR = solidRgba.r / 255;
+                const sG = solidRgba.g / 255;
+                const sB = solidRgba.b / 255;
+                const weightSum = solidOpacity + gradOpacity;
+                const wGrad = weightSum > 0 ? gradOpacity / weightSum : 1;
+                const blendedStops = convertedStops.map((stop) => ({
+                  position: stop.position,
+                  color: {
+                    r: sR + (stop.color.r - sR) * wGrad,
+                    g: sG + (stop.color.g - sG) * wGrad,
+                    b: sB + (stop.color.b - sB) * wGrad,
+                    a: Math.max(0, Math.min(1, solidOpacity + stop.color.a * gradOpacity)),
+                  },
+                }));
+                updatedFills.push(buildGradPaint(blendedStops, 1));
               }
               fillsModified = true;
               continue;

@@ -20,7 +20,6 @@ import {
   ShadowValue,
   Transform2D,
   Transform2DMatrix,
-  Transform2DObject,
   MeterData,
 } from "../timeline/types";
 import {
@@ -31,6 +30,22 @@ import {
   wrapAngleDeltaDegrees,
   wrapAngleDeltaRadians,
 } from "./common";
+import {
+  isColorProperty,
+  isHexColorString,
+  isTransform2DObject,
+  toStrokeWeights,
+  toTransformMatrix,
+  tryParseJson,
+} from "./propertyHelpers";
+
+export {
+  isColorProperty,
+  isHexColorString,
+  toStrokeWeights,
+  toTransformMatrix,
+  tryParseJson,
+};
 
 export type GradientStopLike = {
   position: number;
@@ -52,26 +67,6 @@ const ZERO_STROKE_WEIGHTS: StrokeWeights = {
 
 export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
-}
-
-export function tryParseJson(value: unknown): unknown {
-  if (typeof value !== "string") return value;
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
-    (trimmed.startsWith("{") && trimmed.endsWith("}"))
-  ) {
-    try {
-      return JSON.parse(trimmed);
-    } catch {
-      return value;
-    }
-  }
-  return value;
-}
-
-export function isHexColorString(value: unknown): value is string {
-  return typeof value === "string" && hexToRgba(value) !== null;
 }
 
 export function isGradientStopArray(
@@ -331,31 +326,6 @@ export function interpolateArcData(
   return undefined;
 }
 
-export function toStrokeWeights(value: unknown): StrokeWeights | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value === "number") {
-    return { top: value, right: value, bottom: value, left: value };
-  }
-  const parsed = tryParseJson(value);
-  if (
-    parsed &&
-    typeof parsed === "object" &&
-    "top" in parsed &&
-    "right" in parsed &&
-    "bottom" in parsed &&
-    "left" in parsed
-  ) {
-    const sw = parsed as StrokeWeights;
-    return {
-      top: Number(sw.top) || 0,
-      right: Number(sw.right) || 0,
-      bottom: Number(sw.bottom) || 0,
-      left: Number(sw.left) || 0,
-    };
-  }
-  return null;
-}
-
 export function interpolateStrokeWeights(
   startValue: unknown,
   endValue: unknown,
@@ -552,58 +522,6 @@ interface DecomposedTransform2D {
   ty: number;
 }
 
-function isFlatTransform2D(
-  v: unknown,
-): v is [number, number, number, number, number, number] {
-  return (
-    Array.isArray(v) &&
-    v.length === 6 &&
-    v.every((n) => typeof n === "number")
-  );
-}
-
-function isTransform2DMatrix(v: unknown): v is Transform2DMatrix {
-  return (
-    Array.isArray(v) &&
-    v.length === 2 &&
-    Array.isArray(v[0]) &&
-    v[0].length === 3 &&
-    Array.isArray(v[1]) &&
-    v[1].length === 3
-  );
-}
-
-function isTransform2DObject(v: unknown): v is Transform2DObject {
-  return (
-    v !== null &&
-    typeof v === "object" &&
-    "m00" in v &&
-    "m01" in v &&
-    "m02" in v &&
-    "m10" in v &&
-    "m11" in v &&
-    "m12" in v
-  );
-}
-
-export function toTransformMatrix(v: unknown): Transform2DMatrix | null {
-  const parsed = tryParseJson(v);
-  if (isTransform2DMatrix(parsed)) return parsed;
-  if (isFlatTransform2D(parsed)) {
-    return [
-      [parsed[0], parsed[1], parsed[2]],
-      [parsed[3], parsed[4], parsed[5]],
-    ];
-  }
-  if (isTransform2DObject(parsed)) {
-    return [
-      [parsed.m00, parsed.m01, parsed.m02],
-      [parsed.m10, parsed.m11, parsed.m12],
-    ];
-  }
-  return null;
-}
-
 function decomposeTransform2D(
   m: Transform2DMatrix,
 ): DecomposedTransform2D | null {
@@ -796,14 +714,6 @@ export function interpolateMeterData(
     console.error("Error interpolating meterData", e);
   }
   return undefined;
-}
-
-export function isColorProperty(propertyName: string): boolean {
-  return (
-    propertyName.endsWith(".solid") ||
-    propertyName === "textColor" ||
-    propertyName === "shaderFallbackColor"
-  );
 }
 
 export function defaultNumericEndpoint(propertyName: string): number {

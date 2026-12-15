@@ -571,16 +571,16 @@ export class PlaybackController extends EventEmitter {
         }
       }
 
-      // Post-process to fix rotation origin if no custom spatial timelines exist
+      // Post-process to keep rotation centered unless custom x/y position keyframes override top-left.
       if (fromNode && toNode) {
-        const spatialProps = ["x", "y", "width", "height", "rotation"];
-        const hasCustomSpatialTimeline = spatialProps.some((prop) =>
+        const positionProps = ["x", "y"];
+        const hasCustomPositionTimeline = positionProps.some((prop) =>
           timelineNode?.timelines.some(
             (t) => t.property === prop && t.keyframes.some((kf) => !kf.locked),
           ),
         );
 
-        if (!hasCustomSpatialTimeline) {
+        if (!hasCustomPositionTimeline) {
           const startX = this.getNodePropertyValue(fromNode, "x") as number;
           const startY = this.getNodePropertyValue(fromNode, "y") as number;
           const startW = this.getNodePropertyValue(fromNode, "width") as number;
@@ -604,8 +604,8 @@ export class PlaybackController extends EventEmitter {
 
           const degreesToRadians = (deg: number) => deg * (Math.PI / 180);
 
-          // Calculate Start Center (decomposedTransform.angle matches relativeTransform atan2 sign directly)
-          const startRotRad = degreesToRadians(startRot);
+          // Calculate Start Center (negate CCW-positive Figma/decomposeMatrix degrees into CW-positive matrix radians)
+          const startRotRad = degreesToRadians(-startRot);
           // Center relative to TopLeft(0,0) in local rotated space is (w/2, h/2)
           // Vector d = (w/2, h/2). Rotate d by rot. Add to TopLeft (x,y).
           // Standard rotation: x' = x*cos - y*sin, y' = x*sin + y*cos
@@ -619,7 +619,7 @@ export class PlaybackController extends EventEmitter {
             (startH / 2) * Math.cos(startRotRad);
 
           // Calculate End Center
-          const endRotRad = degreesToRadians(endRot);
+          const endRotRad = degreesToRadians(-endRot);
           const endCx =
             endX +
             (endW / 2) * Math.cos(endRotRad) -
@@ -651,7 +651,7 @@ export class PlaybackController extends EventEmitter {
                 ) as number);
 
           // Calculate New TopLeft from Interpolated Center
-          const currentRotRad = degreesToRadians(currentRot);
+          const currentRotRad = degreesToRadians(-currentRot);
           // To go back from Center to TopLeft: subtract rotated (w/2, h/2)
           const newX =
             currentCx -

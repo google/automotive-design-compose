@@ -17,6 +17,7 @@
 import { serializeKeyframes, deserializeKeyframes } from '../../src/timeline/serialization';
 import { serializeNode } from '../../src/plugin/serialize';
 import { updateFigmaPreview } from '../../src/plugin/preview';
+import { getNodePropertyValue } from '../../src/utils/nodeProperty';
 
 describe('serialization', () => {
     const globalWithFigma = global as unknown as { figma?: unknown };
@@ -211,5 +212,157 @@ describe('serialization', () => {
         expect(effects[0].type).toBe('INNER_SHADOW');
         expect(effects[0].radius).toBe(10);
         expect(effects[0].color.a).toBeCloseTo(128 / 255, 3);
+    });
+
+    it('updateFigmaPreview applies CCW-positive rotation matching decomposeMatrix', async () => {
+        const mockNeedle: Record<string, unknown> = {
+            id: '3:1',
+            name: 'NeedleWrap',
+            type: 'RECTANGLE',
+            relativeTransform: [[1, 0, 0], [0, 1, 0]],
+        };
+        const mockRoot = { id: '1:1', name: 'Root', type: 'FRAME', children: [mockNeedle] };
+        (global as unknown as { figma: unknown }).figma = {
+            getNodeByIdAsync: jest.fn().mockResolvedValue(mockRoot),
+        };
+
+        await updateFigmaPreview('1:1', [
+            { nodeName: 'NeedleWrap', props: { x: 57.28, y: 120, rotation: 170 } },
+        ]);
+
+        const rt = mockNeedle.relativeTransform as [[number, number, number], [number, number, number]];
+        const rad = (170 * Math.PI) / 180;
+        expect(rt[0][0]).toBeCloseTo(Math.cos(rad), 5);
+        expect(rt[0][1]).toBeCloseTo(Math.sin(rad), 5);
+        expect(rt[1][0]).toBeCloseTo(-Math.sin(rad), 5);
+        expect(rt[1][1]).toBeCloseTo(Math.cos(rad), 5);
+        expect(rt[0][2]).toBeCloseTo(57.28, 5);
+    });
+
+    it('updateFigmaPreview keeps 1 fill across solid <-> gradient round-trip and preserves stop alpha', async () => {
+        const mockRect: Record<string, unknown> = {
+            id: '4:1',
+            name: 'SolidToGrad',
+            type: 'RECTANGLE',
+            fills: [{ type: 'SOLID', color: { r: 0, g: 0.82, b: 1 }, opacity: 0.25 }],
+        };
+        const mockRoot = { id: '1:1', name: 'Root', type: 'FRAME', children: [mockRect] };
+        (global as unknown as { figma: unknown }).figma = {
+            getNodeByIdAsync: jest.fn().mockResolvedValue(mockRoot),
+        };
+
+        const gradStops = [
+            { position: 0, color: '#00D1FF' },
+            { position: 0.5, color: '#FF2D9559' },
+            { position: 1, color: '#2979FF' },
+        ];
+
+        // Midpoint t=0.5
+        await updateFigmaPreview('1:1', [
+            {
+                nodeName: 'SolidToGrad',
+                props: {
+                    'fills.0.solid': '#00D1FF',
+                    'fills.0.solid.opacity': 0.125,
+                    'fills.0.gradient.stops': gradStops,
+                    'fills.0.gradient.opacity': 0.5,
+                },
+            },
+        ]);
+        expect((mockRect.fills as unknown[]).length).toBe(1);
+
+        // End t=1.0
+        await updateFigmaPreview('1:1', [
+            {
+                nodeName: 'SolidToGrad',
+                props: {
+                    'fills.0.solid': '#00D1FF00',
+                    'fills.0.solid.opacity': 0,
+                    'fills.0.gradient.stops': gradStops,
+                    'fills.0.gradient.opacity': 1,
+                },
+            },
+        ]);
+        const endFills = mockRect.fills as Array<{
+            type: string;
+            opacity?: number;
+            gradientStops?: Array<{ color: { a: number } }>;
+        }>;
+        expect(endFills).toHaveLength(1);
+        expect(endFills[0].type).toBe('GRADIENT_LINEAR');
+        expect(endFills[0].gradientStops![1].color.a).toBeCloseTo(0x59 / 255, 3);
+
+        // Scrub back to Start t=0.0
+        await updateFigmaPreview('1:1', [
+            {
+                nodeName: 'SolidToGrad',
+                props: {
+                    'fills.0.solid': '#00D1FF',
+                    'fills.0.solid.opacity': 0.25,
+                    'fills.0.gradient.stops': gradStops,
+                    'fills.0.gradient.opacity': 0,
+                },
+            },
+        ]);
+        const startFills = mockRect.fills as Array<{ type: string; opacity?: number }>;
+        expect(startFills).toHaveLength(1);
+        expect(startFills[0].type).toBe('SOLID');
+        expect(startFills[0].opacity).toBeCloseTo(0.25, 3);
+    });
+
+    it('updateFigmaPreview skips resize on auto-resizing TEXT nodes animating typography', async () => {
+        const resize = jest.fn();
+        const mockText: Record<string, unknown> = {
+            id: '5:1',
+            name: 'SpeedValue',
+            type: 'TEXT',
+            textAutoResize: 'WIDTH_AND_HEIGHT',
+            fontName: { family: 'Inter', style: 'Regular' },
+            fontSize: 28,
+            letterSpacing: { value: 0, unit: 'PIXELS' },
+            resize,
+        };
+        const mockRoot = { id: '1:1', name: 'Root', type: 'FRAME', children: [mockText] };
+        (global as unknown as { figma: unknown }).figma = {
+            getNodeByIdAsync: jest.fn().mockResolvedValue(mockRoot),
+            loadFontAsync: jest.fn().mockResolvedValue(undefined),
+        };
+
+        await updateFigmaPreview('1:1', [
+            {
+                nodeName: 'SpeedValue',
+                props: { width: 42, height: 34, fontSize: 40, fontWeight: 700, letterSpacing: 4 },
+            },
+        ]);
+
+        expect(resize).not.toHaveBeenCalled();
+        expect(mockText.fontSize).toBe(40);
+        expect(mockText.fontName).toEqual({ family: 'Inter', style: 'Bold' });
+    });
+
+    it('getNodePropertyValue gates solid.opacity and gradient.opacity by fill type', () => {
+        const solidNode = {
+            id: '6:1',
+            name: 'SolidToGrad',
+            fills: [{ type: 'SOLID', color: { r: 0, g: 0.82, b: 1 }, opacity: 0.25 }],
+        };
+        const gradNode = {
+            id: '6:2',
+            name: 'SolidToGrad',
+            fills: [
+                {
+                    type: 'GRADIENT_LINEAR',
+                    opacity: 1,
+                    gradientStops: [
+                        { position: 0, color: { r: 0, g: 0.82, b: 1, a: 1 } },
+                        { position: 1, color: { r: 0.16, g: 0.47, b: 1, a: 1 } },
+                    ],
+                },
+            ],
+        };
+        expect(getNodePropertyValue(solidNode as never, 'fills.0.solid.opacity')).toBe(0.25);
+        expect(getNodePropertyValue(solidNode as never, 'fills.0.gradient.opacity')).toBeUndefined();
+        expect(getNodePropertyValue(gradNode as never, 'fills.0.solid.opacity')).toBeUndefined();
+        expect(getNodePropertyValue(gradNode as never, 'fills.0.gradient.opacity')).toBe(1);
     });
 });

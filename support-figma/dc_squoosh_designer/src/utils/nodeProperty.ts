@@ -89,16 +89,24 @@ function getFillPropertyValue(fills: any, propertyName: string): unknown {
   if (!fill) return 0;
 
   const fillProp = parts.slice(2).join(".");
+  const isSolid = fill.type === "SOLID";
+  const isGradient =
+    typeof fill.type === "string" && fill.type.startsWith("GRADIENT_");
   switch (fillProp) {
     case "solid":
-      return fill.color ? colorToHex(fill.color) : undefined;
+      return isSolid && fill.color ? colorToHex(fill.color) : undefined;
     case "solid.opacity":
+      return isSolid ? (fill.opacity !== undefined ? fill.opacity : 1) : undefined;
     case "gradient.opacity":
-      return fill.opacity !== undefined ? fill.opacity : 1;
+      return isGradient
+        ? fill.opacity !== undefined
+          ? fill.opacity
+          : 1
+        : undefined;
     case "gradient.positions":
-      return fill.gradientHandlePositions;
+      return isGradient ? fill.gradientHandlePositions : undefined;
     case "gradient.stops":
-      return mapGradientStops(fill.gradientStops);
+      return isGradient ? mapGradientStops(fill.gradientStops) : undefined;
     case "imageTransform":
       return fill.imageTransform;
     case "arc":

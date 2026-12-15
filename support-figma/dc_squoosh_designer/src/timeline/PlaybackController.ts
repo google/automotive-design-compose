@@ -604,10 +604,8 @@ export class PlaybackController extends EventEmitter {
 
           const degreesToRadians = (deg: number) => deg * (Math.PI / 180);
 
-          // Calculate Start Center
-          // We negate the angle because updateFigmaPreview applies node.rotation = -props.rotation
-          // implying the visual rotation is inverted relative to the DataMapper value.
-          const startRotRad = degreesToRadians(-startRot);
+          // Calculate Start Center (decomposedTransform.angle matches relativeTransform atan2 sign directly)
+          const startRotRad = degreesToRadians(startRot);
           // Center relative to TopLeft(0,0) in local rotated space is (w/2, h/2)
           // Vector d = (w/2, h/2). Rotate d by rot. Add to TopLeft (x,y).
           // Standard rotation: x' = x*cos - y*sin, y' = x*sin + y*cos
@@ -621,7 +619,7 @@ export class PlaybackController extends EventEmitter {
             (startH / 2) * Math.cos(startRotRad);
 
           // Calculate End Center
-          const endRotRad = degreesToRadians(-endRot);
+          const endRotRad = degreesToRadians(endRot);
           const endCx =
             endX +
             (endW / 2) * Math.cos(endRotRad) -
@@ -653,7 +651,7 @@ export class PlaybackController extends EventEmitter {
                 ) as number);
 
           // Calculate New TopLeft from Interpolated Center
-          const currentRotRad = degreesToRadians(-currentRot);
+          const currentRotRad = degreesToRadians(currentRot);
           // To go back from Center to TopLeft: subtract rotated (w/2, h/2)
           const newX =
             currentCx -

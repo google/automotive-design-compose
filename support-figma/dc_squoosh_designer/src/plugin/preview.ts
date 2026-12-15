@@ -54,6 +54,30 @@ function toFigmaGradientStops(
   );
 }
 
+function fontWeightToStyle(weight: number, isItalic: boolean): string {
+  const bucket = Math.max(100, Math.min(900, Math.round(weight / 100) * 100));
+  const base =
+    bucket <= 100
+      ? "Thin"
+      : bucket === 200
+        ? "Extra Light"
+        : bucket === 300
+          ? "Light"
+          : bucket === 400
+            ? "Regular"
+            : bucket === 500
+              ? "Medium"
+              : bucket === 600
+                ? "Semi Bold"
+                : bucket === 700
+                  ? "Bold"
+                  : bucket === 800
+                    ? "Extra Bold"
+                    : "Black";
+  if (!isItalic) return base;
+  return base === "Regular" ? "Italic" : `${base} Italic`;
+}
+
 function shadowToFigmaEffect(shadow: ShadowValue): DropShadowEffect | InnerShadowEffect {
   const rgba = hexToRgba(shadow.color) ?? { r: 0, g: 0, b: 0, a: 255 };
   return {
@@ -130,7 +154,7 @@ export async function updateFigmaPreview(
   };
   findChildren(instance);
 
-  animatedNodes.forEach((animatedNode) => {
+  for (const animatedNode of animatedNodes) {
     const node =
       animatedNode.nodeName === "__ROOT__"
         ? instance
@@ -148,10 +172,10 @@ export async function updateFigmaPreview(
           (props.x !== undefined || props.y !== undefined || props.rotation !== undefined)
         ) {
           const transform = node.relativeTransform;
-          
+
           let angleInRadians = Math.atan2(transform[1][0], transform[0][0]);
           if (props.rotation !== undefined) {
-             angleInRadians = -props.rotation * Math.PI / 180;
+            angleInRadians = (props.rotation * Math.PI) / 180;
           }
           const cos = Math.cos(angleInRadians);
           const sin = Math.sin(angleInRadians);
@@ -163,9 +187,9 @@ export async function updateFigmaPreview(
             [number, number, number],
             [number, number, number],
           ] = [
-              [cos, -sin, newTx],
-              [sin,  cos, newTy],
-            ];
+            [cos, -sin, newTx],
+            [sin, cos, newTy],
+          ];
           node.relativeTransform = newTransform;
         }
         if (
@@ -226,72 +250,141 @@ export async function updateFigmaPreview(
         }
 
         if ("fills" in node && node.fills && (node.fills as readonly Paint[]).length > 0) {
-          const newFills: Paint[] = JSON.parse(JSON.stringify(node.fills));
+          const origFills: Paint[] = JSON.parse(JSON.stringify(node.fills));
+          const updatedFills: Paint[] = [];
           let fillsModified = false;
-          for (const key in props) {
-            if (key.startsWith("fills.")) {
-              const parts = key.split(".");
-              const index = parseInt(parts[1], 10);
-              if (index < newFills.length) {
-                const fillProp = parts.slice(2).join(".");
-                if (fillProp === "solid") {
-                  const color = hexToRgb(props[key as keyof AnimatedNodeProps] as string);
-                  if (color) {
-                    newFills[index].color = {
-                      r: color.r / 255,
-                      g: color.g / 255,
-                      b: color.b / 255,
-                    };
-                    fillsModified = true;
-                  }
-                } else if (fillProp === "solid.opacity") {
-                  newFills[index].opacity = props[key as keyof AnimatedNodeProps] as number;
-                  fillsModified = true;
-                } else if (fillProp === "gradient.stops") {
+
+          for (let index = 0; index < origFills.length; index++) {
+            const baseFill = origFills[index];
+            const solidVal = props[`fills.${index}.solid` as keyof AnimatedNodeProps];
+            const solidOpacityVal = props[`fills.${index}.solid.opacity` as keyof AnimatedNodeProps];
+            const gradStopsVal = props[`fills.${index}.gradient.stops` as keyof AnimatedNodeProps];
+            const gradOpacityVal = props[`fills.${index}.gradient.opacity` as keyof AnimatedNodeProps];
+            const gradPosVal = props[`fills.${index}.gradient.positions` as keyof AnimatedNodeProps];
+            const imgTransformVal = props[`fills.${index}.imageTransform` as keyof AnimatedNodeProps];
+
+            const hasSolidUpdate = solidVal !== undefined || solidOpacityVal !== undefined;
+            const hasGradUpdate =
+              gradStopsVal !== undefined || gradOpacityVal !== undefined || gradPosVal !== undefined;
+
+            if (hasSolidUpdate && hasGradUpdate) {
+              // Cross-variant SOLID <-> GRADIENT transition: composite fading solid + fading gradient.
+              const solidRgba = typeof solidVal === "string" ? hexToRgba(solidVal) : null;
+              const solidOpacity =
+                typeof solidOpacityVal === "number"
+                  ? solidOpacityVal
+                  : solidRgba
+                    ? solidRgba.a / 255
+                    : (baseFill.opacity ?? 1);
+              if (solidRgba && solidOpacity > 0.001 && solidRgba.a > 0) {
+                updatedFills.push({
+                  type: "SOLID",
+                  color: {
+                    r: solidRgba.r / 255,
+                    g: solidRgba.g / 255,
+                    b: solidRgba.b / 255,
+                  },
+                  opacity:
+                    typeof solidOpacityVal === "number"
+                      ? solidOpacityVal * (solidRgba.a / 255)
+                      : solidRgba.a / 255,
+                });
+              }
+              const convertedStops = toFigmaGradientStops(gradStopsVal);
+              const gradOpacity =
+                typeof gradOpacityVal === "number" ? gradOpacityVal : 1;
+              if (convertedStops && gradOpacity > 0.001) {
+                const gradFill: Paint = {
+                  type:
+                    baseFill.type && baseFill.type.startsWith("GRADIENT_")
+                      ? baseFill.type
+                      : "GRADIENT_LINEAR",
+                  gradientStops: convertedStops,
+                  gradientTransform: baseFill.gradientTransform || [
+                    [1, 0, 0],
+                    [0, 1, 0],
+                  ],
+                  opacity: gradOpacity,
+                };
+                if (gradPosVal !== undefined) {
                   try {
-                    const converted = toFigmaGradientStops(
-                      props[key as keyof AnimatedNodeProps],
-                    );
-                    if (converted) {
-                      newFills[index].gradientStops = converted;
-                      fillsModified = true;
-                    }
+                    gradFill.gradientHandlePositions =
+                      typeof gradPosVal === "string" ? JSON.parse(gradPosVal) : gradPosVal;
                   } catch (e) {
-                    console.error("Error parsing gradient stops from preview", e);
-                  }
-                } else if (fillProp === "gradient.positions") {
-                  try {
-                    const rawPos = props[key as keyof AnimatedNodeProps];
-                    newFills[index].gradientHandlePositions =
-                      typeof rawPos === "string" ? JSON.parse(rawPos) : rawPos;
-                    fillsModified = true;
-                  } catch (e) {
-                    console.error(
-                      "Error parsing gradient positions from preview",
-                      e,
-                    );
-                  }
-                } else if (fillProp === "imageTransform") {
-                  try {
-                    const matrix = toTransformMatrix(
-                      props[key as keyof AnimatedNodeProps],
-                    );
-                    if (matrix) {
-                      newFills[index].imageTransform = matrix;
-                      fillsModified = true;
-                    }
-                  } catch (e) {
-                    console.error(
-                      "Error parsing imageTransform from preview",
-                      e,
-                    );
+                    console.error("Error parsing gradient positions from preview", e);
                   }
                 }
+                updatedFills.push(gradFill);
+              }
+              fillsModified = true;
+              continue;
+            }
+
+            if (solidVal !== undefined) {
+              const rgba = typeof solidVal === "string" ? hexToRgba(solidVal) : null;
+              if (rgba) {
+                baseFill.type = "SOLID";
+                baseFill.color = {
+                  r: rgba.r / 255,
+                  g: rgba.g / 255,
+                  b: rgba.b / 255,
+                };
+                if (solidOpacityVal === undefined && rgba.a < 255) {
+                  baseFill.opacity = rgba.a / 255;
+                }
+                fillsModified = true;
               }
             }
+            if (typeof solidOpacityVal === "number") {
+              baseFill.opacity = solidOpacityVal;
+              fillsModified = true;
+            }
+            if (gradStopsVal !== undefined) {
+              try {
+                const converted = toFigmaGradientStops(gradStopsVal);
+                if (converted) {
+                  if (!baseFill.type || !baseFill.type.startsWith("GRADIENT_")) {
+                    baseFill.type = "GRADIENT_LINEAR";
+                    baseFill.gradientTransform = baseFill.gradientTransform || [
+                      [1, 0, 0],
+                      [0, 1, 0],
+                    ];
+                  }
+                  baseFill.gradientStops = converted;
+                  fillsModified = true;
+                }
+              } catch (e) {
+                console.error("Error parsing gradient stops from preview", e);
+              }
+            }
+            if (typeof gradOpacityVal === "number") {
+              baseFill.opacity = gradOpacityVal;
+              fillsModified = true;
+            }
+            if (gradPosVal !== undefined) {
+              try {
+                baseFill.gradientHandlePositions =
+                  typeof gradPosVal === "string" ? JSON.parse(gradPosVal) : gradPosVal;
+                fillsModified = true;
+              } catch (e) {
+                console.error("Error parsing gradient positions from preview", e);
+              }
+            }
+            if (imgTransformVal !== undefined) {
+              try {
+                const matrix = toTransformMatrix(imgTransformVal);
+                if (matrix) {
+                  baseFill.imageTransform = matrix;
+                  fillsModified = true;
+                }
+              } catch (e) {
+                console.error("Error parsing imageTransform from preview", e);
+              }
+            }
+            updatedFills.push(baseFill);
           }
           if (fillsModified) {
-            node.fills = newFills as unknown as readonly FigmaPaint[];
+            node.fills = updatedFills as unknown as readonly FigmaPaint[];
           }
         }
 
@@ -396,6 +489,33 @@ export async function updateFigmaPreview(
               }
             }
           }
+          const needsFontLoad =
+            typeof props.fontWeight === "number" ||
+            (typeof props.fontSize === "number" && props.fontSize > 0) ||
+            typeof props.letterSpacing === "number";
+          if (needsFontLoad && node.fontName && typeof node.fontName !== "symbol") {
+            const currentFont = node.fontName as FontName;
+            if (typeof figma.loadFontAsync === "function") {
+              try {
+                await figma.loadFontAsync(currentFont);
+              } catch {
+                // ignore if already loaded or unavailable in tests
+              }
+            }
+            if (typeof props.fontWeight === "number") {
+              const isItalic = /italic/i.test(currentFont.style);
+              const targetStyle = fontWeightToStyle(props.fontWeight, isItalic);
+              if (targetStyle !== currentFont.style && typeof figma.loadFontAsync === "function") {
+                try {
+                  const nextFont: FontName = { family: currentFont.family, style: targetStyle };
+                  await figma.loadFontAsync(nextFont);
+                  node.fontName = nextFont;
+                } catch {
+                  // Fallback silently if the intermediate weight style is not installed
+                }
+              }
+            }
+          }
           if (typeof props.fontSize === "number" && props.fontSize > 0) {
             node.fontSize = props.fontSize;
           }
@@ -427,5 +547,5 @@ export async function updateFigmaPreview(
         console.error("Error applying property:", e);
       }
     }
-  });
+  }
 }

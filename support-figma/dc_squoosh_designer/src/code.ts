@@ -29,12 +29,21 @@ import {
 
 // Config
 const PERSIST_WINDOW_SIZE = true; // Set to false to disable saving window size
-const PREFERRED_WIDTH = 320;
-const PREFERRED_HEIGHT = 480;
-const MIN_WIDTH = 280;
-const MIN_HEIGHT = 200;
+const PREFERRED_WIDTH = 1040;
+const PREFERRED_HEIGHT = 640;
+const MIN_WIDTH = 960;
+const MIN_HEIGHT = 600;
 const MAX_WIDTH = 3000;
 const MAX_HEIGHT = 3000;
+
+function clampWindowSize(width: unknown, height: unknown): { width: number; height: number } {
+  const w = typeof width === "number" && Number.isFinite(width) ? width : PREFERRED_WIDTH;
+  const h = typeof height === "number" && Number.isFinite(height) ? height : PREFERRED_HEIGHT;
+  return {
+    width: Math.round(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, w))),
+    height: Math.round(Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, h))),
+  };
+}
 
 import { resolveComponentContext, isDescendantOf } from "./plugin/context";
 import { loadFontsForNode } from "./plugin/fonts";
@@ -1191,7 +1200,8 @@ async function updateSelection() {
       }
 
       if (msg.type === "resize") {
-        figma.ui.resize(msg.width, msg.height);
+        const { width, height } = clampWindowSize(msg.width, msg.height);
+        figma.ui.resize(width, height);
       }
 
       if (msg.type === "run-sandbox-tests") {
@@ -1203,10 +1213,8 @@ async function updateSelection() {
 
       if (msg.type === "persist-size" && PERSIST_WINDOW_SIZE) {
         try {
-          figma.clientStorage.setAsync("windowSize", {
-            width: msg.width,
-            height: msg.height,
-          });
+          const clamped = clampWindowSize(msg.width, msg.height);
+          figma.clientStorage.setAsync("windowSize", clamped);
         } catch (err) {
           console.error("Error saving window size:", err);
         }

@@ -344,6 +344,30 @@ export class PropertyElementBuilder {
     container.appendChild(editor);
   }
 
+  static buildGradientSwatch(container: HTMLElement, value: unknown) {
+    container.innerHTML = "";
+    const stops = parseGradientStops(value);
+    if (!stops || stops.length === 0) {
+      const span = document.createElement("span");
+      span.textContent = "None (transparent)";
+      span.style.color = "var(--dc-text-muted, #8e8e8e)";
+      container.appendChild(span);
+      return;
+    }
+    const bar = document.createElement("div");
+    bar.style.display = "inline-block";
+    bar.style.width = "100px";
+    bar.style.maxWidth = "120px";
+    bar.style.height = "16px";
+    bar.style.borderRadius = "3px";
+    bar.style.border = "1px solid var(--dc-border-strong, #424242)";
+    bar.style.background = toCssLinearGradient(stops);
+    bar.title = stops
+      .map((s) => `${s.color} @ ${Math.round(s.position * 100)}%`)
+      .join(", ");
+    container.appendChild(bar);
+  }
+
   static buildDetailedGradientPreview(
     container: HTMLElement,
     startValue: unknown,

@@ -38,6 +38,7 @@ import {
   resolvePreviewFromIndex,
 } from "./plugin/transition_pair";
 import { TabBar } from "./ui/TabBar";
+import { attachEasingPopover } from "./ui/EasingPopover";
 import { TimelineManager } from "./ui/TimelineManager";
 import { ResizeManager } from "./ui/ResizeManager";
 import { SimpleTestRunner } from "./utils/SimpleTestRunner";
@@ -128,6 +129,28 @@ class AnimationUI {
       (timelineId, serialized) =>
         this.handleDraftKeyframesChanged(timelineId, serialized),
     );
+
+    const transitionEasing = document.getElementById(
+      "easing",
+    ) as HTMLSelectElement | null;
+    const sectionEasing = document.getElementById(
+      "section-easing",
+    ) as HTMLSelectElement | null;
+    attachEasingPopover(transitionEasing, {
+      getDurationSec: () => {
+        const input = document.getElementById(
+          "duration",
+        ) as HTMLInputElement | null;
+        return input ? parseFloat(input.value) : NaN;
+      },
+    });
+    attachEasingPopover(sectionEasing, {
+      getDurationSec: () => {
+        const el = document.getElementById("section-duration");
+        return el?.textContent ? parseFloat(el.textContent) : NaN;
+      },
+      getInheritedEasing: () => transitionEasing?.value || "Linear",
+    });
     this.timelineManager.setPropertiesPanel(this.propertiesPanel);
 
     this.resizeManager = new ResizeManager(
@@ -248,6 +271,7 @@ class AnimationUI {
         this.timelineManager.editor.setPlayheadPosition(time / totalTime);
         this.updateTimeDisplay(time, totalTime);
       }
+      this.propertiesPanel.updateSectionPlayheadValue(time);
     });
 
     // Global Events

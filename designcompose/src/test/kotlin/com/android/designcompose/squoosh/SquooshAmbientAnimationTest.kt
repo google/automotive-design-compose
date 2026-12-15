@@ -1121,6 +1121,47 @@ class SquooshAmbientAnimationTest {
                 },
         )
 
+    @Test
+    fun applyAmbientStyle_positiveRotationIsCcwInYDownCoordinates() {
+        val node =
+            SquooshResolvedNode(
+                view =
+                    view {
+                        id = "rot-ccw"
+                        data = viewData {
+                            container = container {
+                                shape = viewShape { rect = box { isMask = false } }
+                            }
+                        }
+                    },
+                style = viewStyle { nodeStyle = nodeStyle {} },
+                layoutId = 502,
+                textInfo = null,
+                unresolvedNodeId = "rot-ccw",
+                unresolvedName = "RotatedCcwBox",
+                computedLayout =
+                    layout {
+                        width = 100f
+                        height = 50f
+                    },
+            )
+        val frame =
+            EvaluatedAmbientFrame(
+                values = mapOf("rotation" to customKeyframeValue { scalar = 90f }),
+                pivotX = 0.5f,
+                pivotY = 0.5f,
+            )
+        applyAmbientFrameToNode(node, frame)
+        val matrix = node.style.nodeStyle.transform.asComposeTransform(1.0f)!!
+        // Pivot (50, 25) stays fixed; (+50, 0) from pivot rotates CCW to (0, -50) => (50, -25).
+        val pivotMapped = matrix.map(Offset(50f, 25f))
+        assertThat(pivotMapped.x).isWithin(1e-3f).of(50f)
+        assertThat(pivotMapped.y).isWithin(1e-3f).of(25f)
+        val rightEdgeMapped = matrix.map(Offset(100f, 25f))
+        assertThat(rightEdgeMapped.x).isWithin(1e-3f).of(50f)
+        assertThat(rightEdgeMapped.y).isWithin(1e-3f).of(-25f)
+    }
+
     private fun scalarKf(fraction: Float, v: Float) = customKeyframe {
         this.fraction = fraction
         value = customKeyframeValue { scalar = v }

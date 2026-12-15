@@ -96,81 +96,85 @@ pub fn encode_override_path(segments: &[(&str, usize)]) -> String {
     out
 }
 
+fn unescape_segment(escaped: &str) -> Option<String> {
+    if !escaped.contains(OVERRIDE_PATH_ESCAPE) {
+        if escaped.contains([OVERRIDE_PATH_SEGMENT_SEP, OVERRIDE_PATH_ORDINAL_SEP]) {
+            return None;
+        }
+        return Some(escaped.to_string());
+    }
+    let mut out = String::with_capacity(escaped.len());
+    let mut chars = escaped.chars();
+    while let Some(ch) = chars.next() {
+        if ch == OVERRIDE_PATH_ESCAPE {
+            match chars.next() {
+                Some(OVERRIDE_PATH_ESCAPE) => out.push(OVERRIDE_PATH_ESCAPE),
+                Some('F') => out.push(OVERRIDE_PATH_SEGMENT_SEP),
+                Some('E') => out.push(OVERRIDE_PATH_ORDINAL_SEP),
+                _ => return None,
+            }
+        } else if ch == OVERRIDE_PATH_SEGMENT_SEP || ch == OVERRIDE_PATH_ORDINAL_SEP {
+            return None;
+        } else {
+            out.push(ch);
+        }
+    }
+    Some(out)
+}
+
+/// Decodes an encoded structural-path key (`\x1fpath:...`) into `(name, sibling_ordinal)` segments.
+///
+/// Returns `None` if `key` is not an encoded path key or is malformed.
+pub fn decode_override_path(key: &str) -> Option<Vec<(String, usize)>> {
+    let body = key.strip_prefix(OVERRIDE_PATH_PREFIX)?;
+    if body.is_empty() {
+        return None;
+    }
+    let mut segments = Vec::new();
+    for raw_seg in body.split(OVERRIDE_PATH_SEGMENT_SEP) {
+        let (escaped_name, ordinal_str) = raw_seg.split_once(OVERRIDE_PATH_ORDINAL_SEP)?;
+        if ordinal_str.is_empty() || ordinal_str.contains(OVERRIDE_PATH_ORDINAL_SEP) {
+            return None;
+        }
+        let ordinal = ordinal_str.parse::<usize>().ok()?;
+        let name = unescape_segment(escaped_name)?;
+        segments.push((name, ordinal));
+    }
+    Some(segments)
+}
+
+fn sanitize_control_chars(s: &str) -> String {
+    if !s.chars().any(char::is_control) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch.is_control() {
+            let _ = write!(out, "\\u{{{:x}}}", ch as u32);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Formats an `overrides_table` key (encoded structural path or legacy bare name) for logs and
+/// diagnostics, escaping ASCII control characters.
+pub fn format_override_key_for_display(key: &str) -> String {
+    if let Some(segments) = decode_override_path(key) {
+        segments
+            .into_iter()
+            .map(|(name, ordinal)| format!("{}[{ordinal}]", sanitize_control_chars(&name)))
+            .collect::<Vec<_>>()
+            .join(" > ")
+    } else {
+        sanitize_control_chars(key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // Kept test-only until downstream consumers (e.g., HAR / dcf_info) need key decoding/display.
-    fn unescape_segment(escaped: &str) -> Option<String> {
-        if !escaped.contains(OVERRIDE_PATH_ESCAPE) {
-            if escaped.contains([OVERRIDE_PATH_SEGMENT_SEP, OVERRIDE_PATH_ORDINAL_SEP]) {
-                return None;
-            }
-            return Some(escaped.to_string());
-        }
-        let mut out = String::with_capacity(escaped.len());
-        let mut chars = escaped.chars();
-        while let Some(ch) = chars.next() {
-            if ch == OVERRIDE_PATH_ESCAPE {
-                match chars.next() {
-                    Some(OVERRIDE_PATH_ESCAPE) => out.push(OVERRIDE_PATH_ESCAPE),
-                    Some('F') => out.push(OVERRIDE_PATH_SEGMENT_SEP),
-                    Some('E') => out.push(OVERRIDE_PATH_ORDINAL_SEP),
-                    _ => return None,
-                }
-            } else if ch == OVERRIDE_PATH_SEGMENT_SEP || ch == OVERRIDE_PATH_ORDINAL_SEP {
-                return None;
-            } else {
-                out.push(ch);
-            }
-        }
-        Some(out)
-    }
-
-    fn decode_override_path(key: &str) -> Option<Vec<(String, usize)>> {
-        let body = key.strip_prefix(OVERRIDE_PATH_PREFIX)?;
-        if body.is_empty() {
-            return None;
-        }
-        let mut segments = Vec::new();
-        for raw_seg in body.split(OVERRIDE_PATH_SEGMENT_SEP) {
-            let (escaped_name, ordinal_str) = raw_seg.split_once(OVERRIDE_PATH_ORDINAL_SEP)?;
-            if ordinal_str.is_empty() || ordinal_str.contains(OVERRIDE_PATH_ORDINAL_SEP) {
-                return None;
-            }
-            let ordinal = ordinal_str.parse::<usize>().ok()?;
-            let name = unescape_segment(escaped_name)?;
-            segments.push((name, ordinal));
-        }
-        Some(segments)
-    }
-
-    fn sanitize_control_chars(s: &str) -> String {
-        if !s.chars().any(char::is_control) {
-            return s.to_string();
-        }
-        let mut out = String::with_capacity(s.len());
-        for ch in s.chars() {
-            if ch.is_control() {
-                let _ = write!(out, "\\u{{{:x}}}", ch as u32);
-            } else {
-                out.push(ch);
-            }
-        }
-        out
-    }
-
-    fn format_override_key_for_display(key: &str) -> String {
-        if let Some(segments) = decode_override_path(key) {
-            segments
-                .into_iter()
-                .map(|(name, ordinal)| format!("{}[{ordinal}]", sanitize_control_chars(&name)))
-                .collect::<Vec<_>>()
-                .join(" > ")
-        } else {
-            sanitize_control_chars(key)
-        }
-    }
 
     #[test]
     fn test_golden_wire_vectors() {

@@ -16,7 +16,7 @@
 
 //! Canonical structural-path key codec for `ComponentInfo.overrides_table`.
 //!
-//! # Wire-Format Contract (`dc_version = 28`, b/561420348)
+//! # Wire-Format Contract (`dc_version = 28`)
 //!
 //! `ComponentInfo.overrides_table` (`map<string, ComponentOverrides>`) stays wire-compatible at
 //! `dc_version = 28` and supports both legacy bare-name keys and structural-path keys:

@@ -490,11 +490,12 @@ internal class SquooshAnimatedArc(
             val evaluatedCorner =
                 evaluateScalarTimeline(cornerTl, from.cornerRadius, to.cornerRadius, rawProgress)
             if (abs(evaluatedCorner - interpolatedArc.cornerRadius) > FLOAT_EPSILON) {
-                interpolatedArc = interpolatedArc.copy {
-                    paths.clear()
-                    strokes.clear()
-                    cornerRadius = evaluatedCorner
-                }
+                interpolatedArc =
+                    interpolatedArc.copy {
+                        paths.clear()
+                        strokes.clear()
+                        cornerRadius = evaluatedCorner
+                    }
             }
         }
 

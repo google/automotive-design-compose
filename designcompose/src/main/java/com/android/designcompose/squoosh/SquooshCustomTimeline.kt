@@ -385,18 +385,19 @@ private fun backgroundToGradientKeyframe(
     variableState: VariableState,
 ): CustomKeyframeValue {
     fun extractStops(source: Background?, zeroAlpha: Boolean): List<GradientStopValue>? {
-        fun stopsFrom(list: List<Background.ColorStop>): List<GradientStopValue> = list.map { s ->
-            val c = resolveProtoColor(s.colorOrNull, variableState)
-            gradientStopValue {
-                position = s.position
-                color = rgbaValue {
-                    r = c.r
-                    g = c.g
-                    b = c.b
-                    a = if (zeroAlpha) 0 else c.a
+        fun stopsFrom(list: List<Background.ColorStop>): List<GradientStopValue> =
+            list.map { s ->
+                val c = resolveProtoColor(s.colorOrNull, variableState)
+                gradientStopValue {
+                    position = s.position
+                    color = rgbaValue {
+                        r = c.r
+                        g = c.g
+                        b = c.b
+                        a = if (zeroAlpha) 0 else c.a
+                    }
                 }
             }
-        }
         return when (source?.backgroundTypeCase) {
             Background.BackgroundTypeCase.LINEAR_GRADIENT ->
                 stopsFrom(source.linearGradient.colorStopsList)

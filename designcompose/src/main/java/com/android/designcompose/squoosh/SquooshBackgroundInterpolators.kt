@@ -203,13 +203,14 @@ internal fun Background.withGradientStops(
 private fun transparentStops(
     stops: List<Background.ColorStop>,
     variableState: VariableState,
-): List<Background.ColorStop> = stops.map { s ->
-    val c = resolveProtoColor(s.colorOrNull, variableState)
-    colorStop {
-        position = s.position
-        color = protoColorToColorOrVar(c.withZeroAlpha())
+): List<Background.ColorStop> =
+    stops.map { s ->
+        val c = resolveProtoColor(s.colorOrNull, variableState)
+        colorStop {
+            position = s.position
+            color = protoColorToColorOrVar(c.withZeroAlpha())
+        }
     }
-}
 
 internal fun transparentBackgroundLike(
     template: Background,

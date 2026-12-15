@@ -68,18 +68,14 @@ import com.android.designcompose.definition.plugin.FrameExtras
 import com.android.designcompose.definition.view.ComponentInfo
 import com.android.designcompose.definition.view.Display
 import com.android.designcompose.definition.view.View
-import com.android.designcompose.definition.view.ViewData
 import com.android.designcompose.definition.view.ViewDataKt.container
-import com.android.designcompose.definition.view.ViewStyle
 import com.android.designcompose.definition.view.containerOrNull
 import com.android.designcompose.definition.view.frameExtrasOrNull
 import com.android.designcompose.definition.view.meterDataOrNull
 import com.android.designcompose.definition.view.nodeStyle
 import com.android.designcompose.definition.view.nodeStyleOrNull
-import com.android.designcompose.definition.view.styleOrNull
 import com.android.designcompose.definition.view.view
 import com.android.designcompose.definition.view.viewData
-import com.android.designcompose.definition.view.viewDataOrNull
 import com.android.designcompose.definition.view.viewStyle
 import com.android.designcompose.getComponent
 import com.android.designcompose.getContent
@@ -145,6 +141,7 @@ internal class SquooshOverlayComposable(val nodeId: String, val extras: FrameExt
 /// up through the tree. This saves on allocating a new array for each node with a parent, and
 /// allows us to do some optimizations like caching the hashcode to make hashmap indexing off of
 /// ParentComponent O(1) instead of O(log n).
+///
 internal class ParentComponentData(
     val parent: ParentComponentData?,
     val instanceId: String,
@@ -208,120 +205,124 @@ internal fun resolveVariantsRecursively(
     overlays: List<View>? = null,
     isScrollComponent: Boolean = false,
     componentLayoutId: Int = 0,
+    overrideCursor: OverrideCursor? = null,
 ): SquooshResolvedNode? {
     if (!customizations.getVisible(viewFromTree.name)) return null
     customizations.getVisibleState(viewFromTree.name)?.let { if (!it.value) return null }
     var thisLayoutId = componentLayoutId
     var parentComps = parentComponents
-    var overrideStyle: ViewStyle? = null
-    var overrideViewData: ViewData? = null
+    var activeOverrideScope = overrideCursor?.scope
     var view = viewFromTree
 
     var defaultVariantView: View? = null
 
     // If we have a component then we might need to get an override style, and we definitely
     // need to get a different layout id.
-    if (viewFromTree.hasComponentInfo()) {
-        parentComps =
-            ParentComponentData(parentComponents, viewFromTree.id, viewFromTree.componentInfo)
-
-        overrideStyle =
-            viewFromTree.componentInfo.overridesTableMap[
-                    viewFromTree.componentInfo.componentSetName]
-                ?.styleOrNull
-        overrideViewData =
-            viewFromTree.componentInfo.overridesTableMap[
-                    viewFromTree.componentInfo.componentSetName]
-                ?.viewDataOrNull
-
-        defaultVariantView =
-            interactionState.squooshRootNode(
-                NodeQuery.NodeVariant(
-                    viewFromTree.componentInfo.name,
-                    viewFromTree.componentInfo.componentSetName,
-                ),
-                document,
-                isRoot,
-                customizations,
-            )
-
-        // Ensure that the children of this component get unique layout ids, even though there
-        // may be multiple instances of the same component in one tree.
-        thisLayoutId =
-            computeComponentLayoutId(thisLayoutId, layoutIdAllocator.componentLayoutId(parentComps))
-
-        // See if we have a variant replacement; this only happens for component instances (for both
-        // interaction-driven and customization-driven variant changes).
-
-        // First ask the interaction state if there's a variant we should render instead.
-        interactionState
-            .squooshNodeVariant(viewFromTree.id, customizations.getKey(), document)
-            ?.let { view = it }
-
-        // If we didn't replace the component because of an interaction, we might want to replace it
-        // because of a variant customization.
-        if (
-            view.name == viewFromTree.name
-        ) { // TODO: why we don't check if view == viewFromTree????
-            // If an interaction has not changed the current variant, then check to see if this node
-            // is part of a component set with variants and if any @DesignVariant annotations
-            // set variant properties that match. If so, variantNodeName will be set to the
-            // name of the node with all the variants set to the @DesignVariant parameters
-            //
-            // We also give the variant transition system an opportunity to change the component
-            // that we look up. It uses this to ensure that we have one tree with the "from"
-            // variant rendered.
-
-            val variantNodeName =
-                variantTransition.selectVariant(
-                    viewFromTree.id,
-                    customizations.getMatchingVariant(view.componentInfo)
-                        ?: viewFromTree.componentInfo.name,
+    val resolvedOverrides =
+        if (viewFromTree.hasComponentInfo()) {
+            val compOverrides =
+                resolveComponentRootOverrides(viewFromTree.componentInfo, overrideCursor)
+            parentComps =
+                ParentComponentData(parentComponents, viewFromTree.id, viewFromTree.componentInfo)
+            activeOverrideScope =
+                OverrideScope(
+                    overrideCursor?.scope,
+                    viewFromTree.componentInfo,
+                    rootPathDepth = overrideCursor?.path?.depth ?: 0,
                 )
-            if (variantNodeName != null && variantNodeName != viewFromTree.componentInfo.name) {
-                // Find the view associated with the variant name
-                val variantNodeQuery =
-                    NodeQuery.NodeVariant(
-                        variantNodeName,
-                        variantParentName.ifEmpty { view.componentInfo.componentSetName },
-                    )
-                val variantView =
-                    interactionState.squooshRootNode(
-                        variantNodeQuery,
-                        document,
-                        isRoot,
-                        customizations,
-                    )
-                if (variantView != null) {
-                    view = variantView
-                }
-            }
-            variantTransition.selectedVariant(viewFromTree, view, customVariantTransition)
-        }
-    } else {
-        overrideViewData =
-            parentComps?.componentInfo?.overridesTableMap?.get(viewFromTree.name)?.viewDataOrNull
-        overrideStyle =
-            parentComps?.componentInfo?.overridesTableMap?.get(viewFromTree.name)?.styleOrNull
-    }
 
-    // Calculate the style we're going to use. If we have an override style then we have to apply
-    // that on top of the view (or variant) style.
-    val style =
+            defaultVariantView =
+                interactionState.squooshRootNode(
+                    NodeQuery.NodeVariant(
+                        viewFromTree.componentInfo.name,
+                        viewFromTree.componentInfo.componentSetName,
+                    ),
+                    document,
+                    isRoot,
+                    customizations,
+                )
+
+            // Ensure that the children of this component get unique layout ids, even though there
+            // may be multiple instances of the same component in one tree.
+            thisLayoutId =
+                computeComponentLayoutId(
+                    thisLayoutId,
+                    layoutIdAllocator.componentLayoutId(parentComps),
+                )
+
+            // See if we have a variant replacement; this only happens for component instances (for
+            // both interaction-driven and customization-driven variant changes).
+
+            // First ask the interaction state if there's a variant we should render instead.
+            interactionState
+                .squooshNodeVariant(viewFromTree.id, customizations.getKey(), document)
+                ?.let { view = it }
+
+            // If we didn't replace the component because of an interaction, we might want to
+            // replace it because of a variant customization.
+            if (
+                view.name == viewFromTree.name
+            ) { // TODO: why we don't check if view == viewFromTree????
+                // If an interaction has not changed the current variant, then check to see if this
+                // node is part of a component set with variants and if any @DesignVariant
+                // annotations set variant properties that match. If so, variantNodeName will be set
+                // to the name of the node with all the variants set to the @DesignVariant
+                // parameters
+                //
+                // We also give the variant transition system an opportunity to change the component
+                // that we look up. It uses this to ensure that we have one tree with the "from"
+                // variant rendered.
+
+                val variantNodeName =
+                    variantTransition.selectVariant(
+                        viewFromTree.id,
+                        customizations.getMatchingVariant(view.componentInfo)
+                            ?: viewFromTree.componentInfo.name,
+                    )
+                if (variantNodeName != null && variantNodeName != viewFromTree.componentInfo.name) {
+                    // Find the view associated with the variant name
+                    val variantNodeQuery =
+                        NodeQuery.NodeVariant(
+                            variantNodeName,
+                            variantParentName.ifEmpty { view.componentInfo.componentSetName },
+                        )
+                    val variantView =
+                        interactionState.squooshRootNode(
+                            variantNodeQuery,
+                            document,
+                            isRoot,
+                            customizations,
+                        )
+                    if (variantView != null) {
+                        view = variantView
+                    }
+                }
+                variantTransition.selectedVariant(viewFromTree, view, customVariantTransition)
+            }
+            compOverrides
+        } else {
+            resolveDescendantOverrides(viewFromTree.name, overrideCursor)
+        }
+
+    // Calculate the style we're going to use. Apply own root override first (merging with the
+    // swapped variant when present), then fold matching ancestor overrides innermost-to-outermost
+    // so outer overrides cannot be overwritten by a swapped variant's nested template.
+    val baseStyle =
         if (defaultVariantView != null) {
             mergeStylesWithVariant(
                 view.style,
-                overrideStyle ?: ViewStyle.getDefaultInstance(),
+                resolvedOverrides.ownRootStyle,
                 viewFromTree.style,
                 defaultVariantView.style,
             )
-        } else if (overrideStyle != null) {
+        } else if (resolvedOverrides.ownRootStyle != null) {
             // XXX-PERF: This is not needed by Battleship, and takes over 50% of the runtime of
             //           resolveVariants (not including computeTextInfo).
-            mergeStyles(view.style, overrideStyle)
+            mergeStyles(view.style, resolvedOverrides.ownRootStyle)
         } else {
             view.style
         }
+    val style = applyAncestorStyles(baseStyle, resolvedOverrides.ancestorStylesInnerToOuter)
 
     // Now we know the view we want to render, the style we want to use, etc. We can create
     // a record of it. After this, another pass can be done to build a layout tree. Finally,
@@ -333,7 +334,7 @@ internal fun resolveVariantsRecursively(
     val textData =
         squooshComputeTextInfo(
             view,
-            overrideViewData,
+            resolvedOverrides.viewData,
             layoutId,
             density,
             document,
@@ -484,8 +485,33 @@ internal fun resolveVariantsRecursively(
     if (!skipChildren) {
         view.data.containerOrNull?.let { viewData ->
             var previousChild: SquooshResolvedNode? = null
+            val trackOverridePaths = activeOverrideScope?.hasOverridesInChain == true
+            val children = view.data.container.childrenList
+            val siblingCounts =
+                if (trackOverridePaths && children.size > 1) HashMap<String, Int>(children.size)
+                else null
 
-            for (child in view.data.container.childrenList) {
+            for (child in children) {
+                // Assign deterministic 0-based same-named sibling ordinals from tree placement
+                // order
+                // before recursive child resolution.
+                val childCursor =
+                    if (trackOverridePaths) {
+                        val ordinal =
+                            if (siblingCounts != null) {
+                                val count = siblingCounts[child.name] ?: 0
+                                siblingCounts[child.name] = count + 1
+                                count
+                            } else {
+                                0
+                            }
+                        OverrideCursor(
+                            activeOverrideScope,
+                            OverridePathNode(overrideCursor?.path, child.name, ordinal),
+                        )
+                    } else {
+                        null
+                    }
                 val childResolvedNode =
                     resolveVariantsRecursively(
                         child,
@@ -507,6 +533,7 @@ internal fun resolveVariantsRecursively(
                         textMeasureCache,
                         textHash,
                         componentLayoutId = thisLayoutId,
+                        overrideCursor = childCursor,
                     ) ?: continue
 
                 childResolvedNode.parent = resolvedView

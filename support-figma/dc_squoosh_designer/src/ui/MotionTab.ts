@@ -48,6 +48,7 @@ export type PluginMessage = { type: string } & Record<string, unknown>;
  * - `focus-motion-node { nodeId }`: select a layer on the canvas.
  * - `set-motion-repeat { nodeId, repeat }`: set the repeat of the import of one layer.
  * - `clear-motion-row { nodeId }`: remove the import of one layer.
+ * - `reimport-motion-row { nodeId }`: import the Motion keyframes of one layer.
  */
 export class MotionTab {
   private tabBar: TabBar;
@@ -90,6 +91,9 @@ export class MotionTab {
     });
     this.list.on("clear-row", (nodeId: unknown) =>
       this.post({ type: "clear-motion-row", nodeId }),
+    );
+    this.list.on("reimport-row", (nodeId: unknown) =>
+      this.post({ type: "reimport-motion-row", nodeId }),
     );
     this.list.on("refresh", () => this.refresh());
   }

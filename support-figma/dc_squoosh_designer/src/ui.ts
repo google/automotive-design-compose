@@ -24,6 +24,12 @@ import { MotionIssuesPanel } from "./ui/MotionIssuesPanel";
 import { MotionList } from "./ui/MotionList";
 import { MotionTab } from "./ui/MotionTab";
 import {
+  findMatchingTransitionIndex,
+  TransitionIndexResult,
+  TransitionNavigationTarget,
+  TransitionRuleSelector,
+} from "./plugin/transition_index";
+import {
   transitionSelectionHint,
   TransitionSelectionMessage,
 } from "./plugin/transition_selection";
@@ -38,6 +44,7 @@ import {
   resolvePreviewFromIndex,
 } from "./plugin/transition_pair";
 import { TabBar } from "./ui/TabBar";
+import { TransitionsIndexDrawer } from "./ui/TransitionsIndexDrawer";
 import { attachEasingPopover } from "./ui/EasingPopover";
 import { TimelineManager } from "./ui/TimelineManager";
 import { ResizeManager } from "./ui/ResizeManager";
@@ -54,12 +61,18 @@ interface PreservedDraft {
   previewFromName: string;
 }
 
+interface PendingTransitionNavigation extends TransitionRuleSelector {
+  variantName: string;
+}
+
 class AnimationUI {
   private timelineManager: TimelineManager;
   private playbackController: PlaybackController;
   private propertiesPanel: PropertiesPanel;
   private controlPanel: ControlPanel;
+  private tabBar: TabBar;
   private motionTab: MotionTab;
+  private transitionsIndexDrawer: TransitionsIndexDrawer;
   private resizeManager: ResizeManager;
 
   private timelineContainer: HTMLElement;
@@ -96,6 +109,11 @@ class AnimationUI {
   /** Pair variants currently loaded into PlaybackController and TimelineEditor. */
   private activePairVariants: Variant[] = [];
   private activePairSerialized: SerializedNode[] = [];
+  /** Queued rule to select when the next `update` arrives after jumping from the All rules drawer. */
+  private pendingNavigationTarget: PendingTransitionNavigation | null = null;
+  private lastTransitionSelectionValid: boolean = false;
+  private isRunningTests = false;
+  private lastUpdateMessage: Record<string, unknown> | null = null;
 
   constructor() {
     this.timelineContainer = document.getElementById("timeline-container")!;
@@ -109,13 +127,15 @@ class AnimationUI {
     // Initialize Components
     this.controlPanel = new ControlPanel(this.playbackController);
     // The tabs and everything on the Motion tab.
+    this.tabBar = new TabBar();
     this.motionTab = new MotionTab({
-      tabBar: new TabBar(),
+      tabBar: this.tabBar,
       issuesPanel: new MotionIssuesPanel(),
       list: new MotionList(),
       controls: this.controlPanel,
-      post: (message) => parent.postMessage({ pluginMessage: message }, "*"),
+      post: (message) => this.postToPlugin(message),
     });
+    this.transitionsIndexDrawer = new TransitionsIndexDrawer();
 
     this.timelineManager = new TimelineManager(
       this.timelineContainer,
@@ -203,51 +223,63 @@ class AnimationUI {
         repeatType: string;
         direction: string;
       };
-      parent.postMessage(
-        {
-          pluginMessage: {
-            type: "import-motion",
-            mode,
-            repeatType,
-            direction,
-          },
-        },
-        "*",
-      );
+      this.postToPlugin({
+        type: "import-motion",
+        mode,
+        repeatType,
+        direction,
+      });
     });
     this.controlPanel.on("clear-ambient-motion", () =>
-      parent.postMessage(
-        { pluginMessage: { type: "clear-ambient-motion" } },
-        "*",
-      ),
+      this.postToPlugin({ type: "clear-ambient-motion" }),
     );
     this.controlPanel.on("check-motion", () =>
-      parent.postMessage({ pluginMessage: { type: "check-motion" } }, "*"),
+      this.postToPlugin({ type: "check-motion" }),
     );
-    this.controlPanel.on("ping", () => {
-      parent.postMessage({ pluginMessage: { type: "ping" } }, "*");
-    });
     this.controlPanel.on("clear-preview", () =>
-      parent.postMessage({ pluginMessage: { type: "clear-preview" } }, "*"),
+      this.postToPlugin({ type: "clear-preview" }),
     );
     this.controlPanel.on("select-preview", (isSelecting: boolean) => {
       if (isSelecting) {
-        parent.postMessage(
-          { pluginMessage: { type: "select-preview-frame" } },
-          "*",
-        );
+        this.postToPlugin({ type: "select-preview-frame" });
       } else {
         this.controlPanel.setSelectingPreview(true);
-        parent.postMessage(
-          { pluginMessage: { type: "select-preview-frame" } },
-          "*",
-        );
+        this.postToPlugin({ type: "select-preview-frame" });
       }
     });
 
     this.controlPanel.on("frame-changed", (index: number) =>
       this.requestTargetVariantSwitch(index),
     );
+
+    // All Transitions drawer and empty-state quick-jump
+    this.transitionsIndexDrawer.on("scan", () => {
+      parent.postMessage(
+        { pluginMessage: { type: "scan-transitions-index" } },
+        "*",
+      );
+    });
+    this.transitionsIndexDrawer.on("navigate", (rawTarget: unknown) => {
+      const target = rawTarget as TransitionNavigationTarget;
+      this.transitionsIndexDrawer.close();
+      this.guardUnsavedBefore(
+        () => {},
+        () => {
+          this.preservedDraft = null;
+          parent.postMessage(
+            { pluginMessage: { type: "navigate-to-transition", ...target } },
+            "*",
+          );
+        },
+      );
+    });
+    this.tabBar.on("change", (tab: unknown) => {
+      if (tab !== "transitions") {
+        this.transitionsIndexDrawer.close();
+      } else if (!this.lastTransitionSelectionValid) {
+        this.transitionsIndexDrawer.requestScanIfNeeded();
+      }
+    });
 
     // Test Runner Events
     const runTestsButton = document.getElementById("run-tests-button");
@@ -256,8 +288,7 @@ class AnimationUI {
 
     if (runTestsButton && testContainer && closeTestsButton) {
       runTestsButton.onclick = () => {
-        testContainer.style.display = "flex";
-        this.testRunner.run();
+        void this.runTestsSafely(testContainer);
       };
       closeTestsButton.onclick = () => {
         testContainer.style.display = "none";
@@ -284,6 +315,207 @@ class AnimationUI {
     );
 
     window.onmessage = (event: MessageEvent) => this.handleMessage(event);
+  }
+
+  private postToPlugin(message: Record<string, unknown>) {
+    if (this.isRunningTests && message.type !== "run-sandbox-tests") return;
+    parent.postMessage({ pluginMessage: message }, "*");
+  }
+
+  /**
+   * Runs the UI + sandbox test suite without leaking outgoing plugin messages or leaving behind
+   * mutated drafts, dirty indicators, undo history, or selection changes.
+   */
+  private async runTestsSafely(testContainer: HTMLElement) {
+    if (this.isRunningTests) return;
+    testContainer.style.display = "flex";
+    const badge = document.getElementById("test-runner-badge");
+    if (badge) {
+      badge.hidden = false;
+      badge.dataset.status = "running";
+      badge.textContent = "Running\u2026";
+    }
+
+    this.playbackController.pause();
+    const prevTime = this.playbackController.currentTime;
+    const prevComponentName = this.currentComponentName;
+    const prevFrameIndex = this.currentFrameIndex;
+    const prevActiveTransitionIndex = this.activeTransitionIndex;
+    const prevBrowsingNewOrigin = this.browsingNewOrigin;
+    const prevDraftSettings = this.draftSettings
+      ? { ...this.draftSettings }
+      : null;
+    const prevSavedCustomKeyframes = { ...this.savedCustomKeyframes };
+    const prevDraftCustomKeyframes = { ...this.draftCustomKeyframes };
+    const prevSelectedTransitionsMap = { ...this.selectedTransitionsMap };
+    const prevPreferredPreviewFrom = { ...this.preferredPreviewFromByTarget };
+    const prevPreservedDraft: PreservedDraft | null = this.preservedDraft
+      ? JSON.parse(JSON.stringify(this.preservedDraft))
+      : null;
+    const prevUndoStack = this.undoStack.map((entry) => ({
+      settings: { ...entry.settings },
+      customKeyframes: { ...entry.customKeyframes },
+    }));
+    const prevRedoStack = this.redoStack.map((entry) => ({
+      settings: { ...entry.settings },
+      customKeyframes: { ...entry.customKeyframes },
+    }));
+    const prevHadUnsaved = this.controlPanel.hasUnsavedChanges();
+    const prevEditor = this.timelineManager.editor;
+    const prevSelectedTimelineId = prevEditor.getSelectedTimelineId();
+    const prevSelectedKeyframeId = prevEditor.getSelectedKeyframeId();
+    const prevSelectionRange = prevEditor.getSelectionRange();
+    let prevSelectedKfPos: number | null = null;
+    if (prevSelectedKeyframeId && prevEditor.getData()) {
+      const found = this.playbackController.findKeyframeAndTimelineData(
+        prevEditor.getData()!.nodes,
+        prevSelectedKeyframeId,
+      );
+      if (found) prevSelectedKfPos = found.keyframe.position;
+    }
+    const prevEditorDisplay =
+      document.getElementById("editor")?.style.display ?? "";
+    const prevVariants: Variant[] = JSON.parse(
+      JSON.stringify(this.currentVariants),
+    );
+    const prevSerialized: SerializedNode[] = JSON.parse(
+      JSON.stringify(this.currentSerializedVariants),
+    );
+    const prevLastUpdate = this.lastUpdateMessage;
+
+    this.isRunningTests = true;
+    this.playbackController.setSuppressPreviewUpdates(true);
+    try {
+      const summary = await this.testRunner.run();
+      if (badge) {
+        badge.hidden = false;
+        badge.dataset.status = summary.failed > 0 ? "fail" : "pass";
+        badge.textContent =
+          summary.failed > 0
+            ? `${summary.passed} passed \u00b7 ${summary.failed} failed`
+            : `${summary.passed} passed`;
+      }
+    } catch (err) {
+      if (badge) {
+        badge.hidden = false;
+        badge.dataset.status = "fail";
+        badge.textContent = "Error";
+      }
+      console.error("Test run failed:", err);
+    } finally {
+      this.currentComponentName = prevComponentName;
+      this.currentVariants = prevVariants;
+      this.currentSerializedVariants = prevSerialized;
+      this.selectedTransitionsMap = prevSelectedTransitionsMap;
+      this.preferredPreviewFromByTarget = prevPreferredPreviewFrom;
+      this.preservedDraft = prevPreservedDraft;
+      this.lastUpdateMessage = prevLastUpdate;
+      setGlobalActiveTransitions(this.selectedTransitionsMap);
+
+      const editorEl = document.getElementById("editor");
+      if (prevVariants.length > 0) {
+        this.currentFrameIndex = Math.max(
+          0,
+          Math.min(prevFrameIndex, prevVariants.length - 1),
+        );
+        this.controlPanel.updateKeyframeSelector(
+          this.currentVariants,
+          this.currentFrameIndex,
+        );
+        this.loadActiveRule(prevActiveTransitionIndex, {
+          overrideSettings:
+            prevHadUnsaved && prevDraftSettings ? prevDraftSettings : undefined,
+          overrideCustomKeyframes: prevHadUnsaved
+            ? prevDraftCustomKeyframes
+            : undefined,
+        });
+        this.browsingNewOrigin = prevBrowsingNewOrigin;
+        this.savedCustomKeyframes = prevSavedCustomKeyframes;
+        this.draftCustomKeyframes = prevDraftCustomKeyframes;
+        if (prevHadUnsaved) {
+          this.controlPanel.setTimelineDirty(
+            !areCustomKeyframeMapsEqual(
+              this.draftCustomKeyframes,
+              this.savedCustomKeyframes,
+            ),
+          );
+          this.controlPanel.checkPropertiesChanged();
+        } else {
+          if (
+            prevDraftSettings &&
+            this.draftSettings &&
+            prevDraftSettings.fromVariant !== this.draftSettings.fromVariant
+          ) {
+            this.controlPanel.setBrowsedOrigin(prevDraftSettings.fromVariant);
+            this.draftSettings = { ...prevDraftSettings };
+            this.rebuildPairTimeline(false);
+          }
+          this.controlPanel.setTimelineDirty(false);
+          this.controlPanel.checkPropertiesChanged();
+        }
+        this.playbackController.seek(prevTime);
+        const totalTime = this.playbackController.getTotalTime();
+        this.updateTimeDisplay(prevTime, totalTime);
+
+        if (prevSelectedTimelineId) {
+          const nextData = prevEditor.getData();
+          let restoredKf = false;
+          if (nextData && prevSelectedKfPos !== null) {
+            const findKf = (nodes: typeof nextData.nodes): boolean => {
+              for (const n of nodes) {
+                const tl = n.timelines.find(
+                  (t) => t.id === prevSelectedTimelineId,
+                );
+                if (tl) {
+                  const match = tl.keyframes.find(
+                    (kf) => Math.abs(kf.position - prevSelectedKfPos!) < 0.001,
+                  );
+                  if (match) {
+                    prevEditor.emit("keyframe:select_in_view", match.id);
+                    this.propertiesPanel.updateKeyframeProperties(match);
+                    return true;
+                  }
+                }
+                if (n.children && findKf(n.children)) return true;
+              }
+              return false;
+            };
+            restoredKf = findKf(nextData.nodes);
+          }
+          if (!restoredKf) {
+            const targetPos = prevSelectionRange
+              ? (prevSelectionRange.start + prevSelectionRange.end) / 2
+              : (prevSelectedKfPos ?? 0.0001);
+            prevEditor.selectTimelineById(prevSelectedTimelineId, targetPos);
+          }
+        }
+      } else {
+        this.currentFrameIndex = 0;
+        prevEditor.clearAllSelections();
+        prevEditor.setData({ nodes: [], duration: 1 });
+        this.propertiesPanel.resetKeyframePropertiesPanel();
+        this.savedCustomKeyframes = prevSavedCustomKeyframes;
+        this.draftCustomKeyframes = prevDraftCustomKeyframes;
+        this.draftSettings = prevDraftSettings;
+        if (prevDraftSettings) {
+          this.controlPanel.updateInputs(prevDraftSettings);
+        }
+        this.controlPanel.setTimelineDirty(false);
+        this.controlPanel.checkPropertiesChanged();
+      }
+
+      if (editorEl) {
+        editorEl.style.display = prevEditorDisplay;
+      }
+      this.undoStack = prevUndoStack;
+      this.redoStack = prevRedoStack;
+      this.controlPanel.setUndoRedoState(
+        this.undoStack.length > 1,
+        this.redoStack.length > 0,
+      );
+      this.playbackController.setSuppressPreviewUpdates(false);
+      this.isRunningTests = false;
+    }
   }
 
   private updateTimeDisplay(time: number, totalTime: number) {
@@ -797,16 +1029,11 @@ class AnimationUI {
     this.browsingNewOrigin = false;
     this.preservedDraft = null;
 
-    parent.postMessage(
-      {
-        pluginMessage: {
-          type: "save-data",
-          frameName: targetVariant.name,
-          data: JSON.stringify(animation),
-        },
-      },
-      "*",
-    );
+    this.postToPlugin({
+      type: "save-data",
+      frameName: targetVariant.name,
+      data: JSON.stringify(animation),
+    });
 
     this.selectedTransitionsMap[targetVariant.name] = savedIndex;
     setGlobalActiveTransitions(this.selectedTransitionsMap);
@@ -836,16 +1063,11 @@ class AnimationUI {
     targetVariant.animation = animation;
     this.preservedDraft = null;
 
-    parent.postMessage(
-      {
-        pluginMessage: {
-          type: "save-data",
-          frameName: targetVariant.name,
-          data: JSON.stringify(animation),
-        },
-      },
-      "*",
-    );
+    this.postToPlugin({
+      type: "save-data",
+      frameName: targetVariant.name,
+      data: JSON.stringify(animation),
+    });
 
     this.selectedTransitionsMap[targetVariant.name] = nextIndex;
     setGlobalActiveTransitions(this.selectedTransitionsMap);
@@ -885,7 +1107,7 @@ class AnimationUI {
       () => {},
       () => {
         this.preservedDraft = null;
-        parent.postMessage({ pluginMessage: { type: "reset-data" } }, "*");
+        this.postToPlugin({ type: "reset-data" });
       },
     );
   }
@@ -909,17 +1131,12 @@ class AnimationUI {
           if (targetVariant && importedVariant.animation) {
             targetVariant.animation = importedVariant.animation;
 
-            parent.postMessage(
-              {
-                pluginMessage: {
-                  type: "save-data",
-                  frameName: targetVariant.name,
-                  data: JSON.stringify(importedVariant.animation),
-                  silent: true,
-                },
-              },
-              "*",
-            );
+            this.postToPlugin({
+              type: "save-data",
+              frameName: targetVariant.name,
+              data: JSON.stringify(importedVariant.animation),
+              silent: true,
+            });
           }
         });
 
@@ -977,9 +1194,6 @@ class AnimationUI {
         }
         break;
       }
-      case "pong": {
-        break;
-      }
       case "selection-mode-started": {
         this.controlPanel.setSelectingPreview(true);
         break;
@@ -1021,7 +1235,58 @@ class AnimationUI {
         this.currentFrameIndex = 0;
         break;
       }
+      case "transitions-index-loading": {
+        this.transitionsIndexDrawer.setLoading(true);
+        break;
+      }
+      case "transitions-index-result": {
+        this.transitionsIndexDrawer.setResult(
+          pluginMessage.result as TransitionIndexResult,
+        );
+        break;
+      }
+      case "transitions-index-error": {
+        this.transitionsIndexDrawer.setError(
+          typeof pluginMessage.message === "string"
+            ? pluginMessage.message
+            : "Could not scan transitions in this document.",
+        );
+        break;
+      }
+      case "transitions-index-stale": {
+        this.transitionsIndexDrawer.markStale();
+        break;
+      }
+      case "select-transition-rule": {
+        this.pendingNavigationTarget = {
+          variantName:
+            typeof pluginMessage.variantName === "string"
+              ? pluginMessage.variantName
+              : "",
+          from:
+            typeof pluginMessage.from === "string"
+              ? pluginMessage.from
+              : undefined,
+          to:
+            typeof pluginMessage.to === "string" ? pluginMessage.to : undefined,
+          ruleName:
+            typeof pluginMessage.ruleName === "string"
+              ? pluginMessage.ruleName
+              : undefined,
+          ruleIndex:
+            typeof pluginMessage.ruleIndex === "number"
+              ? pluginMessage.ruleIndex
+              : undefined,
+        };
+        break;
+      }
       case "update": {
+        if (this.isRunningTests) break;
+        try {
+          this.lastUpdateMessage = JSON.parse(JSON.stringify(pluginMessage));
+        } catch {
+          this.lastUpdateMessage = { ...pluginMessage };
+        }
         this.stashDraftIfDirty();
         this.isAnimationReady = false;
         this.playbackController.pause();
@@ -1036,8 +1301,16 @@ class AnimationUI {
         this.currentSerializedVariants = serializedVariants;
         this.currentVariants = variants;
 
+        const pendingNav = this.pendingNavigationTarget;
+        this.pendingNavigationTarget = null;
+
         let startIndex = 0;
-        if (selectedVariantName) {
+        if (pendingNav && pendingNav.variantName) {
+          const navIdx = variants.findIndex(
+            (v: Variant) => v.name === pendingNav.variantName,
+          );
+          if (navIdx !== -1) startIndex = navIdx;
+        } else if (selectedVariantName) {
           const index = variants.findIndex(
             (v: Variant) => v.name === selectedVariantName,
           );
@@ -1046,6 +1319,7 @@ class AnimationUI {
 
         // Restore a preserved unsaved draft when returning to the same component & target variant.
         const matchingDraft =
+          !pendingNav &&
           this.preservedDraft &&
           this.preservedDraft.componentName === this.currentComponentName
             ? this.preservedDraft
@@ -1085,16 +1359,19 @@ class AnimationUI {
           ) {
             this.preservedDraft = null;
           }
-          const savedIndex = targetVariant
+          let ruleIndex = targetVariant
             ? (this.selectedTransitionsMap[targetVariant.name] ?? 0)
             : 0;
-          this.loadActiveRule(savedIndex);
+          if (pendingNav && targetVariant) {
+            const transitions = normalizeVariantTransitions(targetVariant);
+            ruleIndex = findMatchingTransitionIndex(transitions, pendingNav);
+            this.selectedTransitionsMap[targetVariant.name] = ruleIndex;
+            setGlobalActiveTransitions(this.selectedTransitionsMap);
+          }
+          this.loadActiveRule(ruleIndex);
         }
 
-        parent.postMessage(
-          { pluginMessage: { type: "prepare-animation" } },
-          "*",
-        );
+        this.postToPlugin({ type: "prepare-animation" });
         break;
       }
       case "preview-node-changed": {
@@ -1125,12 +1402,16 @@ class AnimationUI {
           reason: state.reason,
           name: typeof state.name === "string" ? state.name : undefined,
         };
+        this.lastTransitionSelectionValid = parsedState.valid;
         let customHint: string | undefined;
         if (!parsedState.valid) {
           this.stashDraftIfDirty();
           if (this.preservedDraft) {
             const baseHint = transitionSelectionHint(parsedState);
             customHint = `${baseHint} Unsaved draft for "${this.preservedDraft.componentName}" is kept until you re-select it.`;
+          }
+          if (this.tabBar.getActive() === "transitions") {
+            this.transitionsIndexDrawer.requestScanIfNeeded();
           }
         }
         this.controlPanel.setTransitionSelection(parsedState, customHint);

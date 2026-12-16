@@ -114,49 +114,15 @@ describe("ControlPanel: Figma Motion controls", () => {
     });
   });
 
-  it("emits check-motion and clear-ambient-motion from their buttons", () => {
+  it("emits check-motion from the Check button", () => {
     const panel = makeControlPanel(false);
     const check = jest.fn();
-    const clear = jest.fn();
     panel.on("check-motion", check);
-    panel.on("clear-ambient-motion", clear);
 
     document.getElementById("check-motion-button")!.click();
-    document.getElementById("clear-ambient-button")!.click();
 
     expect(check).toHaveBeenCalledTimes(1);
-    expect(clear).toHaveBeenCalledTimes(1);
-  });
-
-  it("switches Clear selected off while nothing is selected on the canvas", () => {
-    const panel = makeControlPanel(false);
-    const clear = jest.fn();
-    panel.on("clear-ambient-motion", clear);
-    const button = document.getElementById(
-      "clear-ambient-button",
-    ) as HTMLButtonElement;
-
-    panel.setMotionSelectionCount(0);
-
-    expect(button.disabled).toBe(true);
-    expect(button.title).toContain("Select layers on the canvas first");
-    button.click();
-    expect(clear).not.toHaveBeenCalled();
-
-    panel.setMotionSelectionCount(2);
-
-    expect(button.disabled).toBe(false);
-    expect(button.title).toBe(
-      "Remove what was imported from the 2 selected layers and from the layers inside them",
-    );
-    button.click();
-    expect(clear).toHaveBeenCalledTimes(1);
-
-    panel.setMotionSelectionCount(1);
-
-    expect(button.title).toBe(
-      "Remove what was imported from the selected layer and from the layers inside it",
-    );
+    expect(document.getElementById("clear-ambient-button")).toBeNull();
   });
 });
 

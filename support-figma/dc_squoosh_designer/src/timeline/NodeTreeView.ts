@@ -16,6 +16,7 @@
 
 import { Node, Timeline } from "./types";
 import { EventEmitter } from "./EventEmitter";
+import { getPropertyMeta } from "../ui/properties/PropertyValueUI";
 
 export const SUPPORTED_CUSTOM_PROPERTIES: readonly string[] = [
   "x",
@@ -314,10 +315,15 @@ export class NodeTreeView {
     if (event.key === "Enter") {
       event.preventDefault();
       const typed = target.value.trim();
+      const typedLower = typed.toLowerCase();
       const chosen =
         this.activeDropdownOptions.includes(typed)
           ? typed
-          : this.activeDropdownOptions[this.activeDropdownIndex];
+          : this.activeDropdownOptions.find(
+              (p) =>
+                p.toLowerCase() === typedLower ||
+                getPropertyMeta(p).title.toLowerCase() === typedLower,
+            ) ?? this.activeDropdownOptions[this.activeDropdownIndex];
       if (chosen) {
         this.commitTimelineProperty(chosen);
       } else {
@@ -377,7 +383,11 @@ export class NodeTreeView {
     const query = filterText.trim().toLowerCase();
     const filtered =
       query && query !== "new property"
-        ? available.filter((p) => p.toLowerCase().includes(query))
+        ? available.filter(
+            (p) =>
+              p.toLowerCase().includes(query) ||
+              getPropertyMeta(p).title.toLowerCase().includes(query),
+          )
         : available;
 
     this.closePropertyDropdown();
@@ -395,12 +405,28 @@ export class NodeTreeView {
       menu.appendChild(empty);
     } else {
       filtered.forEach((prop, idx) => {
+        const meta = getPropertyMeta(prop);
         const item = document.createElement("div");
         item.className =
           "property-picker-option" + (idx === 0 ? " active" : "");
         item.dataset.property = prop;
         item.setAttribute("role", "option");
-        item.textContent = prop;
+        item.setAttribute("aria-selected", idx === 0 ? "true" : "false");
+        item.title = meta.title !== prop ? `${meta.title} (${prop})` : prop;
+        const iconWrap = document.createElement("span");
+        iconWrap.className = "property-picker-icon-wrap";
+        iconWrap.innerHTML = getPropertyIconSvg(prop);
+        item.appendChild(iconWrap);
+        const label = document.createElement("span");
+        label.className = "property-picker-label";
+        label.textContent = meta.title;
+        item.appendChild(label);
+        if (meta.title.toLowerCase() !== prop.toLowerCase()) {
+          const key = document.createElement("span");
+          key.className = "property-picker-key";
+          key.textContent = prop;
+          item.appendChild(key);
+        }
         item.addEventListener("mousedown", (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -416,18 +442,22 @@ export class NodeTreeView {
 
     document.body.appendChild(menu);
     const rect = input.getBoundingClientRect();
-    const menuWidth = Math.max(rect.width, 168);
-    const maxHeight = 200;
+    const menuWidth = Math.max(rect.width, 224);
+    const maxHeight = 236;
     const spaceBelow = window.innerHeight - rect.bottom - 8;
     const openUpward = spaceBelow < 120 && rect.top > spaceBelow;
+    const clampedLeft = Math.max(
+      4,
+      Math.min(rect.left, window.innerWidth - menuWidth - 8),
+    );
 
-    menu.style.left = `${Math.max(4, rect.left)}px`;
+    menu.style.left = `${clampedLeft}px`;
     menu.style.width = `${menuWidth}px`;
     if (openUpward) {
-      menu.style.bottom = `${window.innerHeight - rect.top + 2}px`;
+      menu.style.bottom = `${window.innerHeight - rect.top + 4}px`;
       menu.style.maxHeight = `${Math.min(maxHeight, rect.top - 8)}px`;
     } else {
-      menu.style.top = `${rect.bottom + 2}px`;
+      menu.style.top = `${rect.bottom + 4}px`;
       menu.style.maxHeight = `${Math.min(maxHeight, Math.max(80, spaceBelow))}px`;
     }
 
@@ -442,6 +472,7 @@ export class NodeTreeView {
     items.forEach((item, idx) => {
       const isActive = idx === this.activeDropdownIndex;
       item.classList.toggle("active", isActive);
+      item.setAttribute("aria-selected", isActive ? "true" : "false");
       if (isActive && typeof item.scrollIntoView === "function") {
         item.scrollIntoView({ block: "nearest" });
       }

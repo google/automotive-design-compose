@@ -43,7 +43,7 @@ export class SimpleTestRunner {
     this.tests.push({ name, fn });
   }
 
-  async run() {
+  async run(): Promise<{ passed: number; failed: number; results: TestResult[] }> {
     this.results = [];
     this.clearLog();
     this.log('Running tests...', 'info');
@@ -52,18 +52,19 @@ export class SimpleTestRunner {
       try {
         await test.fn();
         this.results.push({ name: test.name, status: 'passed' });
-        this.log(`✅ ${test.name}`, 'pass');
+        this.log(`✓ ${test.name}`, 'pass');
       } catch (e) {
         this.results.push({ name: test.name, status: 'failed', error: e as Error });
-        this.log(`❌ ${test.name}`, 'fail');
+        this.log(`✕ ${test.name}`, 'fail');
         console.error(e);
-        this.log(`   ${(e as Error).message}`, 'error-detail');
+        this.log(`${(e as Error).message}`, 'error-detail');
       }
     }
-    
+
     const passed = this.results.filter(r => r.status === 'passed').length;
     const failed = this.results.filter(r => r.status === 'failed').length;
     this.log(`Done. Passed: ${passed}, Failed: ${failed}`, failed > 0 ? 'fail' : 'pass');
+    return { passed, failed, results: [...this.results] };
   }
 
   expect(actual: unknown) {
@@ -102,19 +103,11 @@ export class SimpleTestRunner {
 
   private log(message: string, type: 'info' | 'pass' | 'fail' | 'error-detail') {
     if (!this.logContainer) {
-        return;
+      return;
     }
     const div = document.createElement('div');
     div.textContent = message;
-    div.className = `test-log-${type}`;
-    div.style.fontFamily = 'monospace';
-    div.style.fontSize = '12px';
-    if (type === 'pass') div.style.color = 'green';
-    if (type === 'fail') div.style.color = 'red';
-    if (type === 'error-detail') {
-        div.style.color = 'red';
-        div.style.marginLeft = '20px';
-    }
+    div.className = `test-log-row test-log-${type}`;
     this.logContainer.appendChild(div);
   }
 

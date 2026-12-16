@@ -310,7 +310,7 @@
         display: grid;
         grid-template-columns:
           112px minmax(100px, 1.1fr) minmax(110px, 1.6fr)
-          52px 84px 72px;
+          52px 84px 88px;
         column-gap: 8px;
         align-items: center;
       }
@@ -1024,14 +1024,15 @@
         right: 12px;
         bottom: 12px;
         width: min(460px, calc(100vw - 24px));
-        max-height: 260px;
-        z-index: 980;
+        max-height: 280px;
+        z-index: 12000;
         display: none;
         flex-direction: column;
-        background: var(--figma-color-bg);
-        border: 1px solid var(--figma-color-border-strong, var(--figma-color-border));
-        border-radius: 8px;
-        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+        background: var(--dc-bg-card);
+        color: var(--dc-text);
+        border: 1px solid var(--dc-border-strong);
+        border-radius: 10px;
+        box-shadow: var(--dc-shadow-popover);
         overflow: hidden;
       }
       .test-runner-header {
@@ -1039,25 +1040,106 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        padding: 8px 10px;
-        background: var(--figma-color-bg-secondary);
-        border-bottom: 1px solid var(--figma-color-border);
+        padding: 9px 12px;
+        background: var(--dc-bg-surface);
+        border-bottom: 1px solid var(--dc-border);
         flex-shrink: 0;
       }
+      .test-runner-header-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
       .test-runner-title {
-        font-size: 11px;
+        font-size: 11.5px;
         font-weight: 600;
-        color: var(--figma-color-text);
+        color: var(--dc-text);
         margin: 0;
+        white-space: nowrap;
+      }
+      .test-runner-badge {
+        display: inline-flex;
+        align-items: center;
+        height: 18px;
+        padding: 0 7px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        border: 1px solid var(--dc-border);
+        background: var(--dc-bg-pill);
+        color: var(--dc-text-muted);
+      }
+      .test-runner-badge[data-status="pass"] {
+        background: rgba(20, 174, 92, 0.16);
+        border-color: rgba(20, 174, 92, 0.45);
+        color: var(--dc-success-text);
+      }
+      .test-runner-badge[data-status="fail"] {
+        background: rgba(242, 72, 34, 0.16);
+        border-color: rgba(242, 72, 34, 0.45);
+        color: var(--dc-danger-text);
+      }
+      #close-tests-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 24px;
+        padding: 0 9px;
+        border-radius: 6px;
+        border: 1px solid var(--dc-border);
+        background: transparent;
+        color: var(--dc-text-muted);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      #close-tests-button:hover {
+        background: var(--dc-bg-hover-strong);
+        border-color: var(--dc-border-strong);
+        color: var(--dc-text);
+      }
+      #close-tests-button:focus-visible {
+        outline: 2px solid var(--dc-blue);
+        outline-offset: 1px;
       }
       #test-logs {
-        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 8px 10px 14px;
         overflow-y: auto;
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
         font-size: 11px;
         line-height: 16px;
         flex: 1 1 auto;
         min-height: 0;
+      }
+      .test-log-row {
+        padding: 3px 6px;
+        border-radius: 5px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .test-log-info {
+        color: var(--dc-text-muted);
+      }
+      .test-log-pass {
+        color: var(--dc-success-text);
+      }
+      .test-log-fail {
+        color: var(--dc-danger-text);
+        background: rgba(242, 72, 34, 0.08);
+      }
+      .test-log-error-detail {
+        color: var(--dc-danger-text);
+        padding-left: 20px;
+        font-size: 10.5px;
+        opacity: 0.9;
       }
       /* Overflow menu for secondary and developer actions. */
       .more-menu-wrap {
@@ -1951,21 +2033,6 @@
       }
       .tab-bar .more-menu button:hover:not(:disabled) {
         background-color: var(--dc-bg-hover-strong);
-      }
-      .tab-bar .motion-more-btn {
-        width: 28px;
-        height: 28px;
-        padding: 0;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        background: transparent;
-        border-color: transparent;
-        color: var(--dc-text-muted);
-      }
-      .tab-bar .motion-more-btn:hover:not(:disabled) {
-        color: var(--dc-text);
-        background-color: var(--dc-bg-hover);
       }
       .motion-issues-wrap {
         position: relative;
@@ -3013,6 +3080,10 @@
         background-color: var(--dc-blue-tint);
         color: var(--dc-blue-text);
       }
+      #motion-view button.motion-filter[aria-pressed="true"] .motion-filter-count {
+        color: var(--dc-blue-text);
+        opacity: 0.85;
+      }
       .motion-search-wrap {
         position: relative;
         display: inline-flex;
@@ -3034,6 +3105,46 @@
         border-radius: 6px;
         height: 28px !important;
         width: 100%;
+        color: var(--dc-text);
+      }
+      #motion-search::placeholder {
+        color: var(--dc-text-muted);
+      }
+      #motion-search:hover:not(:focus) {
+        border-color: var(--dc-border-strong);
+      }
+      .motion-toolbar-meta {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .motion-autosave-hint {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+        border: 1px solid var(--dc-border);
+        background-color: var(--dc-bg-pill);
+        color: var(--dc-text-muted);
+        font-size: 10.5px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .motion-autosave-hint svg {
+        width: 11px;
+        height: 11px;
+        color: var(--dc-success-text);
+        flex-shrink: 0;
+      }
+      .motion-list-summary {
+        margin-left: 0;
+        font-size: 11px;
+        color: var(--dc-text-muted);
+        font-variant-numeric: tabular-nums;
       }
       .motion-help-btn {
         width: 22px;
@@ -3144,57 +3255,129 @@
         display: none;
       }
       .motion-list-toolbar {
-        padding: 10px 12px;
+        padding: 8px 12px;
         border-bottom: 1px solid var(--dc-border);
         background-color: var(--dc-bg-surface);
+      }
+      .motion-stale {
+        padding: 7px 12px;
+        color: var(--dc-unsaved-text);
+        background-color: var(--dc-unsaved-bg);
+        border-bottom: 1px solid var(--dc-unsaved-border);
+      }
+      #motion-view .motion-stale button {
+        height: 24px;
+        padding: 0 10px;
+        background-color: var(--dc-bg-surface);
+        border-color: var(--dc-border-strong);
+        color: var(--dc-text);
+        border-radius: 6px;
       }
       .motion-list {
         padding: 0 12px 24px;
         background-color: var(--dc-bg-base);
       }
+      .motion-list-message {
+        max-width: 420px;
+        margin: 40px auto;
+        padding: 20px 24px;
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--dc-text-muted);
+        background-color: var(--dc-bg-card);
+        border: 1px solid var(--dc-border);
+        border-radius: 10px;
+      }
+      .motion-list-note {
+        color: var(--dc-text-muted);
+      }
+      .motion-page {
+        margin: 14px 2px 2px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--dc-text-muted);
+      }
       .motion-list-head,
       .motion-row {
         grid-template-columns:
-          20px minmax(140px, 1.3fr) minmax(120px, 1.8fr)
-          50px 98px 28px;
+          20px minmax(120px, 1.3fr) minmax(110px, 1.8fr)
+          52px 92px 88px;
         column-gap: 10px;
       }
       .motion-list-head {
         background-color: var(--dc-bg-base);
         border-bottom-color: var(--dc-border);
-        padding: 10px 12px 6px;
+        padding: 10px 14px 6px;
+        letter-spacing: 0.05em;
         color: var(--dc-text-muted);
       }
       .motion-group {
         background-color: var(--dc-bg-card);
         border: 1px solid var(--dc-border);
-        border-radius: 8px;
+        border-radius: 10px;
         margin-top: 10px;
       }
       .motion-group-header {
         background-color: transparent;
-        padding: 9px 12px;
+        padding: 10px 14px;
         gap: 6px;
+      }
+      .motion-group-name {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--dc-text);
       }
       .motion-group-kind {
         background-color: var(--dc-bg-hover);
         border: none;
         padding: 1px 6px;
-        border-radius: 4px;
+        border-radius: 5px;
+        font-weight: 500;
         color: var(--dc-text-muted);
+      }
+      .motion-group-rows,
+      .motion-group-count {
+        color: var(--dc-text-muted);
+      }
+      .motion-group-count[data-over="true"] {
+        color: var(--dc-danger-text);
       }
       .motion-group-count::before {
         content: "·";
         margin-right: 6px;
         opacity: 0.55;
       }
+      .motion-group-note {
+        color: var(--dc-text-muted);
+        border-top-color: var(--dc-border);
+        padding: 8px 14px;
+      }
       .motion-row {
         min-height: 40px;
-        padding: 6px 12px;
+        padding: 6px 14px;
         border-top-color: var(--dc-border);
       }
       .motion-row:hover {
         background-color: var(--dc-bg-subtle);
+      }
+      .motion-row[data-selected="true"] {
+        background-color: var(--dc-blue-tint);
+        box-shadow: inset 3px 0 0 var(--dc-blue);
+      }
+      .motion-row[data-status="ok"] .motion-row-status {
+        color: var(--dc-success-text);
+      }
+      .motion-row[data-status="stale"] .motion-row-status,
+      .motion-row[data-status="issue"] .motion-row-status {
+        color: var(--dc-warning-text);
+      }
+      .motion-row[data-status="dropped"] .motion-row-status {
+        color: var(--dc-danger-text);
+      }
+      .motion-row[data-status="not_exported"] .motion-row-status {
+        color: var(--dc-text-muted);
       }
       .motion-row-status-label {
         position: absolute;
@@ -3211,6 +3394,29 @@
         border: 1px solid var(--dc-border);
         border-radius: 6px;
         color: var(--dc-text);
+        font-size: 11px;
+      }
+      .motion-repeat-select:hover:not(:disabled) {
+        border-color: var(--dc-border-strong);
+      }
+      .motion-row-actions {
+        justify-self: end;
+        align-items: center;
+      }
+      #motion-view button.motion-row-reimport {
+        height: 24px;
+        padding: 0 8px;
+        font-size: 10.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        color: var(--dc-blue-text);
+        background-color: var(--dc-blue-tint);
+        border: 1px solid transparent;
+        border-radius: 6px;
+      }
+      #motion-view button.motion-row-reimport:hover:not(:disabled) {
+        color: var(--dc-blue-text-hover);
+        background-color: var(--dc-blue-tint-hover);
       }
       #motion-view button.motion-row-clear {
         width: 24px;
@@ -3218,7 +3424,7 @@
         padding: 0;
         justify-content: center;
         color: var(--dc-text-muted);
-        border-radius: 4px;
+        border-radius: 5px;
       }
       #motion-view .motion-row:hover button.motion-row-clear {
         border-color: transparent;
@@ -3227,17 +3433,34 @@
       #motion-view button.motion-row-clear:hover {
         background-color: var(--dc-bg-hover-strong);
       }
-      #motion-view .motion-row button.motion-row-clear[data-confirm="true"] {
+      #motion-view .motion-row button.motion-row-clear[data-confirm="true"],
+      #motion-view .motion-row:hover button.motion-row-clear[data-confirm="true"],
+      #motion-view .motion-row button.motion-row-clear[data-confirm="true"]:hover,
+      #motion-view .motion-row button.motion-row-clear[data-confirm="true"]:focus-visible {
         width: auto;
-        padding: 0 7px;
+        padding: 0 9px;
         font-size: 10.5px;
+        font-weight: 600;
+        white-space: nowrap;
+        color: #ffffff;
+        background-color: #d93818;
+        border-color: transparent;
+      }
+      #motion-view .motion-row button.motion-row-clear[data-confirm="true"]:hover {
+        background-color: #c22e12;
       }
       .motion-chip {
         background-color: var(--dc-bg-chip);
+        color: var(--dc-text);
         border: none;
-        border-radius: 4px;
+        border-radius: 5px;
         padding: 2px 7px;
         font-size: 10.5px;
+      }
+      .motion-chip-muted {
+        color: var(--dc-text-muted);
+        background: transparent;
+        border: 1px dashed var(--dc-border-strong);
       }
       .tab[aria-selected="true"]::after {
         bottom: -8px;
@@ -3246,12 +3469,13 @@
       .transitions-empty-state {
         flex: 1 1 0%;
         min-height: 0;
+        overflow-y: auto;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
         text-align: center;
-        padding: 32px 24px;
+        padding: 24px;
         background-color: var(--dc-bg-base);
       }
       .empty-state-illustration {
@@ -3279,7 +3503,8 @@
       #main-scroll-container,
       #editor,
       .motion-list,
-      .issues-panel-body {
+      .issues-panel-body,
+      #test-logs {
         scrollbar-width: thin;
         scrollbar-color: var(--dc-scrollbar) transparent;
       }
@@ -3288,7 +3513,8 @@
       #main-scroll-container::-webkit-scrollbar,
       #editor::-webkit-scrollbar,
       .motion-list::-webkit-scrollbar,
-      .issues-panel-body::-webkit-scrollbar {
+      .issues-panel-body::-webkit-scrollbar,
+      #test-logs::-webkit-scrollbar {
         width: 7px;
         height: 7px;
       }
@@ -3297,7 +3523,8 @@
       #main-scroll-container::-webkit-scrollbar-track,
       #editor::-webkit-scrollbar-track,
       .motion-list::-webkit-scrollbar-track,
-      .issues-panel-body::-webkit-scrollbar-track {
+      .issues-panel-body::-webkit-scrollbar-track,
+      #test-logs::-webkit-scrollbar-track {
         background: transparent;
       }
       .node-tree::-webkit-scrollbar-thumb,
@@ -3305,7 +3532,8 @@
       #main-scroll-container::-webkit-scrollbar-thumb,
       #editor::-webkit-scrollbar-thumb,
       .motion-list::-webkit-scrollbar-thumb,
-      .issues-panel-body::-webkit-scrollbar-thumb {
+      .issues-panel-body::-webkit-scrollbar-thumb,
+      #test-logs::-webkit-scrollbar-thumb {
         background-color: var(--dc-scrollbar);
         border-radius: 4px;
       }
@@ -3342,6 +3570,736 @@
         opacity: 0.45;
         pointer-events: none;
         user-select: none;
+      }
+
+      /* ===== All Transitions Index Trigger, Drawer & Empty-State Quick-Jump ===== */
+      .tab-bar-actions button.transitions-index-trigger {
+        height: 28px;
+        padding: 0 10px;
+        gap: 6px;
+        background-color: var(--dc-bg-surface);
+        border: 1px solid var(--dc-border);
+        color: var(--dc-text-soft);
+        font-size: 11.5px;
+        font-weight: 500;
+      }
+      .tab-bar-actions button.transitions-index-trigger:hover {
+        color: var(--dc-text);
+        border-color: var(--dc-border-strong);
+        background-color: var(--dc-bg-hover);
+      }
+      .tab-bar-actions button.transitions-index-trigger[aria-expanded="true"] {
+        color: var(--dc-text);
+        border-color: var(--dc-border-strong);
+        background-color: var(--dc-bg-hover-strong);
+      }
+      .transitions-index-trigger svg {
+        width: 13px;
+        height: 13px;
+        flex: 0 0 auto;
+        opacity: 0.85;
+      }
+      .ti-trigger-count {
+        min-width: 18px;
+        height: 16px;
+        padding: 0 5px;
+        border-radius: 8px;
+        background-color: var(--dc-bg-chip);
+        color: var(--dc-text-soft);
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 16px;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+      }
+      .ti-trigger-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background-color: var(--dc-unsaved-dot);
+        flex: 0 0 auto;
+      }
+
+      /* Backdrop & slide-over drawer */
+      .ti-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 900;
+        background-color: rgba(0, 0, 0, 0.42);
+      }
+      :root.figma-light .ti-backdrop,
+      body.figma-light .ti-backdrop {
+        background-color: rgba(0, 0, 0, 0.22);
+      }
+      @media (prefers-color-scheme: light) {
+        :root:not(.figma-dark) .ti-backdrop {
+          background-color: rgba(0, 0, 0, 0.22);
+        }
+      }
+      .ti-drawer {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 400px;
+        max-width: calc(100vw - 32px);
+        z-index: 901;
+        display: flex;
+        flex-direction: column;
+        background-color: var(--dc-bg-surface);
+        color: var(--dc-text);
+        border-left: 1px solid var(--dc-border);
+        box-shadow: var(--dc-shadow-popover);
+        overflow: hidden;
+      }
+      .ti-drawer-header {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 12px 10px 14px;
+        border-bottom: 1px solid var(--dc-border);
+        background-color: var(--dc-bg-surface);
+      }
+      .ti-drawer-heading {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+      .ti-drawer-title {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 18px;
+        color: var(--dc-text);
+        letter-spacing: -0.01em;
+      }
+      .ti-drawer-summary {
+        font-size: 11px;
+        line-height: 15px;
+        color: var(--dc-text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .ti-drawer-header-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex: 0 0 auto;
+      }
+      .ti-icon-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        margin: 0;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--dc-text-muted);
+        cursor: pointer;
+        font-family: inherit;
+      }
+      .ti-icon-btn:hover:not(:disabled) {
+        color: var(--dc-text);
+        background-color: var(--dc-bg-hover);
+      }
+      .ti-icon-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .ti-icon-btn:focus-visible,
+      .ti-filter-pill:focus-visible,
+      .ti-json-btn:focus-visible,
+      .ti-json-copy:focus-visible,
+      .ti-quick-item:focus-visible,
+      .ti-quick-view-all:focus-visible,
+      .ti-row:focus-visible,
+      #transitions-index-search:focus-visible {
+        outline: 2px solid var(--dc-blue);
+        outline-offset: -1px;
+      }
+      .ti-icon-btn svg {
+        width: 13px;
+        height: 13px;
+      }
+      @keyframes ti-spin {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .ti-icon-btn.is-spinning svg {
+        animation: ti-spin 0.9s linear infinite;
+      }
+
+      /* Search + filter toolbar */
+      .ti-drawer-toolbar {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--dc-border);
+        background-color: var(--dc-bg-base);
+      }
+      .ti-search-wrap {
+        position: relative;
+        flex: 1 1 0;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+      }
+      .ti-search-icon {
+        position: absolute;
+        left: 8px;
+        width: 13px;
+        height: 13px;
+        color: var(--dc-text-hint);
+        pointer-events: none;
+      }
+      #transitions-index-search {
+        flex: 1 1 0;
+        width: auto;
+        min-width: 0;
+        height: 26px;
+        margin: 0;
+        padding: 0 8px 0 26px;
+        border-radius: 6px;
+        border: 1px solid var(--dc-border);
+        background-color: var(--dc-bg-input);
+        color: var(--dc-text);
+        font-family: inherit;
+        font-size: 11px;
+      }
+      #transitions-index-search::placeholder {
+        color: var(--dc-text-hint);
+      }
+      .ti-filters {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        padding: 2px;
+        border-radius: 7px;
+        background-color: var(--dc-bg-pill);
+        border: 1px solid var(--dc-border);
+        gap: 2px;
+      }
+      .ti-filter-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 22px;
+        padding: 0 8px;
+        margin: 0;
+        border: none;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--dc-text-muted);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .ti-filter-pill:hover {
+        color: var(--dc-text);
+      }
+      .ti-filter-pill[aria-pressed="true"] {
+        background-color: var(--dc-bg-surface);
+        color: var(--dc-text);
+        font-weight: 600;
+        box-shadow: var(--dc-pill-shadow);
+      }
+      .ti-filter-count {
+        font-size: 10px;
+        font-variant-numeric: tabular-nums;
+        color: var(--dc-text-muted);
+      }
+
+      /* Stale & notice banners */
+      .ti-banner {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 12px;
+        font-size: 11px;
+        line-height: 15px;
+        border-bottom: 1px solid var(--dc-border);
+        background-color: var(--dc-unsaved-bg);
+        color: var(--dc-unsaved-text);
+      }
+      .ti-banner-notice {
+        background-color: var(--dc-bg-subcard);
+        color: var(--dc-text-muted);
+        justify-content: flex-start;
+      }
+      .ti-banner-btn {
+        flex: 0 0 auto;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 5px;
+        border: 1px solid var(--dc-unsaved-border);
+        background-color: var(--dc-bg-surface);
+        color: var(--dc-text);
+        font-family: inherit;
+        font-size: 10.5px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .ti-banner-btn:hover {
+        background-color: var(--dc-bg-hover);
+      }
+
+      /* Drawer body */
+      .ti-drawer-body {
+        flex: 1 1 0%;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 4px 12px 18px;
+        background-color: var(--dc-bg-base);
+        scrollbar-width: thin;
+        scrollbar-color: var(--dc-scrollbar) transparent;
+      }
+      .ti-drawer-body::-webkit-scrollbar,
+      .ti-quick-list::-webkit-scrollbar,
+      .ti-json-pre::-webkit-scrollbar {
+        width: 7px;
+        height: 7px;
+      }
+      .ti-drawer-body::-webkit-scrollbar-track,
+      .ti-quick-list::-webkit-scrollbar-track,
+      .ti-json-pre::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      .ti-drawer-body::-webkit-scrollbar-thumb,
+      .ti-quick-list::-webkit-scrollbar-thumb,
+      .ti-json-pre::-webkit-scrollbar-thumb {
+        background-color: var(--dc-scrollbar);
+        border-radius: 4px;
+      }
+      .ti-page-heading {
+        margin: 12px 2px 6px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--dc-text-hint);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ti-group {
+        margin-bottom: 8px;
+        border: 1px solid var(--dc-border);
+        border-radius: 8px;
+        background-color: var(--dc-bg-card);
+        overflow: hidden;
+      }
+      .ti-group-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 10px;
+        background-color: var(--dc-bg-subcard);
+        border-bottom: 1px solid var(--dc-border);
+      }
+      .ti-group-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        flex: 1 1 0;
+      }
+      .ti-group-icon-wrap,
+      .ti-quick-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 auto;
+        color: var(--dc-purple-text);
+      }
+      .ti-group-icon {
+        width: 13px;
+        height: 13px;
+      }
+      .ti-group-name {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--dc-text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ti-group-kind {
+        flex: 0 0 auto;
+        padding: 0 4px;
+        font-size: 9.5px;
+        line-height: 14px;
+        color: var(--dc-text-muted);
+        border: 1px solid var(--dc-border);
+        border-radius: 3px;
+      }
+      .ti-group-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+      }
+      .ti-group-count {
+        font-size: 10.5px;
+        color: var(--dc-text-muted);
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .ti-group-issue-badge,
+      .ti-quick-issue {
+        display: inline-flex;
+        align-items: center;
+        padding: 0 6px;
+        height: 16px;
+        border-radius: 8px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 14px;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+        color: var(--dc-unsaved-text);
+        background-color: var(--dc-unsaved-bg);
+        border: 1px solid var(--dc-unsaved-border);
+      }
+
+      /* Rule rows */
+      .ti-row {
+        padding: 7px 10px;
+        cursor: pointer;
+        border-top: 1px solid var(--dc-border-subtle);
+      }
+      .ti-group-header + .ti-row {
+        border-top: none;
+      }
+      .ti-row:hover {
+        background-color: var(--dc-bg-hover);
+      }
+      .ti-row-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .ti-row-route {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        flex: 1 1 0;
+        font-size: 11.5px;
+        line-height: 16px;
+      }
+      .ti-endpoint {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: var(--dc-text-soft);
+        font-weight: 500;
+      }
+      .ti-endpoint.is-wildcard {
+        color: var(--dc-text-muted);
+        font-weight: 400;
+      }
+      .ti-endpoint.is-target {
+        color: var(--dc-text);
+        font-weight: 500;
+      }
+      .ti-arrow {
+        flex: 0 0 auto;
+        color: var(--dc-text-hint);
+        font-size: 11px;
+      }
+      .ti-json-btn {
+        flex: 0 0 auto;
+        height: 20px;
+        padding: 0 6px;
+        margin: 0;
+        border-radius: 4px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--dc-text-hint);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 18px;
+        cursor: pointer;
+      }
+      .ti-row:hover .ti-json-btn,
+      .ti-json-btn[aria-expanded="true"] {
+        border-color: var(--dc-border);
+        color: var(--dc-text-soft);
+      }
+      .ti-json-btn:hover,
+      .ti-json-btn[aria-expanded="true"] {
+        background-color: var(--dc-bg-chip);
+        color: var(--dc-text);
+      }
+      .ti-row-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        margin-top: 3px;
+        font-size: 10.5px;
+        line-height: 15px;
+        color: var(--dc-text-muted);
+      }
+      .ti-meta-name {
+        color: var(--dc-text-soft);
+        font-weight: 500;
+        max-width: 140px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ti-meta-sep {
+        color: var(--dc-text-hint);
+      }
+      .ti-meta-timing {
+        font-variant-numeric: tabular-nums;
+      }
+      .ti-meta-chip {
+        margin-left: 2px;
+        padding: 0 5px;
+        border-radius: 4px;
+        font-size: 9.5px;
+        line-height: 15px;
+        background-color: var(--dc-bg-chip);
+        color: var(--dc-text-soft);
+        font-variant-numeric: tabular-nums;
+      }
+      .ti-row-issues {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 5px;
+      }
+      .ti-issue-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        font-size: 10px;
+        font-weight: 500;
+        line-height: 14px;
+      }
+      .ti-issue-chip.is-warning {
+        color: var(--dc-unsaved-text);
+        background-color: var(--dc-unsaved-bg);
+        border: 1px solid var(--dc-unsaved-border);
+      }
+      .ti-issue-chip.is-error {
+        color: var(--dc-danger-text);
+        background-color: var(--figma-color-bg-danger-tertiary, rgba(242, 72, 34, 0.14));
+        border: 1px solid rgba(242, 72, 34, 0.42);
+      }
+      .ti-issue-icon-wrap {
+        display: inline-flex;
+        align-items: center;
+        flex: 0 0 auto;
+      }
+      .ti-issue-icon {
+        width: 11px;
+        height: 11px;
+      }
+
+      /* Expandable raw JSON block */
+      .ti-json-wrap {
+        position: relative;
+        margin-top: 6px;
+        border-radius: 6px;
+        border: 1px solid var(--dc-border);
+        background-color: var(--dc-bg-input);
+        cursor: default;
+      }
+      .ti-json-copy {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        height: 20px;
+        padding: 0 7px;
+        margin: 0;
+        border-radius: 4px;
+        border: 1px solid var(--dc-border-strong);
+        background-color: var(--dc-bg-surface);
+        color: var(--dc-text-soft);
+        font-family: inherit;
+        font-size: 10px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .ti-json-copy:hover {
+        color: var(--dc-text);
+        background-color: var(--dc-bg-hover-strong);
+      }
+      .ti-json-pre {
+        margin: 0;
+        padding: 8px 52px 8px 9px;
+        max-height: 170px;
+        overflow: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10px;
+        line-height: 14px;
+        color: var(--dc-text-soft);
+        white-space: pre;
+        user-select: text;
+      }
+
+      /* Empty / loading / error states */
+      .ti-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 40px 20px;
+        gap: 10px;
+      }
+      .ti-state-text {
+        margin: 0;
+        font-size: 11.5px;
+        line-height: 17px;
+        color: var(--dc-text-muted);
+        max-width: 280px;
+      }
+      .ti-state-error {
+        color: var(--dc-danger-text);
+      }
+      .ti-state-btn {
+        height: 26px;
+        padding: 0 12px;
+        border-radius: 6px;
+        border: 1px solid var(--dc-border-strong);
+        background-color: var(--dc-bg-surface);
+        color: var(--dc-text);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .ti-state-btn:hover {
+        background-color: var(--dc-bg-hover);
+      }
+
+      /* Empty-state "In this file" quick-jump */
+      .ti-quickjump {
+        width: 100%;
+        max-width: 520px;
+        margin-top: 22px;
+        text-align: left;
+      }
+      .ti-quickjump-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 0 2px 6px;
+      }
+      .ti-quickjump-title {
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--dc-text-hint);
+      }
+      .ti-quick-view-all {
+        padding: 0;
+        margin: 0;
+        border: none;
+        background: transparent;
+        color: var(--dc-blue-text);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .ti-quick-view-all:hover {
+        color: var(--dc-blue-text-hover);
+        text-decoration: underline;
+      }
+      .ti-quick-list {
+        max-height: 190px;
+        overflow-y: auto;
+        border: 1px solid var(--dc-border);
+        border-radius: 8px;
+        background-color: var(--dc-bg-surface);
+        scrollbar-width: thin;
+        scrollbar-color: var(--dc-scrollbar) transparent;
+      }
+      .ti-quick-item {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 7px 11px;
+        margin: 0;
+        border: none;
+        border-top: 1px solid var(--dc-border-subtle);
+        background: transparent;
+        color: var(--dc-text);
+        font-family: inherit;
+        font-size: 11.5px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .ti-quick-item:first-child {
+        border-top: none;
+      }
+      .ti-quick-item:hover {
+        background-color: var(--dc-bg-hover);
+      }
+      .ti-quick-left {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+        flex: 1 1 0;
+      }
+      .ti-quick-name {
+        font-weight: 500;
+        color: var(--dc-text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ti-quick-page {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 10.5px;
+        color: var(--dc-text-hint);
+      }
+      .ti-quick-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+      }
+      .ti-quick-count {
+        font-size: 10.5px;
+        color: var(--dc-text-muted);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
       }
     </style>
   </head>
@@ -3386,6 +4344,22 @@
       </button>
 
       <div id="tab-bar-transitions-actions" class="tab-bar-actions save-actions-group" aria-label="Save changes">
+        <button
+          id="transitions-index-button"
+          type="button"
+          class="transitions-index-trigger"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          aria-controls="transitions-index-drawer"
+          title="Browse all transition rules in this file"
+        >
+          <svg viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M2 3.5h10M2 7h10M2 10.5h6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+          </svg>
+          <span>All rules</span>
+          <span id="transitions-index-count" class="ti-trigger-count" hidden>0</span>
+          <span id="transitions-index-issue-dot" class="ti-trigger-dot" aria-hidden="true" hidden></span>
+        </button>
         <span id="unsaved-indicator" class="unsaved-pill" role="status" hidden>
           <span class="unsaved-dot" aria-hidden="true"></span>
           Unsaved
@@ -3497,32 +4471,6 @@
         >
           Check
         </button>
-        <div class="more-menu-wrap">
-          <button
-            id="motion-more-button"
-            class="motion-more-btn"
-            aria-haspopup="menu"
-            aria-expanded="false"
-            aria-controls="motion-more-menu"
-            aria-label="More Motion actions"
-            title="More Motion actions"
-          >
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-              <circle cx="3" cy="7" r="1.2" fill="currentColor" />
-              <circle cx="7" cy="7" r="1.2" fill="currentColor" />
-              <circle cx="11" cy="7" r="1.2" fill="currentColor" />
-            </svg>
-          </button>
-          <div id="motion-more-menu" class="more-menu" role="menu" hidden>
-            <button
-              id="clear-ambient-button"
-              role="menuitem"
-              title="Remove what was imported from the layers selected on the canvas and from the layers inside them"
-            >
-              Clear selected
-            </button>
-          </div>
-        </div>
         <button
           id="import-motion-button"
           class="btn-primary"
@@ -3563,6 +4511,15 @@
         <button id="empty-switch-motion-button" type="button" class="empty-state-pill">
           Switch to Motion tab for ambient animations →
         </button>
+      </div>
+      <div id="transitions-empty-quickjump" class="ti-quickjump" hidden>
+        <div class="ti-quickjump-header">
+          <span class="ti-quickjump-title">In this file</span>
+          <button id="transitions-empty-view-all" type="button" class="ti-quick-view-all">
+            View all rules →
+          </button>
+        </div>
+        <div id="transitions-empty-quickjump-list" class="ti-quick-list" role="list"></div>
       </div>
     </div>
     <div id="transitions-workspace" hidden>
@@ -3657,13 +4614,6 @@
             </button>
             <div class="more-menu-divider" role="separator"></div>
             <button
-              id="ping-button"
-              role="menuitem"
-              title="Developer tool: ping the plugin main thread"
-            >
-              Ping Main Thread
-            </button>
-            <button
               id="run-tests-button"
               role="menuitem"
               title="Developer tool: run the plugin's UI tests"
@@ -3757,8 +4707,11 @@
     <div id="main-scroll-container">
     <div id="test-runner-container" role="dialog" aria-label="Plugin Test Results">
       <div class="test-runner-header">
-        <h4 class="test-runner-title">Plugin Test Results</h4>
-        <button id="close-tests-button" class="btn-quiet" title="Close test results">Close</button>
+        <div class="test-runner-header-left">
+          <h4 class="test-runner-title">Plugin Test Results</h4>
+          <span id="test-runner-badge" class="test-runner-badge" hidden></span>
+        </div>
+        <button id="close-tests-button" type="button" title="Close test results">Close</button>
       </div>
       <div id="test-logs"></div>
     </div>
@@ -4157,7 +5110,7 @@
               id="motion-filter-issues"
               class="motion-filter"
               aria-pressed="false"
-              title="Layers that need attention: not imported, out of date, over the limit or with another issue"
+              title="Layers that need attention: out of date, over the limit, or with another issue"
             >
               Issues <span class="motion-filter-count">0</span>
             </button>
@@ -4189,7 +5142,18 @@
             aria-label="About Motion layers"
             title="Animate layers in Figma's Motion panel. Import Motion copies them into DesignCompose without altering Figma. One row is one layer; Repeat applies to all its properties."
           >?</span>
-          <span id="motion-list-summary" class="motion-list-summary"></span>
+          <div class="motion-toolbar-meta">
+            <span
+              class="motion-autosave-hint"
+              title="Motion imports, repeat changes, and removals are saved directly to Figma shared plugin data."
+            >
+              <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="m2.3 6.2 2.4 2.4 5-5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              Changes save automatically
+            </span>
+            <span id="motion-list-summary" class="motion-list-summary"></span>
+          </div>
         </div>
         <p class="motion-list-hint">
           One row is one layer with one imported animation. Repeat applies to
@@ -4212,6 +5176,92 @@
         ></div>
       </div>
     </div>
+    <div id="transitions-index-backdrop" class="ti-backdrop" hidden></div>
+    <aside
+      id="transitions-index-drawer"
+      class="ti-drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="transitions-index-title"
+      hidden
+    >
+      <div class="ti-drawer-header">
+        <div class="ti-drawer-heading">
+          <h2 id="transitions-index-title" class="ti-drawer-title">All Transitions</h2>
+          <span id="transitions-index-summary" class="ti-drawer-summary"></span>
+        </div>
+        <div class="ti-drawer-header-actions">
+          <button
+            id="transitions-index-refresh"
+            type="button"
+            class="ti-icon-btn"
+            title="Refresh transition index"
+            aria-label="Refresh transition index"
+          >
+            <svg viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M11.6 7A4.6 4.6 0 1 1 9.8 3.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+              <path d="M10.1 1.4v2.3H7.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button
+            id="transitions-index-close"
+            type="button"
+            class="ti-icon-btn"
+            title="Close (Esc)"
+            aria-label="Close All Transitions drawer"
+          >
+            <svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              <path d="M2.6 1.5 6 4.9l3.4-3.4 1.1 1.1L7.1 6l3.4 3.4-1.1 1.1L6 7.1l-3.4 3.4-1.1-1.1L4.9 6 1.5 2.6l1.1-1.1Z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="ti-drawer-toolbar">
+        <div class="ti-search-wrap">
+          <svg class="ti-search-icon" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <circle cx="6.2" cy="6.2" r="4.2" stroke="currentColor" stroke-width="1.3" />
+            <path d="m9.4 9.4 2.8 2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+          </svg>
+          <input
+            type="search"
+            id="transitions-index-search"
+            placeholder="Filter rules, components, pages..."
+            aria-label="Filter transition rules"
+          />
+        </div>
+        <div class="ti-filters" role="group" aria-label="Filter rules">
+          <button
+            id="transitions-filter-all"
+            type="button"
+            class="ti-filter-pill"
+            aria-pressed="true"
+          >
+            All
+          </button>
+          <button
+            id="transitions-filter-issues"
+            type="button"
+            class="ti-filter-pill"
+            aria-pressed="false"
+          >
+            Issues <span id="transitions-filter-issues-count" class="ti-filter-count">0</span>
+          </button>
+        </div>
+      </div>
+      <div id="transitions-index-stale" class="ti-banner" role="status" hidden>
+        <span>Transitions changed. Refresh to update.</span>
+        <button id="transitions-index-stale-refresh" type="button" class="ti-banner-btn">
+          Refresh
+        </button>
+      </div>
+      <div id="transitions-index-notice" class="ti-banner ti-banner-notice" role="status" hidden></div>
+      <div
+        id="transitions-index-body"
+        class="ti-drawer-body"
+        role="region"
+        aria-label="Transition rules in this document"
+      ></div>
+    </aside>
     <div class="resize-handle" id="resizeHandle" tabindex="0"></div>
 
     <script src="ui.ts"></script>

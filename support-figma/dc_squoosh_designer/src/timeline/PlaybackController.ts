@@ -57,6 +57,7 @@ export class PlaybackController extends EventEmitter {
   private updateTimeout: number | null = null;
   private nextUpdateTime: number | null = null;
   private isFigmaProcessing: boolean = false;
+  private suppressPreviewUpdates: boolean = false;
 
   private animationData: AnimationData;
   private serializedVariants: SerializedNode[];
@@ -296,7 +297,20 @@ export class PlaybackController extends EventEmitter {
     return null;
   }
 
+  /** Temporarily suppresses outgoing `update-figma-preview` messages (e.g. during UI tests). */
+  public setSuppressPreviewUpdates(suppress: boolean) {
+    this.suppressPreviewUpdates = suppress;
+    if (suppress) {
+      if (this.updateTimeout !== null) {
+        clearTimeout(this.updateTimeout);
+        this.updateTimeout = null;
+      }
+      this.nextUpdateTime = null;
+    }
+  }
+
   private updatePreviewAtTime(time: number) {
+    if (this.suppressPreviewUpdates) return;
     if (this.throttleUpdates) {
       this.nextUpdateTime = time;
 

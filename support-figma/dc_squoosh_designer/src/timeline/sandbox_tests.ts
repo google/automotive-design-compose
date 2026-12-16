@@ -15,6 +15,12 @@
  */
 
 import { TestResult } from "../utils/SimpleTestRunner";
+import {
+  deserializeArc,
+  deserializeKeyframes,
+  serializeArc,
+  serializeKeyframes,
+} from "./serialization";
 
 export async function runSandboxTests(): Promise<TestResult[]> {
   const results: TestResult[] = [];
@@ -44,19 +50,43 @@ export async function runSandboxTests(): Promise<TestResult[]> {
     };
   }
 
-  await test("Create and remove rectangle", () => {
-    const rect = figma.createRectangle();
-    expect(rect).toBeTruthy();
-    expect(rect.type).toBe("RECTANGLE");
-    rect.remove();
-    expect(rect.removed).toBe(true);
+  // Strictly read-only checks so running tests never mutates the Figma document or undo stack.
+  await test("Figma sandbox API is readable", () => {
+    expect(typeof figma !== "undefined").toBe(true);
+    expect(typeof figma.apiVersion === "string" && figma.apiVersion.length > 0).toBe(true);
+    expect(typeof figma.editorType === "string" && figma.editorType.length > 0).toBe(true);
+    expect(figma.currentPage).toBeTruthy();
   });
 
-  await test("Set and read plugin data", () => {
-      const node = figma.createFrame();
-      node.setPluginData("test-key", "test-value");
-      expect(node.getPluginData("test-key")).toBe("test-value");
-      node.remove();
+  await test("Keyframe serialization round-trip", () => {
+    const encoded = serializeKeyframes(
+      [
+        { fraction: 0.25, value: 0.5, easing: "EaseInOut" },
+        { fraction: 0.75, value: 1, easing: "Linear" },
+      ],
+      "EaseOut",
+    );
+    const decoded = deserializeKeyframes(encoded);
+    expect(decoded.targetEasing).toBe("EaseOut");
+    expect(decoded.keyframes.length).toBe(2);
+    expect(decoded.keyframes[0].fraction).toBe(0.25);
+    expect(decoded.keyframes[0].value).toBe(0.5);
+    expect(decoded.keyframes[0].easing).toBe("EaseInOut");
+    expect(decoded.keyframes[1].fraction).toBe(0.75);
+    expect(decoded.keyframes[1].value).toBe(1);
+    expect(decoded.keyframes[1].easing).toBe("Linear");
+  });
+
+  await test("ArcData serialization round-trip", () => {
+    const encoded = serializeArc({
+      startingAngle: 0,
+      endingAngle: 3.14,
+      innerRadius: 0.5,
+    });
+    const decoded = deserializeArc(encoded);
+    expect(decoded.startingAngle).toBe(0);
+    expect(decoded.endingAngle).toBe(3.14);
+    expect(decoded.innerRadius).toBe(0.5);
   });
 
   return results;

@@ -66,7 +66,10 @@ import com.android.designcompose.toLayoutTransform
 import com.android.designcompose.utils.fixedHeight
 import com.android.designcompose.utils.fixedWidth
 import com.android.designcompose.utils.protoVersionsFontColor
+import com.google.protobuf.Empty
+import designcompose.definition.animation.Animationspec
 import designcompose.definition.animation.Animationspec.CustomTimeline
+import designcompose.definition.animation.repeatType
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -100,10 +103,21 @@ internal abstract class SquooshAnimatedItem(
     private val repeatCount: Int? = (itemTransition as? TimelineAwareTransition)?.repeatCount
     private val isLoopForever: Boolean =
         (itemTransition as? TimelineAwareTransition)?.isLoopForever ?: false
+    private val playbackDirection: Animationspec.PlaybackDirection? =
+        (itemTransition as? TimelineAwareTransition)?.playbackDirection
+    private val effectiveRepeatType: Animationspec.RepeatType? =
+        (itemTransition as? TimelineAwareTransition)?.repeatType
+            ?: when {
+                isLoopForever -> repeatType { loopForever = Empty.getDefaultInstance() }
+                repeatCount != null && repeatCount != 1 -> repeatType { repeat = repeatCount }
+                else -> null
+            }
     // The next animation frame value to pass to apply()
     var nextFrameValue: Float? = null
     // Linear normalized progress in [0, 1] for CustomTimeline evaluation
     var nextRawProgress: Float? = null
+    // Whether the current cycle sample is traversing in reverse (for HOLD/boundary handling)
+    var nextIsReverse: Boolean = false
 
     fun overrideInitialValue(initialValue: Float) {
         animation =
@@ -120,38 +134,43 @@ internal abstract class SquooshAnimatedItem(
         val myPlayTimeNanos = myPlayTimeNanos(playTimeNanos)
         if (myPlayTimeNanos >= 0L) {
             nextFrameValue = animation.getValueFromNanos(myPlayTimeNanos)
-            nextRawProgress = computeRawProgress(myPlayTimeNanos)
+            val (raw, isRev) = computeRawProgress(myPlayTimeNanos)
+            nextRawProgress = raw
+            nextIsReverse = isRev
         } else {
             nextFrameValue = animation.initialValue
-            nextRawProgress = animation.initialValue
+            if (singleIterationDurationNanos != null) {
+                val (boundary, isRev) = startBoundary(playbackDirection)
+                nextRawProgress = boundary
+                nextIsReverse = isRev
+            } else {
+                nextRawProgress = animation.initialValue
+                nextIsReverse = false
+            }
         }
     }
 
-    private fun computeRawProgress(myPlayTimeNanos: Long): Float {
+    private fun computeRawProgress(myPlayTimeNanos: Long): Pair<Float, Boolean> {
         val iterNanos = singleIterationDurationNanos
         if (iterNanos != null) {
-            if (iterNanos <= 0L) return 1f
-            if (isLoopForever) {
-                val cycleTime = myPlayTimeNanos % iterNanos
-                return (cycleTime.toDouble() / iterNanos.toDouble()).toFloat().coerceIn(0f, 1f)
-            }
-            val reps = repeatCount
-            if (reps != null && reps == 0) {
-                return 0f
-            }
-            if (reps != null && reps > 1) {
-                if (myPlayTimeNanos / iterNanos >= reps.toLong()) return 1f
-                val cycleTime = myPlayTimeNanos % iterNanos
-                return (cycleTime.toDouble() / iterNanos.toDouble()).toFloat().coerceIn(0f, 1f)
-            }
-            return (myPlayTimeNanos.toDouble() / iterNanos.toDouble()).toFloat().coerceIn(0f, 1f)
+            val sample =
+                sampleTimelineClockNanos(
+                    durationNanos = iterNanos,
+                    delayNanos = 0L,
+                    repeatType = effectiveRepeatType,
+                    direction = playbackDirection,
+                    elapsedNanos = myPlayTimeNanos,
+                )
+            return Pair(sample.fraction, sample.isReverse)
         }
         val totalNanos = animation.durationNanos
-        return if (totalNanos > 0L && totalNanos != Long.MAX_VALUE) {
-            (myPlayTimeNanos.toDouble() / totalNanos.toDouble()).toFloat().coerceIn(0f, 1f)
-        } else {
-            1f
-        }
+        val raw =
+            if (totalNanos > 0L && totalNanos != Long.MAX_VALUE) {
+                (myPlayTimeNanos.toDouble() / totalNanos.toDouble()).toFloat().coerceIn(0f, 1f)
+            } else {
+                1f
+            }
+        return Pair(raw, false)
     }
 
     // Return true if this animated item has finished
@@ -184,9 +203,11 @@ internal abstract class SquooshAnimatedItem(
         }
     }
 
-    fun apply(value: Float) = apply(value, value)
+    fun apply(value: Float) = apply(value, value, nextIsReverse)
 
-    abstract fun apply(value: Float, rawProgress: Float)
+    fun apply(value: Float, rawProgress: Float) = apply(value, rawProgress, nextIsReverse)
+
+    abstract fun apply(value: Float, rawProgress: Float, isReverse: Boolean)
 }
 
 internal class SquooshAnimatedFadeIn(target: SquooshResolvedNode, transition: AnimationTransition) :
@@ -194,7 +215,7 @@ internal class SquooshAnimatedFadeIn(target: SquooshResolvedNode, transition: An
     private val targetOpacity: Float =
         target.style.nodeStyle.takeIf { it.hasOpacity() }?.opacity ?: 1f
 
-    override fun apply(value: Float, rawProgress: Float) {
+    override fun apply(value: Float, rawProgress: Float, isReverse: Boolean) {
         target.style = target.style.withNodeStyle { s -> s.opacity = value * targetOpacity }
     }
 }
@@ -206,7 +227,7 @@ internal class SquooshAnimatedFadeOut(
     private val targetOpacity: Float =
         target.style.nodeStyle.takeIf { it.hasOpacity() }?.opacity ?: 1f
 
-    override fun apply(value: Float, rawProgress: Float) {
+    override fun apply(value: Float, rawProgress: Float, isReverse: Boolean) {
         target.style =
             target.style.withNodeStyle { s -> s.opacity = (1.0f - value) * targetOpacity }
     }
@@ -221,7 +242,7 @@ internal class SquooshAnimatedScale(
 ) : SquooshAnimatedItem(target, transition) {
     private val fromDecomposed = from.style.nodeStyle.transformOrNull.decompose(1F)
 
-    override fun apply(value: Float, rawProgress: Float) {
+    override fun apply(value: Float, rawProgress: Float, isReverse: Boolean) {
         if (from.computedLayout == null || to.computedLayout == null) return
         val fromLayout = from.computedLayout!!
         val toLayout = to.computedLayout!!
@@ -287,14 +308,20 @@ internal class SquooshAnimatedLayout(
         return types
     }
 
-    private fun doOpacityTween(value: Float, iv: Float, rawProgress: Float) {
+    private fun doOpacityTween(value: Float, iv: Float, rawProgress: Float, isReverse: Boolean) {
         if (tweenTypes and TWEEN_OPACITY != 0) {
             val fromOpacity = from.style.nodeStyle.takeIf { it.hasOpacity() }?.opacity ?: 1f
             val toOpacity = to.style.nodeStyle.takeIf { it.hasOpacity() }?.opacity ?: 1f
             val opTimeline = timelines[TimelineKeys.OPACITY]
             val interpOpacity =
                 if (opTimeline != null) {
-                    evaluateScalarTimeline(opTimeline, fromOpacity, toOpacity, rawProgress)
+                    evaluateScalarTimeline(
+                        opTimeline,
+                        fromOpacity,
+                        toOpacity,
+                        rawProgress,
+                        isReverse,
+                    )
                 } else {
                     toOpacity * value + fromOpacity * iv
                 }
@@ -302,7 +329,7 @@ internal class SquooshAnimatedLayout(
         }
     }
 
-    private fun doTransformTween(value: Float, iv: Float, rawProgress: Float) {
+    private fun doTransformTween(value: Float, iv: Float, rawProgress: Float, isReverse: Boolean) {
         if (tweenTypes and TWEEN_TRANSFORM != 0) {
             // Interpolate the decomposed matrix values, then construct a new matrix
             val targetDecomposed = fromDecomposed.interpolateTo(toDecomposed, value)
@@ -315,6 +342,7 @@ internal class SquooshAnimatedLayout(
                         toDecomposed.angle,
                         rawProgress,
                         shortestPath = fromDecomposed.isAngleWrapped && toDecomposed.isAngleWrapped,
+                        isReverse = isReverse,
                     )
                 targetDecomposed.isAngleWrapped = false
             }
@@ -338,11 +366,12 @@ internal class SquooshAnimatedLayout(
                 toHeight * value + fromHeight * iv,
                 fromLayout,
                 toLayout,
+                isReverse,
             )
         }
     }
 
-    private fun doLayoutTween(value: Float, iv: Float, rawProgress: Float) {
+    private fun doLayoutTween(value: Float, iv: Float, rawProgress: Float, isReverse: Boolean) {
         // Don't tween again if something already tweened layout
         if (tweenTypes and TWEEN_TRANSFORM == 0) {
             // When doing a layout animation, set overrideLayoutSize to true so that the rendering
@@ -358,6 +387,7 @@ internal class SquooshAnimatedLayout(
                 toLayout.height * value + fromLayout.height * iv,
                 fromLayout,
                 toLayout,
+                isReverse,
             )
         }
     }
@@ -369,6 +399,7 @@ internal class SquooshAnimatedLayout(
         defaultHeight: Float,
         fromLayout: Layout,
         toLayout: Layout,
+        isReverse: Boolean,
     ) {
         val xTl = timelines[TimelineKeys.X]
         val yTl = timelines[TimelineKeys.Y]
@@ -381,18 +412,31 @@ internal class SquooshAnimatedLayout(
         val iv = 1.0f - value
         val finalLeft =
             if (xTl != null)
-                evaluateScalarTimeline(xTl, fromLayout.left, toLayout.left, rawProgress)
+                evaluateScalarTimeline(xTl, fromLayout.left, toLayout.left, rawProgress, isReverse)
             else toLayout.left * value + fromLayout.left * iv
         val finalTop =
-            if (yTl != null) evaluateScalarTimeline(yTl, fromLayout.top, toLayout.top, rawProgress)
+            if (yTl != null)
+                evaluateScalarTimeline(yTl, fromLayout.top, toLayout.top, rawProgress, isReverse)
             else toLayout.top * value + fromLayout.top * iv
         val finalWidth =
             if (wTl != null)
-                evaluateScalarTimeline(wTl, fromLayout.width, toLayout.width, rawProgress)
+                evaluateScalarTimeline(
+                    wTl,
+                    fromLayout.width,
+                    toLayout.width,
+                    rawProgress,
+                    isReverse,
+                )
             else defaultWidth
         val finalHeight =
             if (hTl != null)
-                evaluateScalarTimeline(hTl, fromLayout.height, toLayout.height, rawProgress)
+                evaluateScalarTimeline(
+                    hTl,
+                    fromLayout.height,
+                    toLayout.height,
+                    rawProgress,
+                    isReverse,
+                )
             else defaultHeight
         target.overrideLayoutSize = true
         target.computedLayout = layout {
@@ -406,7 +450,7 @@ internal class SquooshAnimatedLayout(
         }
     }
 
-    override fun apply(value: Float, rawProgress: Float) {
+    override fun apply(value: Float, rawProgress: Float, isReverse: Boolean) {
         val iv = 1.0f - value
         if (from.computedLayout == null || to.computedLayout == null) {
             Log.e(
@@ -416,9 +460,9 @@ internal class SquooshAnimatedLayout(
             return
         }
 
-        doOpacityTween(value, iv, rawProgress)
-        doTransformTween(value, iv, rawProgress)
-        doLayoutTween(value, iv, rawProgress)
+        doOpacityTween(value, iv, rawProgress, isReverse)
+        doTransformTween(value, iv, rawProgress, isReverse)
+        doLayoutTween(value, iv, rawProgress, isReverse)
     }
 }
 
@@ -433,7 +477,7 @@ internal class SquooshAnimatedShape(
     private val fromParams = extractRectShapeParams(from, variableState)
     private val toParams = extractRectShapeParams(to, variableState)
 
-    override fun apply(value: Float, rawProgress: Float) {
+    override fun apply(value: Float, rawProgress: Float, isReverse: Boolean) {
         var shape = interpolateRectShape(from, to, value, variableState)
         val uniformTl = timelines[TimelineKeys.CORNER_RADIUS]
         val cornerKeys = TimelineKeys.CORNER_RADII_KEYS
@@ -448,6 +492,7 @@ internal class SquooshAnimatedShape(
                         fromParams.cornerRadii,
                         toParams.cornerRadii,
                         rawProgress,
+                        isReverse,
                     )
                 for (i in 0 until 4) radii[i] = evaluated[i]
             }
@@ -460,6 +505,7 @@ internal class SquooshAnimatedShape(
                             fromParams.cornerRadii[i],
                             toParams.cornerRadii[i],
                             rawProgress,
+                            isReverse,
                         )
                 }
             }
@@ -482,13 +528,19 @@ internal class SquooshAnimatedArc(
     private val sizeAnimates: Boolean = false,
     private val timelines: Map<String, CustomTimeline> = emptyMap(),
 ) : SquooshAnimatedItem(target, transition) {
-    override fun apply(value: Float, rawProgress: Float) {
+    override fun apply(value: Float, rawProgress: Float, isReverse: Boolean) {
         var interpolatedArc = interpolateArcShape(from, to, value, sizeChanged = sizeAnimates)
 
         val cornerTl = timelines[TimelineKeys.CORNER_RADIUS]
         if (cornerTl != null) {
             val evaluatedCorner =
-                evaluateScalarTimeline(cornerTl, from.cornerRadius, to.cornerRadius, rawProgress)
+                evaluateScalarTimeline(
+                    cornerTl,
+                    from.cornerRadius,
+                    to.cornerRadius,
+                    rawProgress,
+                    isReverse,
+                )
             if (abs(evaluatedCorner - interpolatedArc.cornerRadius) > FLOAT_EPSILON) {
                 interpolatedArc =
                     interpolatedArc.copy {
@@ -501,7 +553,8 @@ internal class SquooshAnimatedArc(
 
         val arcTl = timelines[TimelineKeys.ARC_DATA]
         if (arcTl != null) {
-            interpolatedArc = evaluateArcTimeline(arcTl, from, to, interpolatedArc, rawProgress)
+            interpolatedArc =
+                evaluateArcTimeline(arcTl, from, to, interpolatedArc, rawProgress, isReverse)
         }
 
         val viewDataValue =
@@ -544,6 +597,7 @@ internal class SquooshAnimatedStyle(
         prefix: String,
         value: Float,
         rawProgress: Float,
+        isReverse: Boolean,
     ): List<Background> {
         val hasLayerTimeline = timelines.keys.any { it.startsWith("$prefix.") }
         if (!hasLayerTimeline) {
@@ -579,7 +633,7 @@ internal class SquooshAnimatedStyle(
                     fBg?.let { effectiveBgOpacity(it) } ?: tBg?.let { effectiveBgOpacity(it) } ?: 1f
                 val toOp =
                     tBg?.let { effectiveBgOpacity(it) } ?: fBg?.let { effectiveBgOpacity(it) } ?: 1f
-                val interpColor = evaluateColorTimeline(solidTl, fc, tc, rawProgress)
+                val interpColor = evaluateColorTimeline(solidTl, fc, tc, rawProgress, isReverse)
                 out.add(
                     background {
                         solid = protoColorToColorOrVar(interpColor)
@@ -590,7 +644,15 @@ internal class SquooshAnimatedStyle(
             }
             if (gradTl != null) {
                 val gradBg =
-                    evaluateGradientTimeline(gradTl, fBg, tBg, rawProgress, value, variableState)
+                    evaluateGradientTimeline(
+                        gradTl,
+                        fBg,
+                        tBg,
+                        rawProgress,
+                        value,
+                        variableState,
+                        isReverse,
+                    )
                 if (gradBg != null) {
                     out.add(gradBg)
                     continue
@@ -611,6 +673,7 @@ internal class SquooshAnimatedStyle(
                             fBg?.takeIf { it.hasImage() }?.image?.transformOrNull,
                             tBg?.takeIf { it.hasImage() }?.image?.transformOrNull,
                             rawProgress,
+                            isReverse,
                         )
                     out.add(
                         baseBg.copy { image = baseBg.image.copy { transform = interpTransform } }
@@ -628,6 +691,7 @@ internal class SquooshAnimatedStyle(
         toShader: ShaderData?,
         base: ShaderData?,
         rawProgress: Float,
+        isReverse: Boolean,
     ): ShaderData? {
         if (base == null) return null
         val fbTl = timelines[TimelineKeys.SHADER_FALLBACK_COLOR]
@@ -641,7 +705,7 @@ internal class SquooshAnimatedStyle(
                 val tc =
                     toShader?.takeIf { it.hasShaderFallbackColor() }?.shaderFallbackColor
                         ?: com.android.designcompose.definition.element.color { a = 0 }
-                shaderFallbackColor = evaluateColorTimeline(fbTl, fc, tc, rawProgress)
+                shaderFallbackColor = evaluateColorTimeline(fbTl, fc, tc, rawProgress, isReverse)
             }
             for ((key, tl) in uniformTls) {
                 val uniformName = key.removePrefix(TimelineKeys.SHADER_UNIFORM_PREFIX)
@@ -658,7 +722,8 @@ internal class SquooshAnimatedStyle(
                             uniformName,
                             existing.copy {
                                 value = shaderUniformValue {
-                                    floatValue = evaluateScalarTimeline(tl, fv, tv, rawProgress)
+                                    floatValue =
+                                        evaluateScalarTimeline(tl, fv, tv, rawProgress, isReverse)
                                 }
                             },
                         )
@@ -673,7 +738,7 @@ internal class SquooshAnimatedStyle(
                             }
                         val fc = toProto(fVal?.floatColorValue ?: existing.value.floatColorValue)
                         val tc = toProto(tVal?.floatColorValue ?: existing.value.floatColorValue)
-                        val evaluated = evaluateColorTimeline(tl, fc, tc, rawProgress)
+                        val evaluated = evaluateColorTimeline(tl, fc, tc, rawProgress, isReverse)
                         shaderUniforms.put(
                             uniformName,
                             existing.copy {
@@ -700,6 +765,7 @@ internal class SquooshAnimatedStyle(
         base: Stroke?,
         value: Float,
         rawProgress: Float,
+        isReverse: Boolean,
     ): Stroke? {
         val strokeWeightTl = timelines[TimelineKeys.STROKE_WEIGHT]
         val strokeWeightsTl = timelines[TimelineKeys.STROKE_WEIGHTS]
@@ -721,11 +787,19 @@ internal class SquooshAnimatedStyle(
                     strokeWeightScalar(fWeight),
                     strokeWeightScalar(tWeight),
                     rawProgress,
+                    isReverse,
                 )
             weight = strokeWeight { uniform = w }
         }
         if (strokeWeightsTl != null) {
-            weight = evaluateStrokeWeightsTimeline(strokeWeightsTl, fWeight, tWeight, rawProgress)
+            weight =
+                evaluateStrokeWeightsTimeline(
+                    strokeWeightsTl,
+                    fWeight,
+                    tWeight,
+                    rawProgress,
+                    isReverse,
+                )
         }
         if (hasEdgeTl) {
             val cur = strokeWeightEdges(weight)
@@ -734,7 +808,7 @@ internal class SquooshAnimatedStyle(
             for (i in 0 until 4) {
                 val tl = timelines[edgeKeys[i]]
                 if (tl != null) {
-                    cur[i] = evaluateScalarTimeline(tl, fe[i], te[i], rawProgress)
+                    cur[i] = evaluateScalarTimeline(tl, fe[i], te[i], rawProgress, isReverse)
                 }
             }
             weight = strokeWeight {
@@ -754,6 +828,7 @@ internal class SquooshAnimatedStyle(
                     TimelineKeys.STROKES,
                     value,
                     rawProgress,
+                    isReverse,
                 )
             } else {
                 resolvedBase.strokesList
@@ -770,6 +845,7 @@ internal class SquooshAnimatedStyle(
         toMeter: MeterData?,
         value: Float,
         rawProgress: Float,
+        isReverse: Boolean,
     ): MeterData? {
         val baseMeter =
             when {
@@ -781,13 +857,20 @@ internal class SquooshAnimatedStyle(
             }
         val meterTl = timelines[TimelineKeys.METER_DATA]
         return if (meterTl != null && fromMeter != null && toMeter != null && baseMeter != null) {
-            evaluateMeterDataTimeline(meterTl, fromMeter, toMeter, baseMeter, rawProgress)
+            evaluateMeterDataTimeline(
+                meterTl,
+                fromMeter,
+                toMeter,
+                baseMeter,
+                rawProgress,
+                isReverse,
+            )
         } else {
             baseMeter
         }
     }
 
-    override fun apply(value: Float, rawProgress: Float) {
+    override fun apply(value: Float, rawProgress: Float, isReverse: Boolean) {
         if (
             !animateBackgrounds &&
                 !animateStroke &&
@@ -808,6 +891,7 @@ internal class SquooshAnimatedStyle(
                             TimelineKeys.FILLS,
                             value,
                             rawProgress,
+                            isReverse,
                         )
                     s.clearBackgrounds()
                     s.addAllBackgrounds(bgs)
@@ -818,7 +902,14 @@ internal class SquooshAnimatedStyle(
                     val tStroke = toNode.strokeOrNull
                     val baseStroke = interpolateStroke(fStroke, tStroke, value, variableState)
                     val interpStroke =
-                        applyStrokeTimelines(fStroke, tStroke, baseStroke, value, rawProgress)
+                        applyStrokeTimelines(
+                            fStroke,
+                            tStroke,
+                            baseStroke,
+                            value,
+                            rawProgress,
+                            isReverse,
+                        )
                     if (interpStroke != null) {
                         s.stroke = interpStroke
                     } else {
@@ -836,6 +927,7 @@ internal class SquooshAnimatedStyle(
                                 toNode.boxShadowsList,
                                 rawProgress,
                                 variableState,
+                                isReverse,
                             )
                         } else {
                             interpolateBoxShadows(
@@ -854,7 +946,7 @@ internal class SquooshAnimatedStyle(
                     val tShader = toNode.shaderDataOrNull
                     val baseShader = interpolateShaderDataOption(fShader, tShader, value)
                     val finalShader =
-                        applyShaderTimelines(fShader, tShader, baseShader, rawProgress)
+                        applyShaderTimelines(fShader, tShader, baseShader, rawProgress, isReverse)
                     if (finalShader != null) {
                         s.shaderData = finalShader
                     } else {
@@ -869,6 +961,7 @@ internal class SquooshAnimatedStyle(
                             toNode.meterDataOrNull,
                             value,
                             rawProgress,
+                            isReverse,
                         )
                     if (interpMeter != null) {
                         s.meterData = interpMeter
@@ -936,7 +1029,7 @@ internal class SquooshAnimatedTextStyle(
     private var lastLetterSpacing: Float? = null
     private var lastShadowKey: Int = 0
 
-    override fun apply(value: Float, rawProgress: Float) {
+    override fun apply(value: Float, rawProgress: Float, isReverse: Boolean) {
         val interpColorBg: Background? =
             if (animateColor) {
                 val colorTl = timelines[TimelineKeys.TEXT_COLOR]
@@ -952,7 +1045,7 @@ internal class SquooshAnimatedTextStyle(
                     background {
                         solid =
                             protoColorToColorOrVar(
-                                evaluateColorTimeline(colorTl, fc, tc, rawProgress)
+                                evaluateColorTimeline(colorTl, fc, tc, rawProgress, isReverse)
                             )
                         opacity = 1f
                     }
@@ -969,7 +1062,8 @@ internal class SquooshAnimatedTextStyle(
         val interpFontSize =
             if (animateFontSize) {
                 val tl = timelines[TimelineKeys.FONT_SIZE]
-                if (tl != null) evaluateScalarTimeline(tl, fromFontSize, toFontSize, rawProgress)
+                if (tl != null)
+                    evaluateScalarTimeline(tl, fromFontSize, toFontSize, rawProgress, isReverse)
                 else lerpFloat(fromFontSize, toFontSize, value)
             } else toFontSize
 
@@ -977,7 +1071,7 @@ internal class SquooshAnimatedTextStyle(
             if (animateFontWeight) {
                 val tl = timelines[TimelineKeys.FONT_WEIGHT]
                 if (tl != null)
-                    evaluateScalarTimeline(tl, fromFontWeight, toFontWeight, rawProgress)
+                    evaluateScalarTimeline(tl, fromFontWeight, toFontWeight, rawProgress, isReverse)
                 else lerpFloat(fromFontWeight, toFontWeight, value)
             } else toFontWeight
 
@@ -985,7 +1079,13 @@ internal class SquooshAnimatedTextStyle(
             if (animateLetterSpacing) {
                 val tl = timelines[TimelineKeys.LETTER_SPACING]
                 if (tl != null)
-                    evaluateScalarTimeline(tl, fromLetterSpacing, toLetterSpacing, rawProgress)
+                    evaluateScalarTimeline(
+                        tl,
+                        fromLetterSpacing,
+                        toLetterSpacing,
+                        rawProgress,
+                        isReverse,
+                    )
                 else lerpFloat(fromLetterSpacing, toLetterSpacing, value)
             } else toLetterSpacing
 
@@ -999,6 +1099,7 @@ internal class SquooshAnimatedTextStyle(
                         toTextShadow,
                         rawProgress,
                         variableState,
+                        isReverse,
                     )
                 else interpolateTextShadow(fromTextShadow, toTextShadow, value, variableState)
             } else toTextShadow
@@ -1077,6 +1178,7 @@ internal class SquooshAnimationControl(
             item.overrideInitialValue(initialValue)
             item.nextFrameValue = initialValue
             item.nextRawProgress = initialValue
+            item.nextIsReverse = false
         }
     }
 
@@ -1111,7 +1213,7 @@ internal class SquooshAnimationControl(
         for (item in items) {
             val nextValue = item.nextFrameValue ?: value
             val rawProgress = item.nextRawProgress ?: value
-            item.apply(nextValue, rawProgress)
+            item.apply(nextValue, rawProgress, item.nextIsReverse)
         }
     }
 
@@ -1314,8 +1416,11 @@ private fun mergeRecursive(
         when (resolvedNodeOverride) {
             is ResolvedNodeOverride.Instant -> emptyMap()
             is ResolvedNodeOverride.Animate ->
-                if (resolvedNodeOverride.timelines.isNotEmpty()) resolvedNodeOverride.timelines
-                else rootTimelines
+                when {
+                    resolvedNodeOverride.timelines.isEmpty() -> rootTimelines
+                    rootTimelines.isEmpty() -> resolvedNodeOverride.timelines
+                    else -> rootTimelines + resolvedNodeOverride.timelines
+                }
             null -> rootTimelines
         }
 
@@ -1328,8 +1433,26 @@ private fun mergeRecursive(
             resolvedNodeOverride is ResolvedNodeOverride.Instant ->
                 SmartAnimateTransition(snap(0), 0)
             resolvedNodeOverride is ResolvedNodeOverride.Animate -> {
-                if (resolvedNodeOverride.transition != null) {
-                    resolvedNodeOverride.transition
+                val overrideTx = resolvedNodeOverride.transition
+                if (overrideTx != null) {
+                    if (rootTimelines.isEmpty()) {
+                        overrideTx
+                    } else {
+                        // Preserve component-root timelines for descendants when an intermediate
+                        // node defines its own AnimationOverride (bare keys remain ignored on
+                        // descendants because recursive mergeRecursive calls pass
+                        // isTransitionRoot = false).
+                        TimelineAnimationTransition(
+                            transition = overrideTx.animationSpec(),
+                            delayMillis = overrideTx.delayMillis(),
+                            timelines = activeRootTimelines,
+                            singleIterationDurationNanos = overrideTx.singleIterationDurationNanos,
+                            repeatCount = overrideTx.repeatCount,
+                            isLoopForever = overrideTx.isLoopForever,
+                            repeatType = overrideTx.repeatType,
+                            playbackDirection = overrideTx.playbackDirection,
+                        )
+                    }
                 } else {
                     val parentTl = parentTransition as? TimelineAwareTransition
                     TimelineAnimationTransition(
@@ -1339,6 +1462,8 @@ private fun mergeRecursive(
                         singleIterationDurationNanos = parentTl?.singleIterationDurationNanos,
                         repeatCount = parentTl?.repeatCount,
                         isLoopForever = parentTl?.isLoopForever ?: false,
+                        repeatType = parentTl?.repeatType,
+                        playbackDirection = parentTl?.playbackDirection,
                     )
                 }
             }

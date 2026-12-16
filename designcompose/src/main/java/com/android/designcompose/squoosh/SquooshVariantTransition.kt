@@ -103,6 +103,11 @@ internal interface TimelineAwareTransition : AnimationTransition {
     val singleIterationDurationNanos: Long?
     val repeatCount: Int?
     val isLoopForever: Boolean
+    val repeatType: Animationspec.RepeatType?
+        get() = null
+
+    val playbackDirection: Animationspec.PlaybackDirection?
+        get() = null
 }
 
 internal class TimelineAnimationTransition(
@@ -112,6 +117,8 @@ internal class TimelineAnimationTransition(
     override val singleIterationDurationNanos: Long? = null,
     override val repeatCount: Int? = null,
     override val isLoopForever: Boolean = false,
+    override val repeatType: Animationspec.RepeatType? = null,
+    override val playbackDirection: Animationspec.PlaybackDirection? = null,
 ) : TimelineAwareTransition {
     override fun animationSpec(): AnimationSpec<Float> = transition
 
@@ -191,12 +198,15 @@ private data class SpecTiming(
     val totalDurationNanos: Long,
     val repeatCount: Int?,
     val isLoopForever: Boolean,
+    val repeatType: Animationspec.RepeatType? = null,
+    val playbackDirection: Animationspec.PlaybackDirection? = null,
 )
 
 private fun extractSpecTiming(spec: Animationspec.AnimationSpec): SpecTiming {
     val anim = if (spec.hasAnimation()) spec.animation else null
     val cycleDurationNanos: Long
     val repeat: Animationspec.RepeatType?
+    val direction: Animationspec.PlaybackDirection?
     when (anim?.typeCase) {
         Animationspec.Animations.TypeCase.SMOOTH -> {
             val smooth = anim.smooth
@@ -218,6 +228,7 @@ private fun extractSpecTiming(spec: Animationspec.AnimationSpec): SpecTiming {
                     0L
                 }
             repeat = if (smooth.hasRepeatType()) smooth.repeatType else null
+            direction = smooth.direction
         }
         Animationspec.Animations.TypeCase.KEY_FRAME -> {
             val kf = anim.keyFrame
@@ -226,6 +237,7 @@ private fun extractSpecTiming(spec: Animationspec.AnimationSpec): SpecTiming {
                     if (step.hasDuration()) step.duration.toNonNegativeNanos() else 0L
                 }
             repeat = if (kf.hasRepeatType()) kf.repeatType else null
+            direction = kf.direction
         }
         else -> {
             return SpecTiming(0L, 0L, repeatCount = 1, isLoopForever = false)
@@ -239,7 +251,14 @@ private fun extractSpecTiming(spec: Animationspec.AnimationSpec): SpecTiming {
                 repeat.unsignedRepeatCount().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             else -> 1
         }
-    return SpecTiming(cycleDurationNanos, totalDurationNanos, repeatCount, isInfinite)
+    return SpecTiming(
+        cycleDurationNanos = cycleDurationNanos,
+        totalDurationNanos = totalDurationNanos,
+        repeatCount = repeatCount,
+        isLoopForever = isInfinite,
+        repeatType = repeat,
+        playbackDirection = direction,
+    )
 }
 
 /**
@@ -392,6 +411,10 @@ internal class ProtoAnimationSpecTransition(
     override val repeatCount: Int? = timing.repeatCount
 
     override val isLoopForever: Boolean = timing.isLoopForever
+
+    override val repeatType: Animationspec.RepeatType? = timing.repeatType
+
+    override val playbackDirection: Animationspec.PlaybackDirection? = timing.playbackDirection
 
     override fun animationSpec(): AnimationSpec<Float> = compiledSpec
 

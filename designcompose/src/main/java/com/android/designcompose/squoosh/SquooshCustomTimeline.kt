@@ -207,6 +207,7 @@ internal fun evaluateCustomTimelineSegment(
     startValue: CustomKeyframeValue,
     endValue: CustomKeyframeValue,
     fraction: Float,
+    isReverse: Boolean = false,
 ): TimelineSegment {
     val keyframes = sortedKeyframes(timeline.keyframesList)
     if (fraction <= 0f) {
@@ -227,14 +228,21 @@ internal fun evaluateCustomTimelineSegment(
 
     if (keyframes.isNotEmpty()) {
         val first = keyframes.first()
-        if (fraction < first.fraction) {
+        val beforeFirst = if (isReverse) fraction <= first.fraction else fraction < first.fraction
+        if (beforeFirst) {
             kf2Fraction = first.fraction
             kf2Value = first.value
             easingProto = if (first.hasEasing()) first.easing else null
         } else {
             var found = false
             for (i in 0 until keyframes.size - 1) {
-                if (fraction >= keyframes[i].fraction && fraction < keyframes[i + 1].fraction) {
+                val inSegment =
+                    if (isReverse) {
+                        fraction > keyframes[i].fraction && fraction <= keyframes[i + 1].fraction
+                    } else {
+                        fraction >= keyframes[i].fraction && fraction < keyframes[i + 1].fraction
+                    }
+                if (inSegment) {
                     kf1Fraction = keyframes[i].fraction
                     kf1Value = keyframes[i].value
                     kf2Fraction = keyframes[i + 1].fraction
@@ -257,10 +265,13 @@ internal fun evaluateCustomTimelineSegment(
     }
 
     val duration = kf2Fraction - kf1Fraction
-    if (duration <= 1e-5f) return TimelineSegment(kf2Value, kf2Value, 1f)
+    if (duration <= 1e-5f) {
+        return if (isReverse) TimelineSegment(kf1Value, kf1Value, 0f)
+        else TimelineSegment(kf2Value, kf2Value, 1f)
+    }
 
     val localT = ((fraction - kf1Fraction) / duration).coerceIn(0f, 1f)
-    val easedT = ProtoEasingEvaluator.evaluate(easingProto, localT)
+    val easedT = ProtoEasingEvaluator.evaluate(easingProto, localT, isReverse)
     return TimelineSegment(kf1Value, kf2Value, easedT)
 }
 
@@ -269,6 +280,7 @@ internal fun evaluateScalarTimeline(
     from: Float,
     to: Float,
     rawProgress: Float,
+    isReverse: Boolean = false,
 ): Float {
     val seg =
         evaluateCustomTimelineSegment(
@@ -276,6 +288,7 @@ internal fun evaluateScalarTimeline(
             customKeyframeValue { scalar = from },
             customKeyframeValue { scalar = to },
             rawProgress,
+            isReverse,
         )
     return if (seg.start.hasScalar() && seg.end.hasScalar()) {
         lerpFloat(seg.start.scalar, seg.end.scalar, seg.t)
@@ -290,6 +303,7 @@ internal fun evaluateRotationTimeline(
     to: Float,
     rawProgress: Float,
     shortestPath: Boolean,
+    isReverse: Boolean = false,
 ): Float {
     val useShortest =
         shortestPath &&
@@ -300,6 +314,7 @@ internal fun evaluateRotationTimeline(
             customKeyframeValue { scalar = from },
             customKeyframeValue { scalar = to },
             rawProgress,
+            isReverse,
         )
     return if (seg.start.hasScalar() && seg.end.hasScalar()) {
         val a = seg.start.scalar
@@ -329,6 +344,7 @@ internal fun evaluateCornerRadiiTimeline(
     from: FloatArray,
     to: FloatArray,
     rawProgress: Float,
+    isReverse: Boolean = false,
 ): FloatArray {
     val startVal = customKeyframeValue {
         radii = cornerRadiiValue {
@@ -346,7 +362,7 @@ internal fun evaluateCornerRadiiTimeline(
             bottomLeft = to[3]
         }
     }
-    val seg = evaluateCustomTimelineSegment(timeline, startVal, endVal, rawProgress)
+    val seg = evaluateCustomTimelineSegment(timeline, startVal, endVal, rawProgress, isReverse)
     val a = keyframeToCornerRadii(seg.start)
     val b = keyframeToCornerRadii(seg.end)
     if (a != null && b != null) {
@@ -360,6 +376,7 @@ internal fun evaluateColorTimeline(
     from: Color,
     to: Color,
     rawProgress: Float,
+    isReverse: Boolean = false,
 ): Color {
     val seg =
         evaluateCustomTimelineSegment(
@@ -367,6 +384,7 @@ internal fun evaluateColorTimeline(
             customKeyframeValue { color = protoColorToRgbaValue(from) },
             customKeyframeValue { color = protoColorToRgbaValue(to) },
             rawProgress,
+            isReverse,
         )
     return if (seg.start.hasColor() && seg.end.hasColor()) {
         interpolateProtoColor(
@@ -467,10 +485,11 @@ internal fun evaluateGradientTimeline(
     rawProgress: Float,
     easedProgress: Float,
     variableState: VariableState,
+    isReverse: Boolean = false,
 ): Background? {
     val startKf = backgroundToGradientKeyframe(fromBg, toBg, variableState)
     val endKf = backgroundToGradientKeyframe(toBg, fromBg, variableState)
-    val seg = evaluateCustomTimelineSegment(timeline, startKf, endKf, rawProgress)
+    val seg = evaluateCustomTimelineSegment(timeline, startKf, endKf, rawProgress, isReverse)
     val rawStartStops =
         if (seg.start.hasGradient()) gradientValueToStops(seg.start.gradient) else null
     val rawEndStops = if (seg.end.hasGradient()) gradientValueToStops(seg.end.gradient) else null
@@ -503,6 +522,7 @@ internal fun evaluateImageTransformTimeline(
     from: AffineTransform?,
     to: AffineTransform?,
     rawProgress: Float,
+    isReverse: Boolean = false,
 ): AffineTransform {
     fun toVal(a: AffineTransform): CustomKeyframeValue = customKeyframeValue {
         transform = transform2DValue {
@@ -524,7 +544,7 @@ internal fun evaluateImageTransformTimeline(
     }
     val f = from ?: IDENTITY_AFFINE_TRANSFORM
     val t = to ?: IDENTITY_AFFINE_TRANSFORM
-    val seg = evaluateCustomTimelineSegment(timeline, toVal(f), toVal(t), rawProgress)
+    val seg = evaluateCustomTimelineSegment(timeline, toVal(f), toVal(t), rawProgress, isReverse)
     return if (seg.start.hasTransform() && seg.end.hasTransform()) {
         interpolateImageTransform(fromVal(seg.start.transform), fromVal(seg.end.transform), seg.t)
             ?: t
@@ -539,6 +559,7 @@ internal fun evaluateArcTimeline(
     toArc: ViewShape.VectorArc,
     baseArc: ViewShape.VectorArc,
     rawProgress: Float,
+    isReverse: Boolean = false,
 ): ViewShape.VectorArc {
     // VectorArc stores CCW degrees (ComputePaths negates start/sweep when drawing on Canvas),
     // while Figma/proto ArcDataValue stores CW radians. Negate at the boundary and align
@@ -551,7 +572,14 @@ internal fun evaluateArcTimeline(
             innerRadius = a.innerRadius
         }
     }
-    val seg = evaluateCustomTimelineSegment(timeline, arcToKf(fromArc), arcToKf(toArc), rawProgress)
+    val seg =
+        evaluateCustomTimelineSegment(
+            timeline,
+            arcToKf(fromArc),
+            arcToKf(toArc),
+            rawProgress,
+            isReverse,
+        )
     if (!seg.start.hasArc() || !seg.end.hasArc()) return baseArc
     val a1 = seg.start.arc
     val a2 = seg.end.arc
@@ -601,6 +629,7 @@ internal fun evaluateStrokeWeightsTimeline(
     from: StrokeWeight,
     to: StrokeWeight,
     rawProgress: Float,
+    isReverse: Boolean = false,
 ): StrokeWeight {
     fun toKf(w: StrokeWeight): CustomKeyframeValue {
         val e = strokeWeightEdges(w)
@@ -613,7 +642,7 @@ internal fun evaluateStrokeWeightsTimeline(
             }
         }
     }
-    val seg = evaluateCustomTimelineSegment(timeline, toKf(from), toKf(to), rawProgress)
+    val seg = evaluateCustomTimelineSegment(timeline, toKf(from), toKf(to), rawProgress, isReverse)
     val a = keyframeToStrokeWeights(seg.start)
     val b = keyframeToStrokeWeights(seg.end)
     if (a != null && b != null) {
@@ -635,6 +664,7 @@ internal fun evaluateBoxShadowListTimeline(
     to: List<BoxShadow>,
     rawProgress: Float,
     variableState: VariableState,
+    isReverse: Boolean = false,
 ): List<BoxShadow> {
     fun toKf(list: List<BoxShadow>): CustomKeyframeValue = customKeyframeValue {
         shadows = shadowListValue {
@@ -666,7 +696,7 @@ internal fun evaluateBoxShadowListTimeline(
             }
             if (sv.inset) boxShadow { inset = style } else boxShadow { outset = style }
         }
-    val seg = evaluateCustomTimelineSegment(timeline, toKf(from), toKf(to), rawProgress)
+    val seg = evaluateCustomTimelineSegment(timeline, toKf(from), toKf(to), rawProgress, isReverse)
     return if (seg.start.hasShadows() && seg.end.hasShadows()) {
         interpolateBoxShadows(
             fromKf(seg.start.shadows),
@@ -685,6 +715,7 @@ internal fun evaluateTextShadowTimeline(
     to: TextShadow?,
     rawProgress: Float,
     variableState: VariableState,
+    isReverse: Boolean = false,
 ): TextShadow? {
     val keyframes = sortedKeyframes(timeline.keyframesList)
     if (rawProgress <= 0f && from == null && keyframes.none { it.fraction <= 0f }) {
@@ -718,7 +749,14 @@ internal fun evaluateTextShadowTimeline(
         blurRadius = sv.blurRadius
         color = protoColorToColorOrVar(rgbaValueToProtoColor(sv.color))
     }
-    val seg = evaluateCustomTimelineSegment(timeline, toKf(from, to), toKf(to, from), rawProgress)
+    val seg =
+        evaluateCustomTimelineSegment(
+            timeline,
+            toKf(from, to),
+            toKf(to, from),
+            rawProgress,
+            isReverse,
+        )
     return if (seg.start.hasShadow() && seg.end.hasShadow()) {
         interpolateTextShadow(
             fromKf(seg.start.shadow),
@@ -737,6 +775,7 @@ internal fun evaluateMeterDataTimeline(
     to: MeterData,
     base: MeterData,
     rawProgress: Float,
+    isReverse: Boolean = false,
 ): MeterData {
     fun toKf(m: MeterData): CustomKeyframeValue = customKeyframeValue {
         meterData = meterDataValue {
@@ -766,7 +805,7 @@ internal fun evaluateMeterDataTimeline(
             }
         }
     }
-    val seg = evaluateCustomTimelineSegment(timeline, toKf(from), toKf(to), rawProgress)
+    val seg = evaluateCustomTimelineSegment(timeline, toKf(from), toKf(to), rawProgress, isReverse)
     if (!seg.start.hasMeterData() || !seg.end.hasMeterData()) return base
     val m1 = seg.start.meterData
     val m2 = seg.end.meterData

@@ -69,6 +69,7 @@ import com.android.designcompose.toLayoutTransform
 import com.google.common.truth.Truth.assertThat
 import com.google.protobuf.Duration
 import com.google.protobuf.Empty
+import designcompose.definition.animation.Animationspec
 import designcompose.definition.animation.animationMatrix
 import designcompose.definition.animation.animationOverride
 import designcompose.definition.animation.animationSpec
@@ -2066,5 +2067,364 @@ class SquooshInterpolatorsParityTest {
         val atZero = evaluateTextShadowTimeline(explicitZeroTl, null, ts, 0f, variableState)!!
         assertThat(atZero.blurRadius).isWithin(1e-4f).of(3f)
         assertThat(atZero.color.color.a).isEqualTo(255)
+    }
+
+    @Test
+    fun mergeRecursive_preservesRootTimelinesAcrossIntermediateNodeOverride() {
+        fun scalarAtMid(v: Float) = customTimeline {
+            keyframes.add(
+                customKeyframe {
+                    fraction = 0.5f
+                    value = customKeyframeValue { scalar = v }
+                }
+            )
+        }
+
+        val rootFrom =
+            makeContainerNode(
+                id = "root",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 0f } },
+            )
+        val cardFrom =
+            makeContainerNode(
+                id = "c-from",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 0f } },
+            )
+        cardFrom.view = cardFrom.view.toBuilder().setName("Card").build()
+        val badgeFrom =
+            makeContainerNode(
+                id = "b-from",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 0f } },
+            )
+        badgeFrom.view = badgeFrom.view.toBuilder().setName("Badge").build()
+        val dotFrom =
+            makeContainerNode(
+                id = "d-from",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 0f } },
+            )
+        dotFrom.view = dotFrom.view.toBuilder().setName("Dot").build()
+        val plainFrom =
+            makeContainerNode(
+                id = "p-from",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 0f } },
+            )
+        plainFrom.view = plainFrom.view.toBuilder().setName("Plain").build()
+        val timingCardFrom =
+            makeContainerNode(
+                id = "tc-from",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 0f } },
+            )
+        timingCardFrom.view = timingCardFrom.view.toBuilder().setName("TimingCard").build()
+        val timingChildFrom =
+            makeContainerNode(
+                id = "tch-from",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 0f } },
+            )
+        timingChildFrom.view = timingChildFrom.view.toBuilder().setName("TimingChild").build()
+
+        cardFrom.firstChild = badgeFrom
+        badgeFrom.nextSibling = dotFrom
+        dotFrom.nextSibling = plainFrom
+        timingCardFrom.firstChild = timingChildFrom
+        rootFrom.firstChild = cardFrom
+        cardFrom.nextSibling = timingCardFrom
+
+        val rootOverride = animationOverride {
+            custom = animationSpec {
+                customKeyframeData["opacity"] = scalarAtMid(0.2f)
+                customKeyframeData["Badge-opacity"] = scalarAtMid(0.85f)
+                customKeyframeData["Dot-opacity"] = scalarAtMid(0.75f)
+                customKeyframeData["TimingChild-opacity"] = scalarAtMid(0.92f)
+            }
+        }
+        val cardOverride = animationOverride {
+            custom = animationSpec {
+                animation = animations {
+                    smooth = smoothAnimation {
+                        duration = Duration.newBuilder().setNanos(200_000_000).build()
+                        easing = easing { linear = Empty.getDefaultInstance() }
+                    }
+                }
+                customKeyframeData["opacity"] = scalarAtMid(0.35f)
+                customKeyframeData["Dot-opacity"] = scalarAtMid(0.6f)
+            }
+        }
+        val timingOnlyOverride = animationOverride {
+            custom = animationSpec {
+                animation = animations {
+                    smooth = smoothAnimation {
+                        duration = Duration.newBuilder().setNanos(300_000_000).build()
+                        easing = easing { linear = Empty.getDefaultInstance() }
+                    }
+                }
+            }
+        }
+
+        val rootTo =
+            makeContainerNode(
+                id = "root",
+                shape = viewShape { rect = box {} },
+                style =
+                    viewStyle {
+                        nodeStyle = nodeStyle {
+                            opacity = 1f
+                            animationOverride = rootOverride
+                        }
+                    },
+            )
+        val cardTo =
+            makeContainerNode(
+                id = "c-to",
+                shape = viewShape { rect = box {} },
+                style =
+                    viewStyle {
+                        nodeStyle = nodeStyle {
+                            opacity = 1f
+                            animationOverride = cardOverride
+                        }
+                    },
+            )
+        cardTo.view = cardTo.view.toBuilder().setName("Card").build()
+        val badgeTo =
+            makeContainerNode(
+                id = "b-to",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 1f } },
+            )
+        badgeTo.view = badgeTo.view.toBuilder().setName("Badge").build()
+        val dotTo =
+            makeContainerNode(
+                id = "d-to",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 1f } },
+            )
+        dotTo.view = dotTo.view.toBuilder().setName("Dot").build()
+        val plainTo =
+            makeContainerNode(
+                id = "p-to",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 1f } },
+            )
+        plainTo.view = plainTo.view.toBuilder().setName("Plain").build()
+        val timingCardTo =
+            makeContainerNode(
+                id = "tc-to",
+                shape = viewShape { rect = box {} },
+                style =
+                    viewStyle {
+                        nodeStyle = nodeStyle {
+                            opacity = 1f
+                            animationOverride = timingOnlyOverride
+                        }
+                    },
+            )
+        timingCardTo.view = timingCardTo.view.toBuilder().setName("TimingCard").build()
+        val timingChildTo =
+            makeContainerNode(
+                id = "tch-to",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 1f } },
+            )
+        timingChildTo.view = timingChildTo.view.toBuilder().setName("TimingChild").build()
+
+        cardTo.firstChild = badgeTo
+        badgeTo.nextSibling = dotTo
+        dotTo.nextSibling = plainTo
+        timingCardTo.firstChild = timingChildTo
+        rootTo.firstChild = cardTo
+        cardTo.nextSibling = timingCardTo
+
+        val req =
+            SquooshAnimationRequest(
+                toNodeId = "root",
+                fromNodeId = "root",
+                animationId = 1,
+                interruptedId = null,
+                transition = DEFAULT_TRANSITION,
+                action = null,
+                variant = null,
+            )
+        val mergedRoot =
+            createMergedAnimationTree(
+                from = rootFrom,
+                to = rootTo,
+                requestedAnimations = hashMapOf("root" to req),
+                customVariantTransition = null,
+                variableState = variableState,
+            )
+        req.animationControl!!.apply(0.5f)
+
+        val mergedCard = mergedRoot.firstChild!!
+        val mergedBadge = mergedCard.firstChild!!
+        val mergedDot = mergedBadge.nextSibling!!
+        val mergedPlain = mergedDot.nextSibling!!
+        val mergedTimingCard = mergedCard.nextSibling!!
+        val mergedTimingChild = mergedTimingCard.firstChild!!
+
+        assertThat(mergedRoot.style.nodeStyle.opacity).isWithin(1e-4f).of(0.2f)
+        assertThat(mergedCard.style.nodeStyle.opacity).isWithin(1e-4f).of(0.35f)
+        // Grandchild preserves root timeline across intermediate Animate override.
+        assertThat(mergedBadge.style.nodeStyle.opacity).isWithin(1e-4f).of(0.85f)
+        // Intermediate override wins over root on matching child-targeted key.
+        assertThat(mergedDot.style.nodeStyle.opacity).isWithin(1e-4f).of(0.6f)
+        // Bare key from intermediate Card does NOT leak to Plain grandchild.
+        assertThat(mergedPlain.style.nodeStyle.opacity).isWithin(1e-4f).of(0.5f)
+        // Timing-only intermediate override (empty timelines) preserves root timeline.
+        assertThat(mergedTimingChild.style.nodeStyle.opacity).isWithin(1e-4f).of(0.92f)
+    }
+
+    @Test
+    fun customTimeline_syncsRawProgressAndHoldWithPlaybackDirection() {
+        val holdEasing = easing { hold = Empty.getDefaultInstance() }
+        val holdTimeline = customTimeline {
+            keyframes.add(
+                customKeyframe {
+                    fraction = 0.5f
+                    value = customKeyframeValue { scalar = 0.6f }
+                    easing = holdEasing
+                }
+            )
+            targetEasing = holdEasing
+        }
+        val fromNode =
+            makeContainerNode(
+                id = "dir-from",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 0f } },
+            )
+        val toNode =
+            makeContainerNode(
+                id = "dir-to",
+                shape = viewShape { rect = box {} },
+                style = viewStyle { nodeStyle = nodeStyle { opacity = 1f } },
+            )
+
+        // 1. REVERSE with 50ms initial delay and 100ms duration
+        val revOverride = animationOverride {
+            custom = animationSpec {
+                initialDelay = Duration.newBuilder().setNanos(50_000_000).build()
+                animation = animations {
+                    smooth = smoothAnimation {
+                        duration = Duration.newBuilder().setNanos(100_000_000).build()
+                        easing = easing { linear = Empty.getDefaultInstance() }
+                        direction = Animationspec.PlaybackDirection.PLAYBACK_DIRECTION_REVERSE
+                    }
+                }
+                customKeyframeData["opacity"] = holdTimeline
+            }
+        }
+        val resolvedRev =
+            VariantTransitionResolver.resolveNodeOverride(revOverride, "A", "B")
+                as ResolvedNodeOverride.Animate
+        val revTarget = makeContainerNode(id = "rev-to", shape = viewShape { rect = box {} })
+        val revAnim =
+            SquooshAnimatedLayout(
+                revTarget,
+                fromNode,
+                toNode,
+                resolvedRev.transition!!,
+                resolvedRev.timelines,
+            )
+
+        // During delay (25ms < 50ms): REVERSE starts at boundary (1.0, isReverse=true).
+        revAnim.updateValuesFromNanos(25_000_000L)
+        assertThat(revAnim.nextRawProgress).isWithin(1e-4f).of(1f)
+        assertThat(revAnim.nextIsReverse).isTrue()
+
+        // 25ms into active REVERSE -> fraction 0.75, isReverse=true -> HOLD keeps endValue 1.0f.
+        revAnim.updateValuesFromNanos(75_000_000L)
+        assertThat(revAnim.nextRawProgress).isWithin(1e-4f).of(0.75f)
+        assertThat(revAnim.nextIsReverse).isTrue()
+        revAnim.apply(revAnim.nextFrameValue!!, revAnim.nextRawProgress!!)
+        assertThat(revTarget.style.nodeStyle.opacity).isWithin(1e-4f).of(1f)
+
+        // 75ms into active REVERSE -> fraction 0.25, isReverse=true -> HOLD keeps 0.6f.
+        revAnim.updateValuesFromNanos(125_000_000L)
+        assertThat(revAnim.nextRawProgress).isWithin(1e-4f).of(0.25f)
+        assertThat(revAnim.nextIsReverse).isTrue()
+        revAnim.apply(revAnim.nextFrameValue!!, revAnim.nextRawProgress!!)
+        assertThat(revTarget.style.nodeStyle.opacity).isWithin(1e-4f).of(0.6f)
+
+        // Settled (200ms) -> 0.0f, isReverse=true.
+        revAnim.updateValuesFromNanos(200_000_000L)
+        assertThat(revAnim.nextRawProgress).isWithin(1e-4f).of(0f)
+        assertThat(revAnim.nextIsReverse).isTrue()
+        revAnim.apply(revAnim.nextFrameValue!!, revAnim.nextRawProgress!!)
+        assertThat(revTarget.style.nodeStyle.opacity).isWithin(1e-4f).of(0f)
+
+        // 2. ALTERNATE with repeat=2 and 100ms duration
+        val altOverride = animationOverride {
+            custom = animationSpec {
+                animation = animations {
+                    smooth = smoothAnimation {
+                        duration = Duration.newBuilder().setNanos(100_000_000).build()
+                        easing = easing { linear = Empty.getDefaultInstance() }
+                        repeatType = repeatType { repeat = 2 }
+                        direction = Animationspec.PlaybackDirection.PLAYBACK_DIRECTION_ALTERNATE
+                    }
+                }
+                customKeyframeData["opacity"] = holdTimeline
+            }
+        }
+        val resolvedAlt =
+            VariantTransitionResolver.resolveNodeOverride(altOverride, "A", "B")
+                as ResolvedNodeOverride.Animate
+        val altTarget = makeContainerNode(id = "alt-to", shape = viewShape { rect = box {} })
+        val altAnim =
+            SquooshAnimatedLayout(
+                altTarget,
+                fromNode,
+                toNode,
+                resolvedAlt.transition!!,
+                resolvedAlt.timelines,
+            )
+
+        // Cycle 0 forward at 25ms -> fraction 0.25, isReverse=false -> HOLD keeps 0.0f.
+        altAnim.updateValuesFromNanos(25_000_000L)
+        assertThat(altAnim.nextRawProgress).isWithin(1e-4f).of(0.25f)
+        assertThat(altAnim.nextIsReverse).isFalse()
+        altAnim.apply(altAnim.nextFrameValue!!, altAnim.nextRawProgress!!)
+        assertThat(altTarget.style.nodeStyle.opacity).isWithin(1e-4f).of(0f)
+
+        // Cycle 1 reverse at 175ms -> fraction 0.25, isReverse=true -> HOLD keeps 0.6f.
+        altAnim.updateValuesFromNanos(175_000_000L)
+        assertThat(altAnim.nextRawProgress).isWithin(1e-4f).of(0.25f)
+        assertThat(altAnim.nextIsReverse).isTrue()
+        altAnim.apply(altAnim.nextFrameValue!!, altAnim.nextRawProgress!!)
+        assertThat(altTarget.style.nodeStyle.opacity).isWithin(1e-4f).of(0.6f)
+
+        // Settled at 250ms (even repeat=2) -> returns to 0.0f, isReverse=true.
+        altAnim.updateValuesFromNanos(250_000_000L)
+        assertThat(altAnim.nextRawProgress).isWithin(1e-4f).of(0f)
+        assertThat(altAnim.nextIsReverse).isTrue()
+
+        // 3. Duplicate-fraction boundary matches forward [k0, k1) vs reverse (k0, k1].
+        val dupTl = customTimeline {
+            keyframes.add(
+                customKeyframe {
+                    fraction = 0.5f
+                    value = customKeyframeValue { scalar = 0.2f }
+                }
+            )
+            keyframes.add(
+                customKeyframe {
+                    fraction = 0.5f
+                    value = customKeyframeValue { scalar = 0.8f }
+                }
+            )
+        }
+        assertThat(evaluateScalarTimeline(dupTl, 0f, 1f, 0.5f, isReverse = false))
+            .isWithin(1e-4f)
+            .of(0.8f)
+        assertThat(evaluateScalarTimeline(dupTl, 0f, 1f, 0.5f, isReverse = true))
+            .isWithin(1e-4f)
+            .of(0.2f)
     }
 }

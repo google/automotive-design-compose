@@ -4301,6 +4301,239 @@
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
       }
+
+      /* ===== Embedded Preview Pane & Mode Toggle ===== */
+      .preview-mode-toggle {
+        display: inline-flex;
+        align-items: center;
+        height: 28px;
+        padding: 2px;
+        gap: 2px;
+        border-radius: 6px;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+        flex: 0 0 auto;
+      }
+      #controls .preview-mode-toggle button.preview-mode-btn {
+        height: 22px;
+        padding: 0 8px;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--dc-text-muted);
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1;
+      }
+      #controls .preview-mode-toggle button.preview-mode-btn:hover:not(:disabled) {
+        color: var(--dc-text);
+        background-color: var(--dc-bg-hover);
+      }
+      #controls .preview-mode-toggle button.preview-mode-btn.is-active {
+        background-color: var(--dc-blue-tint-active);
+        color: var(--dc-blue-text);
+        font-weight: 600;
+      }
+      #controls #select-preview-frame-button {
+        max-width: 128px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        display: inline-block;
+        line-height: 26px;
+      }
+      #embedded-preview-pane {
+        flex: 0 0 auto;
+        height: 185px;
+        min-height: 110px;
+        max-height: 50%;
+        display: flex;
+        flex-direction: column;
+        background-color: var(--dc-bg-base);
+        overflow: hidden;
+      }
+      .embedded-preview-header {
+        position: relative;
+        flex: 0 0 28px;
+        height: 28px;
+        padding: 0 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background-color: var(--dc-bg-surface);
+        border-bottom: 1px solid var(--dc-border);
+      }
+      .embedded-preview-header-left,
+      .embedded-preview-header-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .embedded-preview-title {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--dc-text);
+        white-space: nowrap;
+      }
+      .embedded-preview-status {
+        font-size: 10.5px;
+        font-variant-numeric: tabular-nums;
+        color: var(--dc-text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .embedded-preview-seg {
+        display: inline-flex;
+        align-items: center;
+        height: 20px;
+        padding: 1px;
+        gap: 1px;
+        border-radius: 5px;
+        background-color: var(--dc-bg-input);
+        border: 1px solid var(--dc-border);
+      }
+      #embedded-preview-pane button {
+        font-family: inherit;
+        cursor: pointer;
+        border: none;
+        background: transparent;
+        color: var(--dc-text-muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+      }
+      #embedded-preview-pane button:focus-visible {
+        outline: 2px solid var(--dc-blue);
+        outline-offset: -1px;
+      }
+      #embedded-preview-pane .embedded-preview-seg button {
+        height: 16px;
+        padding: 0 6px;
+        border-radius: 3px;
+        font-size: 10px;
+        font-weight: 500;
+      }
+      #embedded-preview-pane .embedded-preview-seg button:hover {
+        color: var(--dc-text);
+        background-color: var(--dc-bg-hover);
+      }
+      #embedded-preview-pane .embedded-preview-seg button.is-active {
+        background-color: var(--dc-blue-tint-active);
+        color: var(--dc-blue-text);
+        font-weight: 600;
+      }
+      #embedded-preview-pane .embedded-preview-icon-btn {
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        border-radius: 4px;
+        border: 1px solid transparent;
+      }
+      #embedded-preview-pane .embedded-preview-icon-btn:hover {
+        color: var(--dc-text);
+        background-color: var(--dc-bg-hover);
+        border-color: var(--dc-border);
+      }
+      .embedded-preview-progress {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 2px;
+        background-color: var(--dc-border);
+        overflow: hidden;
+        pointer-events: none;
+      }
+      .embedded-preview-progress-fill {
+        height: 100%;
+        width: 0%;
+        background-color: var(--dc-blue);
+        transition: width 0.08s linear;
+      }
+      .embedded-preview-stage {
+        flex: 1 1 0%;
+        min-height: 0;
+        display: flex;
+        overflow: hidden;
+        padding: 8px;
+      }
+      .embedded-preview-stage[data-scale="1x"] {
+        overflow: auto;
+      }
+      .embedded-preview-stage[data-backdrop="dark"] {
+        background-color: #141414;
+      }
+      .embedded-preview-stage[data-backdrop="light"] {
+        background-color: #f0f0f0;
+      }
+      .embedded-preview-stage[data-backdrop="grid"] {
+        background-color: #202020;
+        background-image:
+          linear-gradient(45deg, #2d2d2d 25%, transparent 25%),
+          linear-gradient(-45deg, #2d2d2d 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, #2d2d2d 75%),
+          linear-gradient(-45deg, transparent 75%, #2d2d2d 75%);
+        background-size: 16px 16px;
+        background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+      }
+      :root.figma-light .embedded-preview-stage[data-backdrop="grid"],
+      body.figma-light .embedded-preview-stage[data-backdrop="grid"] {
+        background-color: #f0f0f0;
+        background-image:
+          linear-gradient(45deg, #d8d8d8 25%, transparent 25%),
+          linear-gradient(-45deg, #d8d8d8 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, #d8d8d8 75%),
+          linear-gradient(-45deg, transparent 75%, #d8d8d8 75%);
+      }
+      .embedded-preview-canvas {
+        display: block;
+        margin: auto;
+        flex-shrink: 0;
+        border-radius: 2px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(128, 128, 128, 0.18);
+      }
+      .embedded-preview-stage[data-backdrop="light"] .embedded-preview-canvas {
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08);
+      }
+      .embedded-preview-empty {
+        margin: auto;
+        font-size: 11px;
+        color: #8e8e8e;
+        user-select: none;
+      }
+      .embedded-preview-stage[data-backdrop="light"] .embedded-preview-empty {
+        color: #5c5c5c;
+      }
+      .embedded-preview-stage[data-backdrop="grid"] .embedded-preview-empty {
+        color: var(--dc-text-muted);
+      }
+      #preview-resizer {
+        position: relative;
+        height: 6px;
+        cursor: ns-resize;
+        background-color: var(--dc-bg-surface);
+        border-top: 1px solid var(--dc-border);
+        border-bottom: 1px solid var(--dc-border);
+        flex-shrink: 0;
+      }
+      #preview-resizer::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 28px;
+        height: 2px;
+        border-radius: 1px;
+        background-color: var(--dc-border-strong);
+      }
+      #preview-resizer:hover {
+        background-color: var(--dc-bg-hover);
+      }
     </style>
   </head>
   <body>
@@ -4538,11 +4771,46 @@
           id="playhead-time-display"
           title="Current playhead time / total transition duration"
         ><span class="time-current">0.00s</span><span class="time-sep">/</span><span class="time-total">0.00s</span></span>
+        <div class="preview-mode-toggle" role="group" aria-label="Preview mode">
+          <button
+            id="preview-mode-embedded-button"
+            type="button"
+            class="preview-mode-btn is-active"
+            aria-pressed="true"
+            title="Render progressive preview frames inside this plugin window"
+          >
+            In-UI
+          </button>
+          <button
+            id="preview-mode-canvas-button"
+            type="button"
+            class="preview-mode-btn"
+            aria-pressed="false"
+            title="Render live preview directly onto a frame on the Figma canvas"
+          >
+            Canvas
+          </button>
+        </div>
         <button
           id="select-preview-frame-button"
           title="Choose which frame on the canvas renders the live transition preview"
+          hidden
         >
           Select Preview Frame
+        </button>
+        <button
+          id="center-preview-toolbar-button"
+          type="button"
+          class="toolbar-icon-btn"
+          aria-label="Center preview above plugin"
+          title="Center preview above plugin"
+          hidden
+        >
+          <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="10" height="6" rx="1.2" stroke="currentColor" stroke-width="1.2" />
+            <path d="M2 11.2h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.55" />
+            <circle cx="7" cy="5" r="1.1" fill="currentColor" />
+          </svg>
         </button>
         <label
           class="toolbar-check is-active"
@@ -4597,6 +4865,13 @@
               accept=".json,application/json"
               style="display: none;"
             />
+            <button
+              id="center-preview-menu-button"
+              role="menuitem"
+              title="Pan and zoom the Figma canvas so the preview sits centered above this plugin window"
+            >
+              Center preview above plugin
+            </button>
             <button
               id="clear-preview-button"
               role="menuitem"
@@ -4715,6 +4990,105 @@
       </div>
       <div id="test-logs"></div>
     </div>
+    <div id="embedded-preview-pane" aria-label="Embedded animation preview">
+      <div class="embedded-preview-header">
+        <div class="embedded-preview-header-left">
+          <span class="embedded-preview-title">Preview</span>
+          <span id="embedded-preview-status" class="embedded-preview-status" role="status"></span>
+        </div>
+        <div class="embedded-preview-header-right">
+          <div class="embedded-preview-seg" role="group" aria-label="Preview scale">
+            <button
+              id="preview-scale-fit-button"
+              type="button"
+              class="is-active"
+              aria-pressed="true"
+              title="Fit preview inside the pane"
+            >
+              Fit
+            </button>
+            <button
+              id="preview-scale-1x-button"
+              type="button"
+              aria-pressed="false"
+              title="Display preview at 1x native size"
+            >
+              1×
+            </button>
+          </div>
+          <div class="embedded-preview-seg" role="group" aria-label="Preview backdrop">
+            <button
+              id="preview-backdrop-dark-button"
+              type="button"
+              class="is-active"
+              aria-pressed="true"
+              title="Dark preview backdrop"
+            >
+              Dark
+            </button>
+            <button
+              id="preview-backdrop-light-button"
+              type="button"
+              aria-pressed="false"
+              title="Light preview backdrop"
+            >
+              Light
+            </button>
+            <button
+              id="preview-backdrop-grid-button"
+              type="button"
+              aria-pressed="false"
+              title="Checkerboard transparency backdrop"
+            >
+              Grid
+            </button>
+          </div>
+          <button
+            id="preview-rebake-button"
+            type="button"
+            class="embedded-preview-icon-btn"
+            aria-label="Re-bake preview frames"
+            title="Re-bake preview frames"
+          >
+            <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M11.6 7a4.6 4.6 0 1 1-1.2-3.1M11.6 2.5v2.2H9.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button
+            id="preview-center-button"
+            type="button"
+            class="embedded-preview-icon-btn"
+            aria-label="Center on canvas"
+            title="Center preview above plugin on canvas"
+          >
+            <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="10" height="6" rx="1.2" stroke="currentColor" stroke-width="1.2" />
+              <path d="M2 11.2h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.55" />
+              <circle cx="7" cy="5" r="1.1" fill="currentColor" />
+            </svg>
+          </button>
+          <button
+            id="preview-collapse-button"
+            type="button"
+            class="embedded-preview-icon-btn"
+            aria-label="Collapse preview pane"
+            title="Collapse preview pane (click In-UI to expand)"
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2.8 2.8 9.2 9.2M9.2 2.8 2.8 9.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+        <div id="embedded-preview-progress" class="embedded-preview-progress" hidden>
+          <div id="embedded-preview-progress-fill" class="embedded-preview-progress-fill"></div>
+        </div>
+      </div>
+      <div id="embedded-preview-stage" class="embedded-preview-stage" data-backdrop="dark" data-scale="fit">
+        <canvas id="embedded-preview-canvas" class="embedded-preview-canvas" hidden></canvas>
+        <span id="embedded-preview-empty" class="embedded-preview-empty">Waiting for frame…</span>
+      </div>
+    </div>
+    <div id="preview-resizer" role="separator" aria-orientation="horizontal" aria-label="Resize preview pane"></div>
     <div id="timeline-container" inert></div>
     <div id="timeline-resizer"></div>
     <div id="editor">

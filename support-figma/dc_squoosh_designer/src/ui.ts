@@ -48,6 +48,12 @@ import { TransitionsIndexDrawer } from "./ui/TransitionsIndexDrawer";
 import { attachEasingPopover } from "./ui/EasingPopover";
 import { TimelineManager } from "./ui/TimelineManager";
 import { ResizeManager } from "./ui/ResizeManager";
+import {
+  EmbeddedPreview,
+  PreviewFrameErrorMessage,
+  PreviewFrameRenderedMessage,
+  PreviewMode,
+} from "./ui/EmbeddedPreview";
 import { SimpleTestRunner } from "./utils/SimpleTestRunner";
 import { compareAndPrintChanges } from "./utils/debug_compare";
 import { registerUITests } from "./ui/ui_tests";
@@ -74,6 +80,7 @@ class AnimationUI {
   private motionTab: MotionTab;
   private transitionsIndexDrawer: TransitionsIndexDrawer;
   private resizeManager: ResizeManager;
+  private embeddedPreview: EmbeddedPreview;
 
   private timelineContainer: HTMLElement;
   private testRunner: SimpleTestRunner;
@@ -114,6 +121,7 @@ class AnimationUI {
   private lastTransitionSelectionValid: boolean = false;
   private isRunningTests = false;
   private lastUpdateMessage: Record<string, unknown> | null = null;
+  private activeSourceVariantId: string | null = null;
 
   constructor() {
     this.timelineContainer = document.getElementById("timeline-container")!;
@@ -177,6 +185,41 @@ class AnimationUI {
       document.getElementById("resizeHandle")!,
       document.getElementById("timeline-resizer")!,
       this.timelineContainer,
+      document.getElementById("embedded-preview-pane"),
+      document.getElementById("preview-resizer"),
+    );
+
+    this.embeddedPreview = new EmbeddedPreview({
+      postMessage: (message) =>
+        parent.postMessage({ pluginMessage: message }, "*"),
+      getContext: () => ({
+        hasComponent:
+          this.currentVariants.length > 0 &&
+          this.activeSourceVariantId !== null,
+        duration: this.playbackController.getTotalTime(),
+        sourceVariantId: this.activeSourceVariantId,
+      }),
+      computeNodesAtTime: (time) =>
+        this.playbackController.computeAnimatedNodesAtTime(time),
+      onModeChange: (mode: PreviewMode) => {
+        this.playbackController.setCanvasPreviewEnabled(mode === "canvas");
+        parent.postMessage(
+          { pluginMessage: { type: "set-preview-mode", mode } },
+          "*",
+        );
+        if (mode === "canvas" && this.currentVariants.length > 0) {
+          parent.postMessage(
+            { pluginMessage: { type: "prepare-animation" } },
+            "*",
+          );
+        }
+      },
+      onLayoutChange: () => {
+        this.resizeManager.reclampHeights();
+      },
+    });
+    this.playbackController.setCanvasPreviewEnabled(
+      this.embeddedPreview.getMode() === "canvas",
     );
 
     this.testRunner = new SimpleTestRunner("test-logs");
@@ -303,7 +346,16 @@ class AnimationUI {
         this.updateTimeDisplay(time, totalTime);
       }
       this.propertiesPanel.updateSectionPlayheadValue(time);
+      this.embeddedPreview.setTime(time, this.playbackController.isPlaying);
     });
+    this.playbackController.on("play", () => {
+      this.embeddedPreview.onPlayStarted();
+    });
+    document
+      .getElementById("tab-transitions")
+      ?.addEventListener("click", () => {
+        requestAnimationFrame(() => this.embeddedPreview.notifyVisible());
+      });
 
     // Global Events
     window.addEventListener("mouseup", () => {
@@ -696,6 +748,7 @@ class AnimationUI {
 
     this.activePairVariants = pairVariants;
     this.activePairSerialized = pairSerializedVariants;
+    this.activeSourceVariantId = fromSerialized.id || toSerialized.id || null;
     this.propertiesPanel.setCurrentVariants(pairVariants);
 
     this.playbackController.updateData({
@@ -709,6 +762,8 @@ class AnimationUI {
     const nextTime = preservePlayhead ? prevRatio * totalTime : 0;
     this.playbackController.seek(nextTime);
     this.updateTimeDisplay(nextTime, totalTime);
+    this.embeddedPreview.invalidate();
+    this.embeddedPreview.setTime(nextTime, false);
   }
 
   private requestTargetVariantSwitch(index: number) {
@@ -1012,6 +1067,11 @@ class AnimationUI {
       this.savedCustomKeyframes,
     );
     this.controlPanel.setTimelineDirty(timelineDirty);
+    this.embeddedPreview.invalidate();
+    this.embeddedPreview.setTime(
+      this.playbackController.currentTime,
+      this.playbackController.isPlaying,
+    );
   }
 
   private handleSave(settings: AnimationSettings) {
@@ -1181,6 +1241,16 @@ class AnimationUI {
   private handleMessage(event: MessageEvent) {
     const pluginMessage = event.data.pluginMessage;
     if (!pluginMessage) return;
+    if (
+      pluginMessage.type === "init" &&
+      (pluginMessage.previewMode === "embedded" ||
+        pluginMessage.previewMode === "canvas")
+    ) {
+      this.embeddedPreview.setMode(pluginMessage.previewMode, { silent: true });
+      this.playbackController.setCanvasPreviewEnabled(
+        pluginMessage.previewMode === "canvas",
+      );
+    }
     // The tabs and everything about Figma Motion.
     if (this.motionTab.handleMessage(pluginMessage)) return;
 
@@ -1210,6 +1280,18 @@ class AnimationUI {
         this.controlPanel.setSelectingPreview(false);
         break;
       }
+      case "preview-frame-rendered": {
+        this.embeddedPreview.handleFrameRendered(
+          pluginMessage as PreviewFrameRenderedMessage,
+        );
+        break;
+      }
+      case "preview-frame-error": {
+        this.embeddedPreview.handleFrameError(
+          pluginMessage as PreviewFrameErrorMessage,
+        );
+        break;
+      }
       case "clear-timeline": {
         this.stashDraftIfDirty();
         this.playbackController.pause();
@@ -1217,11 +1299,13 @@ class AnimationUI {
         this.currentVariants = [];
         this.activePairVariants = [];
         this.activePairSerialized = [];
+        this.activeSourceVariantId = null;
         this.currentFrameIndex = 0;
         // Do not destroy/recreate the editor, just clear its data to preserve references
         this.timelineManager.editor.setData({ nodes: [], duration: 1 });
         this.propertiesPanel.resetKeyframePropertiesPanel();
         this.updateTimeDisplay(0, 0);
+        this.embeddedPreview.invalidate();
         break;
       }
       case "clear": {
@@ -1232,7 +1316,9 @@ class AnimationUI {
         this.currentVariants = [];
         this.activePairVariants = [];
         this.activePairSerialized = [];
+        this.activeSourceVariantId = null;
         this.currentFrameIndex = 0;
+        this.embeddedPreview.invalidate();
         break;
       }
       case "transitions-index-loading": {
@@ -1371,7 +1457,9 @@ class AnimationUI {
           this.loadActiveRule(ruleIndex);
         }
 
-        this.postToPlugin({ type: "prepare-animation" });
+        if (this.embeddedPreview.getMode() === "canvas") {
+          this.postToPlugin({ type: "prepare-animation" });
+        }
         break;
       }
       case "preview-node-changed": {
@@ -1415,6 +1503,10 @@ class AnimationUI {
           }
         }
         this.controlPanel.setTransitionSelection(parsedState, customHint);
+        if (parsedState.valid) {
+          this.resizeManager.reclampHeights();
+          this.embeddedPreview.notifyVisible();
+        }
         break;
       }
     }

@@ -55,6 +55,16 @@ import {
   tagOriginalNodeId,
 } from "./plugin/preview";
 import {
+  centerNodeAbovePlugin,
+  disposeEmbeddedPreviewFrame,
+  invalidateEmbeddedPreviewStage,
+  isEmbeddedPreviewNode,
+  isPreviewMode,
+  PREVIEW_MODE_STORAGE_KEY,
+  PreviewMode,
+  renderEmbeddedFrame,
+} from "./plugin/embedded_preview";
+import {
   checkMotionStaleness,
   clearAmbientExport,
   extractMotionFromNodeTree,
@@ -158,6 +168,26 @@ let activeComponentSetId: string | null = null;
 let isSelectingPreviewFrame = false;
 const isUpdatingPreview = false;
 
+interface PendingEmbeddedRender {
+  requestId: number;
+  generation: number;
+  frameIndex: number;
+  time: number;
+  sourceVariantId: string;
+  nodes: AnimatedNode[];
+  maxDim: number;
+}
+
+let previewMode: PreviewMode = "embedded";
+let latestEmbeddedGeneration = 0;
+let embeddedSessionSeq = 0;
+let embeddedRenderInFlight = false;
+let pendingEmbeddedRender: PendingEmbeddedRender | null = null;
+
+function recordRemovedPreviewNode(id: string): void {
+  removedPreviewNodeIds.add(id);
+}
+
 /**
  * True for the plugin's own preview content: the preview frame and the clones of variant layers
  * that the plugin puts into it. Clones would otherwise be reported as Motion that was never
@@ -166,6 +196,7 @@ const isUpdatingPreview = false;
 function isPreviewContent(node: MotionCapableNode): boolean {
   if (animationNodeId !== null && node.id === animationNodeId) return true;
   const sceneNode = node as unknown as BaseNode;
+  if (isEmbeddedPreviewNode(sceneNode)) return true;
   return (
     "getPluginData" in sceneNode &&
     sceneNode.getPluginData("originalNodeId") !== ""
@@ -213,6 +244,9 @@ function postMotionInventory(
 /** Tells the Motion list which layers are selected on the canvas, so that it can mark them. */
 function postMotionSelection(): void {
   const selection = figma.currentPage.selection;
+  if (selection.some((selected) => isEmbeddedPreviewNode(selected))) {
+    return;
+  }
   figma.ui.postMessage({
     type: "motion-selection",
     count: selection.length,
@@ -688,6 +722,9 @@ async function importMotionEntryFromSelection(msg: {
   replaceExistingWildcard?: unknown;
 }): Promise<void> {
   const selection = figma.currentPage.selection;
+  if (selection.some((selected) => isEmbeddedPreviewNode(selected))) {
+    return;
+  }
   if (selection.length === 0) {
     const summary = "Select a component or a variant to import its Motion";
     figma.notify(summary);
@@ -756,7 +793,7 @@ async function prepareAndPopulatePreviewFrame(): Promise<void> {
 
   if (!componentSet && !singleComponent) {
     const selection = figma.currentPage.selection;
-    if (selection.length === 1 && selection[0].id !== animationNodeId) {
+    if (selection.length === 1 && selection[0].id !== animationNodeId && !isEmbeddedPreviewNode(selection[0])) {
       const res = await resolveComponentContext(selection[0]);
       componentSet = res.componentSet;
       singleComponent = res.singleComponent;
@@ -918,6 +955,9 @@ async function resolveActiveComponentForPersistence(): Promise<{
     }
   }
   const selection = figma.currentPage.selection;
+  if (selection.some((selected) => isEmbeddedPreviewNode(selected))) {
+    return { componentSet: null, singleComponent: null };
+  }
   if (selection.length === 1) {
     return resolveComponentContext(selection[0]);
   }
@@ -929,6 +969,9 @@ async function updateSelection() {
     const selection = figma.currentPage.selection;
     if (selection.length === 1) {
       const selected = selection[0];
+      if (isEmbeddedPreviewNode(selected)) {
+        return;
+      }
       if (
         selected.type === "COMPONENT_SET" ||
         (selected.parent && selected.parent.type === "COMPONENT_SET")
@@ -952,6 +995,9 @@ async function updateSelection() {
   }
 
   const selection = figma.currentPage.selection;
+  if (selection.some((selected) => isEmbeddedPreviewNode(selected))) {
+    return;
+  }
 
   // Report staleness status if any selected node's live Motion tracks diverged from squoosh_ambient.
   // Only the status line changes; the Motion issues panel keeps the result of the last check.
@@ -1135,6 +1181,7 @@ async function updateSelection() {
     );
   }
 
+  invalidateEmbeddedPreviewStage();
   figma.ui.postMessage({
     type: "update",
     componentName: componentName,
@@ -1173,6 +1220,20 @@ async function updateSelection() {
       console.error("Error getting the last shown tab:", err);
     }
 
+    try {
+      const savedPreviewMode = await figma.clientStorage.getAsync(
+        PREVIEW_MODE_STORAGE_KEY,
+      );
+      if (isPreviewMode(savedPreviewMode)) previewMode = savedPreviewMode;
+    } catch (err) {
+      console.error("Error getting preview mode:", err);
+    }
+
+    disposeEmbeddedPreviewFrame(recordRemovedPreviewNode);
+    figma.on("close", () => {
+      disposeEmbeddedPreviewFrame(recordRemovedPreviewNode);
+    });
+
     figma.showUI(__html__, {
       width: windowSize.width,
       height: windowSize.height,
@@ -1192,6 +1253,7 @@ async function updateSelection() {
           height: windowSize.height,
           persistenceEnabled: PERSIST_WINDOW_SIZE,
           activeTab,
+          previewMode,
         });
         const initialSelection = figma.currentPage.selection;
         if (initialSelection.length !== 1) {
@@ -1337,6 +1399,7 @@ async function updateSelection() {
 
       if (msg.type === "resize") {
         const { width, height } = clampWindowSize(msg.width, msg.height);
+        windowSize = { width, height };
         figma.ui.resize(width, height);
       }
 
@@ -1350,6 +1413,7 @@ async function updateSelection() {
       if (msg.type === "persist-size" && PERSIST_WINDOW_SIZE) {
         try {
           const clamped = clampWindowSize(msg.width, msg.height);
+          windowSize = clamped;
           figma.clientStorage.setAsync("windowSize", clamped);
         } catch (err) {
           console.error("Error saving window size:", err);
@@ -1461,12 +1525,161 @@ async function updateSelection() {
           figma.commitUndo();
         })();
       }
+      if (msg.type === "set-preview-mode" && isPreviewMode(msg.mode)) {
+        previewMode = msg.mode;
+        figma.clientStorage
+          .setAsync(PREVIEW_MODE_STORAGE_KEY, previewMode)
+          .catch((err) => console.error("Error saving preview mode:", err));
+        if (previewMode === "canvas") {
+          embeddedSessionSeq += 1;
+          pendingEmbeddedRender = null;
+          disposeEmbeddedPreviewFrame(recordRemovedPreviewNode);
+        }
+      }
+      if (msg.type === "render-preview-frame") {
+        if (previewMode !== "embedded") return;
+        const generation =
+          typeof msg.generation === "number" ? msg.generation : -1;
+        if (generation < latestEmbeddedGeneration) return;
+        if (generation > latestEmbeddedGeneration) {
+          latestEmbeddedGeneration = generation;
+          pendingEmbeddedRender = null;
+        }
+        pendingEmbeddedRender = {
+          requestId: typeof msg.requestId === "number" ? msg.requestId : 0,
+          generation,
+          frameIndex: typeof msg.frameIndex === "number" ? msg.frameIndex : -1,
+          time: typeof msg.time === "number" ? msg.time : 0,
+          sourceVariantId:
+            typeof msg.sourceVariantId === "string" ? msg.sourceVariantId : "",
+          nodes: Array.isArray(msg.nodes) ? (msg.nodes as AnimatedNode[]) : [],
+          maxDim: typeof msg.maxDim === "number" ? msg.maxDim : 640,
+        };
+        if (!embeddedRenderInFlight) {
+          embeddedRenderInFlight = true;
+          (async () => {
+            try {
+              while (pendingEmbeddedRender !== null) {
+                const next = pendingEmbeddedRender;
+                pendingEmbeddedRender = null;
+                if (
+                  previewMode !== "embedded" ||
+                  next.generation !== latestEmbeddedGeneration
+                ) {
+                  continue;
+                }
+                try {
+                  const sessionSeq = embeddedSessionSeq;
+                  const rendered = await renderEmbeddedFrame(
+                    {
+                      requestId: next.requestId,
+                      generation: next.generation,
+                      frameIndex: next.frameIndex,
+                      time: next.time,
+                      sourceVariantId: next.sourceVariantId,
+                      nodes: next.nodes,
+                      maxDim: next.maxDim,
+                      currentGeneration: () =>
+                        previewMode === "embedded" &&
+                        embeddedSessionSeq === sessionSeq
+                          ? latestEmbeddedGeneration
+                          : -1,
+                    },
+                    recordRemovedPreviewNode,
+                  );
+                  if (
+                    rendered &&
+                    previewMode === "embedded" &&
+                    embeddedSessionSeq === sessionSeq &&
+                    next.generation === latestEmbeddedGeneration
+                  ) {
+                    figma.ui.postMessage({
+                      type: "preview-frame-rendered",
+                      requestId: next.requestId,
+                      generation: next.generation,
+                      frameIndex: next.frameIndex,
+                      time: next.time,
+                      bytes: rendered.bytes,
+                      width: rendered.width,
+                      height: rendered.height,
+                    });
+                  }
+                } catch (err) {
+                  console.error("Error rendering embedded preview frame:", err);
+                  if (
+                    previewMode === "embedded" &&
+                    next.generation === latestEmbeddedGeneration
+                  ) {
+                    figma.ui.postMessage({
+                      type: "preview-frame-error",
+                      requestId: next.requestId,
+                      generation: next.generation,
+                      frameIndex: next.frameIndex,
+                      error:
+                        err instanceof Error ? err.message : String(err),
+                    });
+                  }
+                }
+              }
+            } finally {
+              embeddedRenderInFlight = false;
+            }
+          })();
+        }
+      }
+      if (msg.type === "center-preview-above-plugin") {
+        (async () => {
+          let target: SceneNode | null = null;
+          if (previewMode === "canvas") {
+            if (animationNodeId) {
+              const node = await figma.getNodeByIdAsync(animationNodeId);
+              if (
+                node &&
+                !node.removed &&
+                node.type !== "DOCUMENT" &&
+                node.type !== "PAGE"
+              ) {
+                target = node as SceneNode;
+              }
+            }
+            if (!target) {
+              target = figma.currentPage.findOne(
+                (n) => n.name === "PreviewFrame" && n.type === "FRAME",
+              );
+            }
+          }
+          if (!target && activeComponentSetId) {
+            const node = await figma.getNodeByIdAsync(activeComponentSetId);
+            if (
+              node &&
+              !node.removed &&
+              node.type !== "DOCUMENT" &&
+              node.type !== "PAGE"
+            ) {
+              target = node as SceneNode;
+            }
+          }
+          if (!target && figma.currentPage.selection.length > 0) {
+            const first = figma.currentPage.selection[0];
+            if (!isEmbeddedPreviewNode(first)) {
+              target = first;
+            }
+          }
+          if (target) {
+            centerNodeAbovePlugin(target, windowSize.width, windowSize.height);
+          } else {
+            figma.notify("No preview frame or component found to center.");
+          }
+        })();
+      }
       if (msg.type === "prepare-animation") {
+        if (previewMode === "embedded") return;
         (async () => {
           await prepareAndPopulatePreviewFrame();
         })();
       }
       if (msg.type === "animate-figma-nodes") {
+        if (previewMode === "embedded") return;
         (async () => {
           if (!animationNodeId) return;
           const { animatedNodes } = msg;
@@ -1474,6 +1687,10 @@ async function updateSelection() {
         })();
       }
       if (msg.type === "update-figma-preview") {
+        if (previewMode === "embedded" && msg.mode !== "canvas") {
+          figma.ui.postMessage({ type: "preview-update-complete" });
+          return;
+        }
         (async () => {
           if (animationNodeId) {
             const { animatedNodes } = msg;

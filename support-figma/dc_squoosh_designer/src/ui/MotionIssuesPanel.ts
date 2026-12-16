@@ -63,7 +63,7 @@ const INDICATOR_ICONS = {
 };
 
 const EMPTY_CHECK_ICON =
-  '<svg class="issues-empty-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="currentColor"/><path d="m5.6 9.2 2.3 2.3 4.6-4.8" stroke="#1a1a1a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  '<svg class="issues-empty-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="currentColor"/><path d="m5.6 9.2 2.3 2.3 4.6-4.8" stroke="var(--dc-bg-card, #1a1a1a)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 export class MotionIssuesPanel extends EventEmitter {
   private button: HTMLButtonElement | null;

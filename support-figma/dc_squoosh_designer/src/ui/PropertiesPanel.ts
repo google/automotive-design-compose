@@ -606,11 +606,19 @@ export class PropertiesPanel {
     this.selectedSectionInfo = null;
     this.lastSectionPlayheadKey = null;
     const kfPanel = document.getElementById("keyframe-properties");
-    if (kfPanel) kfPanel.hidden = false;
+    if (kfPanel) {
+      kfPanel.hidden = false;
+      kfPanel.dataset.kind = "empty";
+    }
     const title = document.getElementById("keyframe-panel-title");
     if (title) title.textContent = "Keyframe / Segment";
+    const kindIcon = document.getElementById("keyframe-kind-icon");
+    if (kindIcon) kindIcon.classList.remove("is-keyframe-custom");
     const kindBadge = document.getElementById("keyframe-kind-badge");
-    if (kindBadge) kindBadge.hidden = true;
+    if (kindBadge) {
+      kindBadge.hidden = true;
+      kindBadge.classList.remove("is-keyframe", "is-locked");
+    }
     const emptyState = document.getElementById("keyframe-empty-state");
     if (emptyState) emptyState.hidden = false;
     const single = document.getElementById("single-keyframe-properties");
@@ -670,7 +678,7 @@ export class PropertiesPanel {
     const sectionBadge = document.getElementById("section-route-badge");
     if (sectionBadge) {
       sectionBadge.textContent = timelineData
-        ? `${timelineData.property} · ${startTime.toFixed(2)}s–${endTime.toFixed(2)}s`
+        ? `${getPropertyMeta(timelineData.property).title} · ${startTime.toFixed(2)}s–${endTime.toFixed(2)}s`
         : `${startTime.toFixed(2)}s–${endTime.toFixed(2)}s`;
     }
 
@@ -922,8 +930,9 @@ export class PropertiesPanel {
     const t = Math.max(0, rawTime);
     const eps = 0.0005;
     const inside = t >= startTime - eps && t <= endTime + eps;
+    const timeTagEl = document.getElementById("section-playhead-time-tag");
     const displayTime = t.toFixed(2);
-    const key = `${timelineId}|${startTime.toFixed(4)}|${endTime.toFixed(4)}|${displayTime}|${inside ? 1 : 0}`;
+    const key = `${timelineId}|${startTime.toFixed(4)}|${endTime.toFixed(4)}|${t.toFixed(5)}|${inside ? 1 : 0}`;
     if (!force && this.lastSectionPlayheadKey === key) return;
     this.lastSectionPlayheadKey = key;
 
@@ -931,6 +940,7 @@ export class PropertiesPanel {
     if (!inside) {
       valEl.innerHTML = "";
       valEl.hidden = true;
+      if (timeTagEl) timeTagEl.hidden = true;
       const target = t < startTime ? startTime : endTime;
       this.lastJumpTargetTime = target;
       if (jumpBtn) {
@@ -942,6 +952,7 @@ export class PropertiesPanel {
 
     outsideEl.hidden = true;
     valEl.hidden = false;
+    if (timeTagEl) timeTagEl.hidden = false;
     const clampedT = Math.max(startTime, Math.min(endTime, t));
     const timelineData = this.findTimelineData(timelineId);
     const prop = timelineData?.property ?? "";
@@ -968,9 +979,16 @@ export class PropertiesPanel {
     const emptyState = document.getElementById("keyframe-empty-state");
     if (emptyState) emptyState.hidden = true;
     document.getElementById("keyframe-panel-title")!.textContent =
-      "Selected Keyframes";
+      "Keyframes";
+    const kfPanelMulti = document.getElementById("keyframe-properties");
+    if (kfPanelMulti) kfPanelMulti.dataset.kind = "custom";
+    const kindIconMulti = document.getElementById("keyframe-kind-icon");
+    if (kindIconMulti) kindIconMulti.classList.add("is-keyframe-custom");
     const kindBadge = document.getElementById("keyframe-kind-badge");
-    if (kindBadge) kindBadge.hidden = true;
+    if (kindBadge) {
+      kindBadge.hidden = true;
+      kindBadge.classList.remove("is-keyframe", "is-locked");
+    }
     this.removeKeyframeButton.hidden = true;
     document.getElementById("single-keyframe-properties")!.hidden = true;
     document.getElementById("animation-section-properties")!.hidden = true;
@@ -1035,8 +1053,7 @@ export class PropertiesPanel {
     document.getElementById("keyframe-properties")!.hidden = false;
     const emptyState = document.getElementById("keyframe-empty-state");
     if (emptyState) emptyState.hidden = true;
-    document.getElementById("keyframe-panel-title")!.textContent =
-      "Keyframe Properties";
+    document.getElementById("keyframe-panel-title")!.textContent = "Keyframe";
     document.getElementById("single-keyframe-properties")!.hidden = false;
     document.getElementById("multi-keyframes-list")!.hidden = true;
     if (this.removeAllKeyframesButton) {
@@ -1056,27 +1073,20 @@ export class PropertiesPanel {
       const { node, timeline } = findResult;
       const titleEl = document.getElementById("keyframe-panel-title");
       if (titleEl) {
-        titleEl.textContent = `Keyframe · ${getPropertyMeta(timeline.property).title}`;
+        titleEl.textContent = "Keyframe";
       }
-      const nodeNameElement = document.getElementById("keyframe-node-name")!;
-      
-      if (timeline.id === "variant-change") {
+      const nodeNameElement = document.getElementById("keyframe-node-name");
+      if (nodeNameElement) {
+        if (timeline.id === "variant-change") {
           const variantIndex = keyframe.value as number;
-          if (this.currentVariants[variantIndex]) {
-              nodeNameElement.textContent = this.currentVariants[variantIndex].name;
-          } else {
-              nodeNameElement.textContent = node.name;
-          }
-      } else {
+          nodeNameElement.textContent = this.currentVariants[variantIndex]
+            ? this.currentVariants[variantIndex].name
+            : node.name;
+        } else {
           nodeNameElement.textContent = node.name;
+        }
+        nodeNameElement.onclick = null;
       }
-
-      nodeNameElement.onclick = () => {
-        parent.postMessage(
-          { pluginMessage: { type: "select-node", nodeId: node.figmaId } },
-          "*",
-        );
-      };
 
       document.getElementById("keyframe-id")!.textContent = keyframe.id;
 
@@ -1354,13 +1364,20 @@ export class PropertiesPanel {
       if (lockedCheckbox) {
         lockedCheckbox.checked = keyframe.locked || false;
       }
+      const isAnchor = Boolean(keyframe.locked);
+      const kfPanelEl = document.getElementById("keyframe-properties");
+      if (kfPanelEl) kfPanelEl.dataset.kind = isAnchor ? "anchor" : "custom";
+      const kindIcon = document.getElementById("keyframe-kind-icon");
+      if (kindIcon) kindIcon.classList.toggle("is-keyframe-custom", !isAnchor);
       const kindBadge = document.getElementById("keyframe-kind-badge");
       if (kindBadge) {
+        const propTitle = getPropertyMeta(timeline.property).title;
         kindBadge.hidden = false;
-        kindBadge.textContent = keyframe.locked
-          ? "Variant anchor"
-          : "Custom keyframe";
-        kindBadge.classList.toggle("is-locked", Boolean(keyframe.locked));
+        kindBadge.textContent = isAnchor
+          ? `${propTitle} · Anchor`
+          : `${propTitle} · Custom`;
+        kindBadge.classList.toggle("is-locked", isAnchor);
+        kindBadge.classList.toggle("is-keyframe", !isAnchor);
       }
 
       // Position and removal are always locked for variant keyframes (including missing ones)

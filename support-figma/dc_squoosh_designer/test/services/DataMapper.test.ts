@@ -475,5 +475,175 @@ describe("DataMapper", () => {
       );
       expect(solo.animationData.nodes[0].name).toBe("Solo");
     });
+
+    it("handles ancestor-descendant duplicate names without stack overflow", () => {
+      const fromSer = {
+        id: "v1",
+        name: "state=A",
+        type: "COMPONENT",
+        x: 0,
+        y: 0,
+        children: [
+          {
+            id: "a1",
+            name: "App icon",
+            type: "FRAME",
+            x: 0,
+            y: 0,
+            opacity: 1,
+            children: [
+              {
+                id: "a2",
+                name: "App icon",
+                type: "FRAME",
+                x: 4,
+                y: 4,
+                absoluteTransform: [
+                  [1, 0, 4],
+                  [0, 1, 4],
+                ] as [[number, number, number], [number, number, number]],
+                opacity: 1,
+              },
+            ],
+          },
+        ],
+      };
+      const toSer = {
+        id: "v2",
+        name: "state=B",
+        type: "COMPONENT",
+        x: 0,
+        y: 0,
+        children: [
+          {
+            id: "b1",
+            name: "App icon",
+            type: "FRAME",
+            x: 0,
+            y: 0,
+            opacity: 0.5,
+            children: [
+              {
+                id: "b2",
+                name: "App icon",
+                type: "FRAME",
+                x: 12,
+                y: 4,
+                absoluteTransform: [
+                  [1, 0, 12],
+                  [0, 1, 4],
+                ] as [[number, number, number], [number, number, number]],
+                opacity: 1,
+              },
+            ],
+          },
+        ],
+      };
+
+      const result = DataMapper.transformPairToAnimationData(
+        { name: "state=A", animation: null },
+        { name: "state=B", animation: null },
+        fromSer,
+        toSer,
+      );
+
+      const root = result.animationData.nodes[0];
+      expect(root.children.length).toBeGreaterThanOrEqual(1);
+      expect(root.children[0].id).toBe("App icon");
+      expect(root.children[0].children).toHaveLength(0);
+    });
+
+    it("skips INSTANCE and BOOLEAN_OPERATION children while keeping flat IDs for unique layers", () => {
+      const fromSer = {
+        id: "v1",
+        name: "state=A",
+        type: "COMPONENT",
+        x: 0,
+        y: 0,
+        children: [
+          {
+            id: "u1",
+            name: "Pill",
+            type: "FRAME",
+            x: 0,
+            y: 0,
+            opacity: 1,
+          },
+          {
+            id: "i1",
+            name: "NestedIcon",
+            type: "INSTANCE",
+            x: 0,
+            y: 0,
+            children: [
+              { id: "ic1", name: "InnerVector", type: "VECTOR", x: 0, y: 0 },
+            ],
+          },
+          {
+            id: "b1",
+            name: "MaskShape",
+            type: "BOOLEAN_OPERATION",
+            x: 0,
+            y: 0,
+            children: [
+              { id: "bc1", name: "SubPath", type: "VECTOR", x: 0, y: 0 },
+            ],
+          },
+        ],
+      };
+      const toSer = {
+        id: "v2",
+        name: "state=B",
+        type: "COMPONENT",
+        x: 0,
+        y: 0,
+        children: [
+          {
+            id: "u2",
+            name: "Pill",
+            type: "FRAME",
+            x: 0,
+            y: 0,
+            opacity: 0.5,
+          },
+          {
+            id: "i2",
+            name: "NestedIcon",
+            type: "INSTANCE",
+            x: 0,
+            y: 0,
+            children: [
+              { id: "ic2", name: "InnerVector", type: "VECTOR", x: 10, y: 0 },
+            ],
+          },
+          {
+            id: "b2",
+            name: "MaskShape",
+            type: "BOOLEAN_OPERATION",
+            x: 0,
+            y: 0,
+            children: [
+              { id: "bc2", name: "SubPath", type: "VECTOR", x: 5, y: 0 },
+            ],
+          },
+        ],
+      };
+
+      const result = DataMapper.transformPairToAnimationData(
+        { name: "state=A", animation: null },
+        { name: "state=B", animation: null },
+        fromSer,
+        toSer,
+      );
+
+      const root = result.animationData.nodes[0];
+      const pill = root.children.find((c) => c.name === "Pill")!;
+      const inst = root.children.find((c) => c.name === "NestedIcon")!;
+      const bool = root.children.find((c) => c.name === "MaskShape")!;
+      expect(pill.id).toBe("Pill");
+      expect(pill.timelines.some((t) => t.id === "Pill-opacity")).toBe(true);
+      expect(inst.children).toHaveLength(0);
+      expect(bool.children).toHaveLength(0);
+    });
   });
 });

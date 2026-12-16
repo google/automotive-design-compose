@@ -14,30 +14,81 @@
  * limitations under the License.
  */
 
-export async function loadFontsForNode(node: SceneNode) {
-  const fontsToLoad = new Set<FontName>();
-
-  await findFonts(node, fontsToLoad);
-
-  await Promise.all(Array.from(fontsToLoad).map(figma.loadFontAsync));
+export interface FontLoadResult {
+  loaded: number;
+  failed: string[];
 }
 
-export async function findFonts(node: SceneNode, fontsToLoad: Set<FontName>) {
-  if (node.type === "TEXT") {
-    if (node.fontName !== figma.mixed) {
-      fontsToLoad.add(node.fontName);
+/**
+ * Loads all distinct fonts used under `node`, deduplicated by `family + style`.
+ * Missing or unavailable fonts are reported in `failed` rather than rejecting so preview
+ * preparation can still complete safely.
+ */
+export async function loadFontsForNode(
+  node: SceneNode,
+): Promise<FontLoadResult> {
+  const fontsByKey = new Map<string, FontName>();
+  collectFonts(node, fontsByKey);
+
+  if (fontsByKey.size === 0) {
+    return { loaded: 0, failed: [] };
+  }
+
+  const entries = Array.from(fontsByKey.values());
+  const results = await Promise.allSettled(
+    entries.map((font) => figma.loadFontAsync(font)),
+  );
+
+  let loaded = 0;
+  const failed: string[] = [];
+  for (let i = 0; i < results.length; i++) {
+    if (results[i].status === "fulfilled") {
+      loaded++;
     } else {
-      const len = node.characters.length;
-      for (let i = 0; i < len; i++) {
-        const font = node.getRangeFontName(i, i + 1) as FontName;
-        fontsToLoad.add(font);
+      failed.push(`${entries[i].family} ${entries[i].style}`);
+    }
+  }
+  return { loaded, failed };
+}
+
+function addFont(font: FontName, fontsByKey: Map<string, FontName>) {
+  if (!font || typeof font.family !== "string") return;
+  const key = `${font.family}\0${font.style}`;
+  if (!fontsByKey.has(key)) {
+    fontsByKey.set(key, font);
+  }
+}
+
+function collectFonts(node: SceneNode, fontsByKey: Map<string, FontName>) {
+  if (node.type === "TEXT") {
+    try {
+      if (node.fontName !== figma.mixed) {
+        addFont(node.fontName, fontsByKey);
+      } else if (node.characters.length > 0) {
+        if (typeof node.getRangeAllFontNames === "function") {
+          const allFonts = node.getRangeAllFontNames(0, node.characters.length);
+          for (const font of allFonts) {
+            addFont(font, fontsByKey);
+          }
+        } else {
+          const fallbackNode = node as TextNode;
+          const len = fallbackNode.characters.length;
+          for (let i = 0; i < len; i++) {
+            const font = fallbackNode.getRangeFontName(i, i + 1);
+            if (font !== figma.mixed) {
+              addFont(font, fontsByKey);
+            }
+          }
+        }
       }
+    } catch (e) {
+      console.warn(`Skipping unreadable font on text node "${node.name}":`, e);
     }
   }
 
   if ("children" in node) {
     for (const child of node.children) {
-      await findFonts(child, fontsToLoad);
+      collectFonts(child, fontsByKey);
     }
   }
 }

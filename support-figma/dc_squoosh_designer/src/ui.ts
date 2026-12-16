@@ -84,6 +84,8 @@ class AnimationUI {
   private currentFrameIndex: number = 0;
   private isAnimationReady: boolean = false;
   private playAfterReady: boolean = false;
+  private previewPrepareWarnings: string[] = [];
+  private previewError: string | null = null;
   private selectedTransitionsMap: { [variantName: string]: number } = {};
 
   /** Active in-memory draft state for the currently focused From -> To pair. */
@@ -709,6 +711,86 @@ class AnimationUI {
     const nextTime = preservePlayhead ? prevRatio * totalTime : 0;
     this.playbackController.seek(nextTime);
     this.updateTimeDisplay(nextTime, totalTime);
+    this.updatePreviewDiagnosticsBanner();
+  }
+
+  private collectDuplicateLayerNames(variants: readonly SerializedNode[]): string[] {
+    const duplicates = new Set<string>();
+    for (const variant of variants) {
+      const seen = new Set<string>();
+      const walk = (node: SerializedNode, isRoot: boolean) => {
+        if (!isRoot) {
+          if (seen.has(node.name)) duplicates.add(node.name);
+          else seen.add(node.name);
+        }
+        if (node.type === "INSTANCE" || node.type === "BOOLEAN_OPERATION") return;
+        if (node.children) {
+          for (const child of node.children) walk(child, false);
+        }
+      };
+      walk(variant, true);
+    }
+    return Array.from(duplicates);
+  }
+
+  private updatePreviewDiagnosticsBanner() {
+    const banner = document.getElementById("preview-diagnostics-banner");
+    if (!banner) return;
+
+    const parts: string[] = [];
+    const details: string[] = [];
+    let severity: "info" | "warning" | "error" = "info";
+    const bump = (next: "info" | "warning" | "error") => {
+      const rank = { info: 0, warning: 1, error: 2 };
+      if (rank[next] > rank[severity]) severity = next;
+    };
+
+    if (this.previewError) {
+      bump("error");
+      parts.push(`Preview error: ${this.previewError}`);
+      details.push(`Error: ${this.previewError}`);
+    }
+
+    if (this.currentVariants.length === 1) {
+      bump("info");
+      const msg =
+        "Single-variant component set — add another variant to animate transitions.";
+      parts.push(msg);
+      details.push(msg);
+    }
+
+    if (this.activePairSerialized.length >= 2) {
+      const duplicateNames = this.collectDuplicateLayerNames(
+        this.activePairSerialized,
+      );
+      if (duplicateNames.length > 0) {
+        bump("warning");
+        parts.push(
+          `${duplicateNames.length} duplicate layer name${duplicateNames.length === 1 ? "" : "s"} — rename uniquely for reliable animations`,
+        );
+        details.push(
+          `Duplicate layer names (runtime matches animated layers by name): ${duplicateNames.slice(0, 8).join(", ")}${duplicateNames.length > 8 ? ` (+${duplicateNames.length - 8} more)` : ""}`,
+        );
+      }
+    }
+
+    for (const warning of this.previewPrepareWarnings) {
+      bump("warning");
+      parts.push(warning);
+      details.push(`Warning: ${warning}`);
+    }
+
+    if (parts.length === 0) {
+      banner.hidden = true;
+      banner.textContent = "";
+      banner.removeAttribute("title");
+      return;
+    }
+
+    banner.hidden = false;
+    banner.className = `preview-diagnostics-banner is-${severity}`;
+    banner.textContent = parts.join(" · ");
+    banner.title = details.join("\n");
   }
 
   private requestTargetVariantSwitch(index: number) {
@@ -1187,11 +1269,31 @@ class AnimationUI {
     switch (pluginMessage.type) {
       case "animation-ready": {
         this.isAnimationReady = true;
+        this.previewError = null;
+        this.previewPrepareWarnings = Array.isArray(pluginMessage.warnings)
+          ? pluginMessage.warnings.filter(
+              (w: unknown): w is string => typeof w === "string" && w.length > 0,
+            )
+          : [];
+        this.playbackController.setSuppressPreviewUpdates(this.isRunningTests);
+        this.updatePreviewDiagnosticsBanner();
         this.playbackController.seek(this.playbackController.currentTime);
         if (this.playAfterReady) {
           this.playAfterReady = false;
           this.playbackController.play();
         }
+        break;
+      }
+      case "preview-error": {
+        this.isAnimationReady = false;
+        this.playAfterReady = false;
+        this.previewError =
+          typeof pluginMessage.message === "string" &&
+          pluginMessage.message.trim().length > 0
+            ? pluginMessage.message
+            : "Could not prepare preview frame for this component.";
+        this.playbackController.setSuppressPreviewUpdates(this.isRunningTests);
+        this.updatePreviewDiagnosticsBanner();
         break;
       }
       case "selection-mode-started": {
@@ -1213,6 +1315,10 @@ class AnimationUI {
       case "clear-timeline": {
         this.stashDraftIfDirty();
         this.playbackController.pause();
+        this.isAnimationReady = false;
+        this.previewError = null;
+        this.previewPrepareWarnings = [];
+        this.playbackController.setSuppressPreviewUpdates(this.isRunningTests);
         this.currentSerializedVariants = [];
         this.currentVariants = [];
         this.activePairVariants = [];
@@ -1222,17 +1328,23 @@ class AnimationUI {
         this.timelineManager.editor.setData({ nodes: [], duration: 1 });
         this.propertiesPanel.resetKeyframePropertiesPanel();
         this.updateTimeDisplay(0, 0);
+        this.updatePreviewDiagnosticsBanner();
         break;
       }
       case "clear": {
         this.stashDraftIfDirty();
         this.playbackController.pause();
+        this.isAnimationReady = false;
+        this.previewError = null;
+        this.previewPrepareWarnings = [];
+        this.playbackController.setSuppressPreviewUpdates(this.isRunningTests);
         document.getElementById("editor")!.style.display = "none";
         this.currentSerializedVariants = [];
         this.currentVariants = [];
         this.activePairVariants = [];
         this.activePairSerialized = [];
         this.currentFrameIndex = 0;
+        this.updatePreviewDiagnosticsBanner();
         break;
       }
       case "transitions-index-loading": {
@@ -1289,7 +1401,10 @@ class AnimationUI {
         }
         this.stashDraftIfDirty();
         this.isAnimationReady = false;
+        this.previewError = null;
+        this.previewPrepareWarnings = [];
         this.playbackController.pause();
+        this.playbackController.setSuppressPreviewUpdates(true);
         document.getElementById("editor")!.style.display = "block";
         const {
           componentName,
@@ -1340,35 +1455,45 @@ class AnimationUI {
         this.controlPanel.updateKeyframeSelector(variants, startIndex);
 
         const targetVariant = variants[startIndex];
-        if (
-          matchingDraft &&
-          targetVariant &&
-          targetVariant.name === matchingDraft.toVariantName
-        ) {
-          this.preservedDraft = null;
-          this.loadActiveRule(matchingDraft.transitionIndex, {
-            overrideSettings: matchingDraft.settings,
-            overrideCustomKeyframes: matchingDraft.customKeyframes,
-            overridePreviewFrom: matchingDraft.previewFromName,
-          });
-          this.controlPanel.checkPropertiesChanged();
-        } else {
+        try {
           if (
-            this.preservedDraft &&
-            this.preservedDraft.componentName !== this.currentComponentName
+            matchingDraft &&
+            targetVariant &&
+            targetVariant.name === matchingDraft.toVariantName
           ) {
             this.preservedDraft = null;
+            this.loadActiveRule(matchingDraft.transitionIndex, {
+              overrideSettings: matchingDraft.settings,
+              overrideCustomKeyframes: matchingDraft.customKeyframes,
+              overridePreviewFrom: matchingDraft.previewFromName,
+            });
+            this.controlPanel.checkPropertiesChanged();
+          } else {
+            if (
+              this.preservedDraft &&
+              this.preservedDraft.componentName !== this.currentComponentName
+            ) {
+              this.preservedDraft = null;
+            }
+            let ruleIndex = targetVariant
+              ? (this.selectedTransitionsMap[targetVariant.name] ?? 0)
+              : 0;
+            if (pendingNav && targetVariant) {
+              const transitions = normalizeVariantTransitions(targetVariant);
+              ruleIndex = findMatchingTransitionIndex(transitions, pendingNav);
+              this.selectedTransitionsMap[targetVariant.name] = ruleIndex;
+              setGlobalActiveTransitions(this.selectedTransitionsMap);
+            }
+            this.loadActiveRule(ruleIndex);
           }
-          let ruleIndex = targetVariant
-            ? (this.selectedTransitionsMap[targetVariant.name] ?? 0)
-            : 0;
-          if (pendingNav && targetVariant) {
-            const transitions = normalizeVariantTransitions(targetVariant);
-            ruleIndex = findMatchingTransitionIndex(transitions, pendingNav);
-            this.selectedTransitionsMap[targetVariant.name] = ruleIndex;
-            setGlobalActiveTransitions(this.selectedTransitionsMap);
-          }
-          this.loadActiveRule(ruleIndex);
+        } catch (err) {
+          console.error("Failed to build transition timeline:", err);
+          this.previewError =
+            err instanceof Error
+              ? `Timeline error: ${err.message}`
+              : "Failed to build transition timeline for this component.";
+          this.timelineManager.editor.setData({ nodes: [], duration: 1 });
+          this.updatePreviewDiagnosticsBanner();
         }
 
         this.postToPlugin({ type: "prepare-animation" });

@@ -100,19 +100,24 @@ export async function cloneChildren(
   original: readonly SceneNode[],
   parent: FrameNode | ComponentNode | InstanceNode,
 ) {
+  if (parent.type === "INSTANCE" || !("appendChild" in parent)) return;
   for (const child of original) {
     if (!("clone" in child)) continue;
     const newChild = child.clone();
     tagOriginalNodeId(newChild, child);
-    if ("appendChild" in parent) {
-      parent.appendChild(newChild);
-    }
+    parent.appendChild(newChild);
   }
 }
 
 export function tagOriginalNodeId(previewNode: SceneNode, originalNode: SceneNode) {
   if ("setPluginData" in previewNode) {
     previewNode.setPluginData("originalNodeId", originalNode.id);
+  }
+  if (
+    previewNode.type === "INSTANCE" ||
+    previewNode.type === "BOOLEAN_OPERATION"
+  ) {
+    return;
   }
   if ("children" in previewNode && "children" in originalNode) {
     const previewChildren = previewNode.children;
@@ -123,6 +128,27 @@ export function tagOriginalNodeId(previewNode: SceneNode, originalNode: SceneNod
         tagOriginalNodeId(previewChildren[i], originalChildren[i]);
       }
     }
+  }
+}
+
+function isAutoLayoutControlledChild(node: SceneNode): boolean {
+  const parent = node.parent;
+  if (!parent || !("layoutMode" in parent)) return false;
+  if (parent.layoutMode === "NONE") return false;
+  if ("layoutPositioning" in node && node.layoutPositioning === "ABSOLUTE") {
+    return false;
+  }
+  return true;
+}
+
+function stripBoundVariableKey(
+  paint: Paint & { boundVariables?: Record<string, unknown> },
+  key: string,
+) {
+  if (!paint.boundVariables) return;
+  delete paint.boundVariables[key];
+  if (Object.keys(paint.boundVariables).length === 0) {
+    delete paint.boundVariables;
   }
 }
 
@@ -137,6 +163,7 @@ export async function updateFigmaPreview(
   const instance = await figma.getNodeByIdAsync(nodeId);
   if (
     !instance ||
+    instance.removed ||
     (instance.type !== "FRAME" &&
       instance.type !== "COMPONENT" &&
       instance.type !== "INSTANCE")
@@ -145,22 +172,27 @@ export async function updateFigmaPreview(
 
   const childrenMap = new Map<string, SceneNode>();
   const findChildren = (node: SceneNode) => {
-    if ("children" in node) {
-      for (const child of node.children) {
-        childrenMap.set(child.name, child);
-        findChildren(child);
-      }
+    if (
+      !("children" in node) ||
+      node.type === "INSTANCE" ||
+      node.type === "BOOLEAN_OPERATION"
+    ) {
+      return;
+    }
+    for (const child of node.children) {
+      childrenMap.set(child.name, child);
+      findChildren(child);
     }
   };
   findChildren(instance);
 
   for (const animatedNode of animatedNodes) {
-    const node =
+    const node: SceneNode | undefined =
       animatedNode.nodeName === "__ROOT__"
         ? instance
         : childrenMap.get(animatedNode.nodeName);
 
-    if (node) {
+    if (node && !node.removed) {
       if (animatedNode.originalNodeId && "setPluginData" in node) {
         node.setPluginData("originalNodeId", animatedNode.originalNodeId);
       }
@@ -169,7 +201,8 @@ export async function updateFigmaPreview(
         if (
           animatedNode.nodeName !== "__ROOT__" &&
           "relativeTransform" in node &&
-          (props.x !== undefined || props.y !== undefined || props.rotation !== undefined)
+          (props.x !== undefined || props.y !== undefined || props.rotation !== undefined) &&
+          !isAutoLayoutControlledChild(node)
         ) {
           const transform = node.relativeTransform;
 
@@ -204,12 +237,24 @@ export async function updateFigmaPreview(
           !isAutoResizingAnimatedText &&
           props.width !== undefined &&
           props.height !== undefined &&
-          "resize" in node
+          Number.isFinite(props.width) &&
+          Number.isFinite(props.height) &&
+          ("resizeWithoutConstraints" in node || "resize" in node)
         ) {
-          node.resize(props.width, props.height);
+          const w = Math.max(0.01, props.width);
+          const h = Math.max(0.01, props.height);
+          if ("resizeWithoutConstraints" in node) {
+            node.resizeWithoutConstraints(w, h);
+          } else if ("resize" in node) {
+            node.resize(w, h);
+          }
         }
-        if (props.opacity !== undefined && "opacity" in node) {
-          node.opacity = props.opacity;
+        if (
+          props.opacity !== undefined &&
+          Number.isFinite(props.opacity) &&
+          "opacity" in node
+        ) {
+          node.opacity = Math.max(0, Math.min(1, props.opacity));
         }
         if ("visible" in node) {
           if (props.visible !== undefined) {
@@ -368,6 +413,10 @@ export async function updateFigmaPreview(
                   g: rgba.g / 255,
                   b: rgba.b / 255,
                 };
+                stripBoundVariableKey(
+                  baseFill as Paint & { boundVariables?: Record<string, unknown> },
+                  "color",
+                );
                 if (solidOpacityVal === undefined && rgba.a < 255) {
                   baseFill.opacity = rgba.a / 255;
                 }
@@ -444,6 +493,10 @@ export async function updateFigmaPreview(
                       g: color.g / 255,
                       b: color.b / 255,
                     };
+                    stripBoundVariableKey(
+                      newStrokes[index] as Paint & { boundVariables?: Record<string, unknown> },
+                      "color",
+                    );
                     strokesModified = true;
                   }
                 } else if (strokeProp === "opacity") {

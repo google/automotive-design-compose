@@ -156,9 +156,10 @@ let startupDone = false;
 let animationNodeId: string | null = null;
 let activeComponentSetId: string | null = null;
 let isSelectingPreviewFrame = false;
+let isUpdatingPreview = false;
+let previewPrepareGeneration = 0;
 let previewUpdateInFlight = false;
-let pendingPreviewNodes: AnimatedNode[] | null = null;
-const isUpdatingPreview = false;
+let pendingPreviewUpdate: AnimatedNode[] | null = null;
 
 /**
  * True for the plugin's own preview content: the preview frame and the clones of variant layers
@@ -743,137 +744,333 @@ async function importMotionEntryFromSelection(msg: {
   }
 }
 
-async function prepareAndPopulatePreviewFrame(): Promise<void> {
-  let componentSet: ComponentSetNode | null = null;
-  let singleComponent: ComponentNode | null = null;
-
-  if (activeComponentSetId) {
-    const activeNode = await figma.getNodeByIdAsync(activeComponentSetId);
-    if (activeNode && activeNode.type === "COMPONENT_SET") {
-      componentSet = activeNode;
-    } else if (activeNode && activeNode.type === "COMPONENT") {
-      singleComponent = activeNode;
-    }
+function getContainingPage(node: BaseNode | null): PageNode | null {
+  let cur: BaseNode | null = node;
+  while (cur && cur.type !== "PAGE") {
+    cur = cur.parent;
   }
+  return cur && cur.type === "PAGE" ? cur : null;
+}
 
-  if (!componentSet && !singleComponent) {
-    const selection = figma.currentPage.selection;
-    if (selection.length === 1 && selection[0].id !== animationNodeId) {
-      const res = await resolveComponentContext(selection[0]);
-      componentSet = res.componentSet;
-      singleComponent = res.singleComponent;
-      if (componentSet) activeComponentSetId = componentSet.id;
-      else if (singleComponent) activeComponentSetId = singleComponent.id;
-    }
+function isInsideInstance(node: BaseNode): boolean {
+  let cur: BaseNode | null = node.parent;
+  while (cur && cur.type !== "PAGE" && cur.type !== "DOCUMENT") {
+    if (cur.type === "INSTANCE") return true;
+    cur = cur.parent;
   }
+  return false;
+}
 
-  if (!componentSet && !singleComponent) return;
-
-  let primaryTarget: SceneNode | null = null;
-  if (componentSet && componentSet.children.length > 0) {
-    primaryTarget = componentSet.children[0] as SceneNode;
-  } else if (singleComponent) {
-    primaryTarget = singleComponent;
+function validatePreviewFrameCandidate(
+  node: BaseNode | null,
+  componentSet: ComponentSetNode | null,
+  singleComponent: ComponentNode | null,
+): string | null {
+  if (!node || node.removed) return "Preview frame no longer exists.";
+  if (
+    node.type === "COMPONENT_SET" ||
+    (node.parent && node.parent.type === "COMPONENT_SET") ||
+    (componentSet &&
+      (node.id === componentSet.id || isDescendantOf(node as SceneNode, componentSet.id))) ||
+    (singleComponent &&
+      (node.id === singleComponent.id || isDescendantOf(node as SceneNode, singleComponent.id)))
+  ) {
+    return "A component set, variant, or its child cannot be used as a preview frame. Select a separate Frame.";
   }
-
-  if (primaryTarget) {
-    await loadFontsForNode(primaryTarget);
+  if (node.type === "INSTANCE" || isInsideInstance(node)) {
+    return "A component instance (or layer inside one) cannot be used as a preview frame. Select a separate Frame.";
   }
-
-  let frame: FrameNode | ComponentNode | InstanceNode | null = null;
-  if (animationNodeId) {
-    frame = (await figma.getNodeByIdAsync(animationNodeId)) as
-      | FrameNode
-      | ComponentNode
-      | InstanceNode;
+  if (node.type !== "FRAME") {
+    return `"${node.name}" (${node.type}) cannot be used as a preview frame. Select a regular Frame.`;
   }
+  return null;
+}
 
-  if (!frame) {
-    let defaultFrame = figma.currentPage.findOne(
-      (n) => n.name === "PreviewFrame" && n.type === "FRAME",
-    ) as FrameNode;
-    if (!defaultFrame) {
-      defaultFrame = figma.createFrame();
-      defaultFrame.name = "PreviewFrame";
-      if (primaryTarget && "width" in primaryTarget) {
-        defaultFrame.x = primaryTarget.x + primaryTarget.width + 20;
-        defaultFrame.y = primaryTarget.y;
+function getTopLevelPageBounds(node: SceneNode): { x: number; y: number; width: number } {
+  if ("absoluteBoundingBox" in node && node.absoluteBoundingBox) {
+    return {
+      x: node.absoluteBoundingBox.x,
+      y: node.absoluteBoundingBox.y,
+      width: node.absoluteBoundingBox.width,
+    };
+  }
+  return { x: node.x, y: node.y, width: "width" in node ? node.width : 0 };
+}
+
+function collectAncestorVariableModes(node: BaseNode): Record<string, string> {
+  const modes: Record<string, string> = {};
+  let cur: BaseNode | null = node;
+  while (cur && cur.type !== "DOCUMENT") {
+    if ("explicitVariableModes" in cur && cur.explicitVariableModes) {
+      for (const [colId, modeId] of Object.entries(cur.explicitVariableModes)) {
+        if (!(colId in modes)) {
+          modes[colId] = modeId;
+        }
       }
     }
-    frame = defaultFrame;
-    animationNodeId = frame.id;
-    figma.ui.postMessage({
-      type: "preview-frame-selected",
-      name: frame.name,
-    });
+    cur = cur.parent;
+  }
+  return modes;
+}
+
+async function syncFrameVariableModes(
+  frame: FrameNode,
+  source: SceneNode,
+  gen: number,
+): Promise<boolean> {
+  if (!("variables" in figma) || !figma.variables?.getVariableCollectionByIdAsync) {
+    return true;
+  }
+  const desired = collectAncestorVariableModes(source);
+  const existing = { ...(frame.explicitVariableModes || {}) };
+
+  for (const colId of Object.keys(existing)) {
+    if (colId in desired) continue;
+    try {
+      const col = await figma.variables.getVariableCollectionByIdAsync(colId);
+      if (gen !== previewPrepareGeneration || frame.removed) return false;
+      if (col) frame.clearExplicitVariableModeForCollection(col);
+    } catch (e) {
+      console.warn(`Could not clear variable mode for ${colId}:`, e);
+    }
   }
 
-  if (!frame || !("children" in frame)) {
-    figma.notify(
-      "The selected preview frame is not a valid container (e.g., a frame or component).",
-    );
-    return;
+  for (const [colId, modeId] of Object.entries(desired)) {
+    if (existing[colId] === modeId) continue;
+    try {
+      const col = await figma.variables.getVariableCollectionByIdAsync(colId);
+      if (gen !== previewPrepareGeneration || frame.removed) return false;
+      if (col) frame.setExplicitVariableModeForCollection(col, modeId);
+    } catch (e) {
+      console.warn(`Could not apply variable mode ${modeId} for ${colId}:`, e);
+    }
   }
+  return true;
+}
 
-  if (
-    frame.type === "COMPONENT_SET" ||
-    (frame.parent && frame.parent.type === "COMPONENT_SET") ||
-    (componentSet && frame.id === componentSet.id) ||
-    (singleComponent && frame.id === singleComponent.id)
-  ) {
-    figma.notify(
-      "A component set or variant cannot be used as a preview frame. Please select a separate frame.",
-    );
-    return;
-  }
+async function prepareAndPopulatePreviewFrame(): Promise<void> {
+  const gen = ++previewPrepareGeneration;
+  pendingPreviewUpdate = null;
+  const warnings: string[] = [];
 
-  for (const child of frame.children) {
-    removedPreviewNodeIds.add(child.id);
-    child.remove();
-  }
+  try {
+    let componentSet: ComponentSetNode | null = null;
+    let singleComponent: ComponentNode | null = null;
 
-  if (primaryTarget && "width" in primaryTarget) {
-    frame.resize(primaryTarget.width, primaryTarget.height);
-  }
+    if (activeComponentSetId) {
+      const activeNode = await figma.getNodeByIdAsync(activeComponentSetId);
+      if (gen !== previewPrepareGeneration) return;
+      if (activeNode && !activeNode.removed && activeNode.type === "COMPONENT_SET") {
+        componentSet = activeNode;
+      } else if (activeNode && !activeNode.removed && activeNode.type === "COMPONENT") {
+        singleComponent = activeNode;
+      }
+    }
 
-  if ("fills" in frame && primaryTarget && "fills" in primaryTarget) {
-    frame.fills = primaryTarget.fills;
-  }
+    if (!componentSet && !singleComponent) {
+      const selection = figma.currentPage.selection;
+      if (selection.length === 1 && selection[0].id !== animationNodeId) {
+        const res = await resolveComponentContext(selection[0]);
+        if (gen !== previewPrepareGeneration) return;
+        componentSet = res.componentSet;
+        singleComponent = res.singleComponent;
+        if (componentSet) activeComponentSetId = componentSet.id;
+        else if (singleComponent) activeComponentSetId = singleComponent.id;
+      }
+    }
 
-  if (componentSet) {
-    const mergeChildren = (
-      source: SceneNode,
-      target: FrameNode | ComponentNode | InstanceNode | GroupNode,
-    ) => {
-      if (!("children" in source) || !("children" in target)) return;
+    if (!componentSet && !singleComponent) return;
 
-      for (const sourceChild of source.children) {
-        let targetChild = target.findChild((c) => c.name === sourceChild.name);
+    const variantComponents: ComponentNode[] = componentSet
+      ? (componentSet.children.filter((c) => c.type === "COMPONENT") as ComponentNode[])
+      : singleComponent
+        ? [singleComponent]
+        : [];
 
-        if (!targetChild) {
-          if ("clone" in sourceChild) {
-            targetChild = (sourceChild as any).clone();
-            if (targetChild) {
-              tagOriginalNodeId(targetChild, sourceChild);
-              target.appendChild(targetChild);
-            }
-          }
+    if (variantComponents.length === 0) {
+      const msg = `"${componentSet?.name || "Component"}" contains no variant components to preview.`;
+      figma.notify(msg, { error: true });
+      figma.ui.postMessage({ type: "preview-error", message: msg });
+      return;
+    }
+
+    const primaryTarget = variantComponents[0];
+
+    const fontResult = await loadFontsForNode(primaryTarget);
+    if (gen !== previewPrepareGeneration) return;
+    if (fontResult.failed.length > 0) {
+      warnings.push(
+        `${fontResult.failed.length} missing font${fontResult.failed.length === 1 ? "" : "s"} skipped (${fontResult.failed.slice(0, 3).join(", ")}${fontResult.failed.length > 3 ? "…" : ""}).`,
+      );
+    }
+
+    let frame: FrameNode | null = null;
+    if (animationNodeId) {
+      const candidate = await figma.getNodeByIdAsync(animationNodeId);
+      if (gen !== previewPrepareGeneration) return;
+      const err = validatePreviewFrameCandidate(candidate, componentSet, singleComponent);
+      if (!err && candidate && getContainingPage(candidate)?.id === figma.currentPage.id) {
+        frame = candidate as FrameNode;
+      } else {
+        animationNodeId = null;
+      }
+    }
+
+    if (!frame) {
+      const existingDefault = figma.currentPage.findOne(
+        (n) =>
+          n.name === "PreviewFrame" &&
+          validatePreviewFrameCandidate(n, componentSet, singleComponent) === null,
+      ) as FrameNode | null;
+      if (existingDefault) {
+        frame = existingDefault;
+      } else {
+        const defaultFrame = figma.createFrame();
+        defaultFrame.name = "PreviewFrame";
+        const anchor = componentSet || singleComponent || primaryTarget;
+        const bounds = getTopLevelPageBounds(anchor);
+        defaultFrame.x = Math.round(bounds.x + bounds.width + 40);
+        defaultFrame.y = Math.round(bounds.y);
+        frame = defaultFrame;
+      }
+      animationNodeId = frame.id;
+      figma.ui.postMessage({
+        type: "preview-frame-selected",
+        name: frame.name,
+      });
+    }
+
+    const modeOk = await syncFrameVariableModes(frame, primaryTarget, gen);
+    if (!modeOk || gen !== previewPrepareGeneration || frame.removed) return;
+
+    isUpdatingPreview = true;
+    try {
+      for (const child of [...frame.children]) {
+        removedPreviewNodeIds.add(child.id);
+        child.remove();
+      }
+
+      if (frame.layoutMode !== "NONE") {
+        frame.layoutMode = "NONE";
+      }
+
+      const targetW = Math.max(1, primaryTarget.width);
+      const targetH = Math.max(1, primaryTarget.height);
+      frame.resizeWithoutConstraints(targetW, targetH);
+
+      const copySafe = (fn: () => void) => {
+        try {
+          fn();
+        } catch (e) {
+          console.warn("Skipped copying preview frame root property:", e);
+        }
+      };
+      if (primaryTarget.fills !== figma.mixed) {
+        copySafe(() => {
+          frame!.fills = JSON.parse(JSON.stringify(primaryTarget.fills));
+        });
+      }
+      copySafe(() => {
+        frame!.strokes = JSON.parse(JSON.stringify(primaryTarget.strokes));
+      });
+      if (primaryTarget.strokeWeight !== figma.mixed) {
+        copySafe(() => {
+          frame!.strokeWeight = primaryTarget.strokeWeight;
+        });
+      }
+      copySafe(() => {
+        frame!.effects = JSON.parse(JSON.stringify(primaryTarget.effects));
+      });
+      copySafe(() => {
+        frame!.clipsContent = primaryTarget.clipsContent;
+      });
+      copySafe(() => {
+        frame!.topLeftRadius = primaryTarget.topLeftRadius;
+        frame!.topRightRadius = primaryTarget.topRightRadius;
+        frame!.bottomLeftRadius = primaryTarget.bottomLeftRadius;
+        frame!.bottomRightRadius = primaryTarget.bottomRightRadius;
+      });
+
+      // Clone primary variant first.
+      await cloneChildren(primaryTarget.children, frame);
+
+      // Merge any missing children from remaining variants by name (never mutating instances).
+      let cloneErrors = 0;
+      const mergeChildren = (source: SceneNode, target: SceneNode) => {
+        if (
+          !("children" in source) ||
+          !("children" in target) ||
+          !("appendChild" in target) ||
+          source.type === "INSTANCE" ||
+          source.type === "BOOLEAN_OPERATION" ||
+          target.type === "INSTANCE" ||
+          target.type === "BOOLEAN_OPERATION"
+        ) {
+          return;
         }
 
-        mergeChildren(
-          sourceChild,
-          targetChild as FrameNode | ComponentNode | InstanceNode | GroupNode,
+        const existingByName = new Map<string, SceneNode>();
+        for (const child of target.children) {
+          existingByName.set(child.name, child);
+        }
+
+        for (const sourceChild of source.children) {
+          let targetChild = existingByName.get(sourceChild.name);
+          if (!targetChild) {
+            if (!("clone" in sourceChild)) {
+              cloneErrors++;
+              continue;
+            }
+            try {
+              const cloned = sourceChild.clone();
+              tagOriginalNodeId(cloned, sourceChild);
+              (target as ChildrenMixin).appendChild(cloned);
+              if (
+                "relativeTransform" in cloned &&
+                "relativeTransform" in sourceChild &&
+                (!("layoutMode" in target) || target.layoutMode === "NONE")
+              ) {
+                try {
+                  cloned.relativeTransform = sourceChild.relativeTransform;
+                } catch {
+                  // Fallback for nodes that disallow relativeTransform assignment.
+                }
+              }
+              existingByName.set(sourceChild.name, cloned);
+              targetChild = cloned;
+            } catch (e) {
+              cloneErrors++;
+              console.warn(`Could not clone layer "${sourceChild.name}" into preview:`, e);
+              continue;
+            }
+          }
+          if (targetChild) {
+            mergeChildren(sourceChild, targetChild);
+          }
+        }
+      };
+
+      for (let i = 1; i < variantComponents.length; i++) {
+        mergeChildren(variantComponents[i], frame);
+      }
+
+      if (cloneErrors > 0) {
+        warnings.push(
+          `${cloneErrors} layer${cloneErrors === 1 ? "" : "s"} could not be cloned into the preview frame.`,
         );
       }
-    };
-
-    for (const variant of componentSet.children) {
-      mergeChildren(variant as SceneNode, frame);
+    } finally {
+      isUpdatingPreview = false;
     }
-  } else if (singleComponent) {
-    await cloneChildren(singleComponent.children, frame);
+
+    if (gen !== previewPrepareGeneration) return;
+    figma.ui.postMessage({ type: "animation-ready", warnings });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    console.error("Failed to prepare preview frame:", e);
+    figma.notify(`Preview failed: ${message}`, { error: true });
+    figma.ui.postMessage({ type: "preview-error", message });
   }
-  figma.ui.postMessage({ type: "animation-ready" });
 }
 
 /** Upgrades legacy pipe-delimited custom keyframe strings in-place to JSON. */
@@ -931,13 +1128,15 @@ async function updateSelection() {
     const selection = figma.currentPage.selection;
     if (selection.length === 1) {
       const selected = selection[0];
-      if (
-        selected.type === "COMPONENT_SET" ||
-        (selected.parent && selected.parent.type === "COMPONENT_SET")
-      ) {
-        figma.notify(
-          "Please select a separate preview frame on the canvas (not your component set or variant).",
-        );
+      const { componentSet, singleComponent } =
+        await resolveActiveComponentForPersistence();
+      const validationError = validatePreviewFrameCandidate(
+        selected,
+        componentSet,
+        singleComponent,
+      );
+      if (validationError) {
+        figma.notify(validationError, { error: true });
         return;
       }
       animationNodeId = selected.id;
@@ -1124,6 +1323,7 @@ async function updateSelection() {
         animation: animationData,
       });
       serializedVariants.push(serializeNode(variantNode));
+      if (request !== transitionSelectionRequest) return;
     } else {
       console.warn(
         `Skipping unexpected node type in component set children: ${variantNode.type}`,
@@ -1137,13 +1337,26 @@ async function updateSelection() {
     );
   }
 
-  figma.ui.postMessage({
-    type: "update",
-    componentName: componentName,
-    variants: variants,
-    serializedVariants: serializedVariants,
-    selectedVariantName: selectedVariantName,
-  });
+  if (request !== transitionSelectionRequest) return;
+  try {
+    figma.ui.postMessage({
+      type: "update",
+      componentName: componentName,
+      variants: variants,
+      serializedVariants: serializedVariants,
+      selectedVariantName: selectedVariantName,
+    });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    console.error("Failed to send serialized variants to UI:", e);
+    figma.notify(`Could not inspect "${componentName}": ${message}`, {
+      error: true,
+    });
+    figma.ui.postMessage({
+      type: "preview-error",
+      message: `Could not serialize "${componentName}": ${message}`,
+    });
+  }
 }
 
 (async () => {
@@ -1476,24 +1689,41 @@ async function updateSelection() {
         })();
       }
       if (msg.type === "update-figma-preview") {
-        pendingPreviewNodes = msg.animatedNodes;
-        if (!previewUpdateInFlight) {
+        (async () => {
+          const { animatedNodes } = msg;
+          if (!animationNodeId) {
+            figma.ui.postMessage({ type: "preview-update-complete" });
+            return;
+          }
+          if (previewUpdateInFlight) {
+            pendingPreviewUpdate = animatedNodes;
+            return;
+          }
           previewUpdateInFlight = true;
-          (async () => {
-            try {
-              while (pendingPreviewNodes !== null) {
-                const nextNodes = pendingPreviewNodes;
-                pendingPreviewNodes = null;
-                if (animationNodeId) {
-                  await updateFigmaPreview(animationNodeId, nextNodes);
-                }
+          let next: AnimatedNode[] | null = animatedNodes;
+          try {
+            while (next && animationNodeId) {
+              const batch = next;
+              next = null;
+              isUpdatingPreview = true;
+              try {
+                await updateFigmaPreview(animationNodeId, batch);
+              } finally {
+                isUpdatingPreview = false;
               }
-            } finally {
-              previewUpdateInFlight = false;
-              figma.ui.postMessage({ type: "preview-update-complete" });
+              if (pendingPreviewUpdate) {
+                next = pendingPreviewUpdate;
+                pendingPreviewUpdate = null;
+              }
             }
-          })();
-        }
+          } catch (e) {
+            console.error("Error updating preview frame:", e);
+          } finally {
+            previewUpdateInFlight = false;
+            pendingPreviewUpdate = null;
+            figma.ui.postMessage({ type: "preview-update-complete" });
+          }
+        })();
       }
       if (msg.type === "debug-compare-nodes") {
         (async () => {
@@ -1532,10 +1762,15 @@ async function updateSelection() {
         (async () => {
           if (!animationNodeId) return;
           const frame = await figma.getNodeByIdAsync(animationNodeId);
-          if (frame && "children" in frame) {
-            for (const child of frame.children) {
-              removedPreviewNodeIds.add(child.id);
-              child.remove();
+          if (frame && !frame.removed && frame.type === "FRAME") {
+            isUpdatingPreview = true;
+            try {
+              for (const child of [...frame.children]) {
+                removedPreviewNodeIds.add(child.id);
+                child.remove();
+              }
+            } finally {
+              isUpdatingPreview = false;
             }
           }
           animationNodeId = null;
@@ -1595,24 +1830,29 @@ async function updateSelection() {
         isSelectingPreviewFrame = !isSelectingPreviewFrame;
         if (isSelectingPreviewFrame) {
           const selection = figma.currentPage.selection;
-          if (
-            selection.length === 1 &&
-            selection[0].type !== "COMPONENT_SET" &&
-            !(
-              selection[0].parent &&
-              selection[0].parent.type === "COMPONENT_SET"
-            )
-          ) {
-            animationNodeId = selection[0].id;
-            isSelectingPreviewFrame = false;
-            figma.ui.postMessage({ type: "selection-mode-ended" });
-            figma.ui.postMessage({
-              type: "preview-frame-selected",
-              name: selection[0].name,
-            });
-            figma.notify(`Preview frame set to "${selection[0].name}"`);
+          if (selection.length === 1) {
             (async () => {
-              await prepareAndPopulatePreviewFrame();
+              const selected = selection[0];
+              const { componentSet, singleComponent } =
+                await resolveActiveComponentForPersistence();
+              const validationError = validatePreviewFrameCandidate(
+                selected,
+                componentSet,
+                singleComponent,
+              );
+              if (!validationError) {
+                animationNodeId = selected.id;
+                isSelectingPreviewFrame = false;
+                figma.ui.postMessage({ type: "selection-mode-ended" });
+                figma.ui.postMessage({
+                  type: "preview-frame-selected",
+                  name: selected.name,
+                });
+                figma.notify(`Preview frame set to "${selected.name}"`);
+                await prepareAndPopulatePreviewFrame();
+              } else {
+                figma.ui.postMessage({ type: "selection-mode-started" });
+              }
             })();
           } else {
             figma.ui.postMessage({ type: "selection-mode-started" });

@@ -76,11 +76,11 @@ export function serializeNode(node: SceneNode): SerializedNode {
     result.height = node.height;
   }
 
-  if ("fills" in node) {
-    result.fills = node.fills as readonly Paint[];
+  if ("fills" in node && node.fills !== figma.mixed) {
+    result.fills = node.fills as SerializedNode["fills"];
   }
-  if ("strokes" in node) {
-    result.strokes = node.strokes as readonly Paint[];
+  if ("strokes" in node && (node.strokes as unknown) !== figma.mixed) {
+    result.strokes = node.strokes as SerializedNode["strokes"];
   }
   if ("strokeWeight" in node && node.strokeWeight !== figma.mixed) {
     result.strokeWeight = node.strokeWeight;
@@ -184,15 +184,15 @@ export function serializeNode(node: SceneNode): SerializedNode {
     result.bottomRightRadius = node.bottomRightRadius;
   }
 
-  if ("fillGeometry" in node) {
-    result.fillGeometry = node.fillGeometry as readonly VectorPath[];
-  }
-
   if (node.type === "ELLIPSE" && "arcData" in node) {
     result.arcData = node.arcData;
   }
 
-  if ("children" in node && node.type !== "INSTANCE") {
+  if (
+    "children" in node &&
+    node.type !== "INSTANCE" &&
+    node.type !== "BOOLEAN_OPERATION"
+  ) {
     result.children = node.children.map(serializeNode);
   }
 

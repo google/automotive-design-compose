@@ -1336,6 +1336,57 @@
         line-height: 14px;
         color: var(--figma-color-text-secondary);
       }
+      /* Compact preview & compatibility diagnostics banner under route bar. */
+      .preview-diagnostics-banner {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 8px;
+        font-size: 10.5px;
+        line-height: 14px;
+        border-radius: 6px;
+        border: 1px solid var(--figma-color-border);
+        background-color: var(--figma-color-bg-secondary);
+        color: var(--figma-color-text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: help;
+      }
+      .preview-diagnostics-banner[hidden] {
+        display: none;
+      }
+      .preview-diagnostics-banner.is-info {
+        background-color: var(
+          --figma-color-bg-selected-secondary,
+          var(--figma-color-bg-secondary)
+        );
+        border-color: var(--figma-color-border-selected, var(--figma-color-border));
+        color: var(--figma-color-text);
+      }
+      .preview-diagnostics-banner.is-warning {
+        background-color: var(
+          --figma-color-bg-warning-tertiary,
+          rgba(245, 158, 11, 0.1)
+        );
+        border-color: var(
+          --figma-color-border-warning,
+          rgba(245, 158, 11, 0.45)
+        );
+        color: var(--dc-warning-text, #f5c242);
+      }
+      .preview-diagnostics-banner.is-error {
+        background-color: var(
+          --figma-color-bg-danger-tertiary,
+          rgba(239, 68, 68, 0.12)
+        );
+        border-color: var(
+          --figma-color-border-danger,
+          rgba(239, 68, 68, 0.5)
+        );
+        color: var(--dc-danger-text, #ff6b4a);
+        font-weight: 500;
+      }
       /* Inline guard banner before discarding unsaved edits on route/rule switch. */
       .unsaved-guard {
         display: flex;
@@ -4688,6 +4739,14 @@
           on the timeline.</span
         >
       </div>
+
+      <div
+        id="preview-diagnostics-banner"
+        class="preview-diagnostics-banner"
+        role="status"
+        aria-live="polite"
+        hidden
+      ></div>
 
       <div id="unsaved-guard" class="unsaved-guard" role="alert" hidden>
         <span id="unsaved-guard-text" class="unsaved-guard-text"></span>

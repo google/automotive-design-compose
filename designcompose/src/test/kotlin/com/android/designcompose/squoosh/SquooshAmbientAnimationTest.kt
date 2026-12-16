@@ -831,8 +831,10 @@ class SquooshAmbientAnimationTest {
         controller.tick(1_500_000_000L)
         val midFrame = controller.frameFor(9)!!
         applyAmbientFrameToNode(arcNode, midFrame)
-        assertThat(arcNode.view.data.container.shape.arc.startAngleDegrees).isWithin(1e-2f).of(90f)
-        assertThat(arcNode.view.data.container.shape.arc.sweepAngleDegrees).isWithin(1e-2f).of(135f)
+        assertThat(arcNode.view.data.container.shape.arc.startAngleDegrees).isWithin(1e-2f).of(-90f)
+        assertThat(arcNode.view.data.container.shape.arc.sweepAngleDegrees)
+            .isWithin(1e-2f)
+            .of(-135f)
         assertThat(arcNode.view.data.container.shape.arc.innerRadius).isWithin(1e-4f).of(0.5f)
 
         // Hiding node clears clock; re-showing restarts from progress 0 cleanly.

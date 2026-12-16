@@ -1061,9 +1061,11 @@ private fun applyAmbientShape(
     }
     if (arcValue != null && updatedShape.hasArc()) {
         val baseArc = updatedShape.arc
-        val startDeg = Math.toDegrees(arcValue.startingAngle.toDouble()).toFloat()
+        // Figma/proto ArcDataValue stores CW radians, while VectorArc stores CCW-positive degrees
+        // (ComputePaths negates startAngleDegrees/sweepAngleDegrees before Canvas.drawArc/arcTo).
+        val startDeg = -Math.toDegrees(arcValue.startingAngle.toDouble()).toFloat()
         val sweepDeg =
-            Math.toDegrees((arcValue.endingAngle - arcValue.startingAngle).toDouble()).toFloat()
+            -Math.toDegrees((arcValue.endingAngle - arcValue.startingAngle).toDouble()).toFloat()
         updatedShape =
             updatedShape.copy {
                 arc = vectorArc {

@@ -1149,6 +1149,7 @@ export class ControlPanel extends EventEmitter {
     const undoRedoGroup = document.getElementById("undo-redo-group");
     if (undoRedoGroup) undoRedoGroup.hidden = !state.valid;
     this.discardButton.hidden = !state.valid;
+    this.saveButton.hidden = !state.valid;
     for (const id of [
       "timeline-container",
       "animation-properties",

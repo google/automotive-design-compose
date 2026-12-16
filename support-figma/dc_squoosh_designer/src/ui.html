@@ -19,6 +19,41 @@
   <head>
     <meta charset="utf-8" />
     <style>
+      html:not(.figma-light):not(.figma-dark):not(.dc-theme-ready) {
+        background: transparent !important;
+      }
+      html:not(.figma-light):not(.figma-dark):not(.dc-theme-ready) body {
+        opacity: 0 !important;
+      }
+    </style>
+    <script>
+      (function () {
+        var root = document.documentElement;
+        function hasTheme() {
+          return root.classList.contains("figma-light") || root.classList.contains("figma-dark");
+        }
+        if (hasTheme()) return;
+        var reveal = function () {
+          root.classList.add("dc-theme-ready");
+        };
+        try {
+          var obs = new MutationObserver(function () {
+            if (hasTheme()) {
+              obs.disconnect();
+              reveal();
+            }
+          });
+          obs.observe(root, { attributes: true, attributeFilter: ["class"] });
+          setTimeout(function () {
+            obs.disconnect();
+            reveal();
+          }, 120);
+        } catch (_) {
+          reveal();
+        }
+      })();
+    </script>
+    <style>
       :root {
         color-scheme: light dark;
         --size-4: 8px;
@@ -1519,30 +1554,179 @@
         --dc-bg-surface: #252525;
         --dc-bg-card: #242424;
         --dc-bg-input: #1a1a1a;
+        --dc-bg-hover: rgba(255, 255, 255, 0.06);
+        --dc-bg-hover-strong: rgba(255, 255, 255, 0.09);
+        --dc-bg-subtle: rgba(255, 255, 255, 0.03);
+        --dc-bg-chip: #2f2f2f;
+        --dc-bg-pill: #262626;
+        --dc-bg-subcard: #1f1f1f;
+        --dc-bg-disabled: #2c2c2c;
         --dc-border: #333333;
         --dc-border-strong: #424242;
+        --dc-border-subtle: rgba(255, 255, 255, 0.05);
+        --dc-swatch-border: rgba(255, 255, 255, 0.22);
+        --dc-checker: #2e2e2e;
+        --dc-scrollbar: #3e3e3e;
         --dc-blue: #0d99ff;
         --dc-blue-hover: #007be5;
         --dc-blue-tint: rgba(13, 153, 255, 0.18);
+        --dc-blue-tint-active: rgba(13, 153, 255, 0.22);
+        --dc-blue-tint-hover: rgba(13, 153, 255, 0.28);
         --dc-blue-text: #56b6ff;
+        --dc-blue-text-hover: #7cc9ff;
+        --dc-purple: #9b7bff;
+        --dc-purple-tint: rgba(139, 92, 246, 0.2);
+        --dc-purple-text: #c4b5fd;
         --dc-text: #e8e8e8;
         --dc-text-muted: #8e8e8e;
+        --dc-text-soft: #b0b0b0;
+        --dc-text-hint: #7c7c7c;
+        --dc-text-disabled: #707070;
+        --dc-unsaved-text: #f5c242;
+        --dc-unsaved-bg: #463514;
+        --dc-unsaved-border: #6b501c;
+        --dc-unsaved-dot: #f5b82e;
+        --dc-success-text: #34d37d;
+        --dc-warning-text: #f5c242;
+        --dc-danger-text: #ff6b4a;
+        --dc-shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.32);
+        --dc-shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.52);
+        /* Timeline-specific tokens */
+        --dc-row-divider: rgba(255, 255, 255, 0.04);
+        --dc-rail: #525252;
+        --dc-rail-selected: #5c6875;
+        --dc-pill-bg: #202020;
+        --dc-pill-border: #3e3e3e;
+        --dc-pill-text: #e8e8e8;
+        --dc-pill-text-muted: #d4d4d4;
+        --dc-pill-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+        --dc-kf-bg: #9e9e9e;
+        --dc-kf-hover: #d4d4d4;
+        --dc-kf-locked: #8c8c8c;
+        --dc-kf-stroke: #1d1d1d;
+        --dc-prop-icon-selected: #cfe8ff;
       }
+      :root.figma-light,
       body.figma-light {
-        --dc-bg-base: var(--figma-color-bg, #ffffff);
-        --dc-bg-surface: var(--figma-color-bg-secondary, #f5f5f5);
+        color-scheme: light;
+        --dc-bg-base: var(--figma-color-bg-secondary, #f5f5f5);
+        --dc-bg-surface: var(--figma-color-bg, #ffffff);
         --dc-bg-card: var(--figma-color-bg, #ffffff);
-        --dc-bg-input: var(--figma-color-bg-secondary, #f5f5f5);
+        --dc-bg-input: var(--figma-color-bg-secondary, #f2f2f2);
+        --dc-bg-hover: rgba(0, 0, 0, 0.045);
+        --dc-bg-hover-strong: rgba(0, 0, 0, 0.08);
+        --dc-bg-subtle: rgba(0, 0, 0, 0.025);
+        --dc-bg-chip: #e8e8e8;
+        --dc-bg-pill: #efefef;
+        --dc-bg-subcard: #f7f7f7;
+        --dc-bg-disabled: #eaeaea;
         --dc-border: var(--figma-color-border, #e5e5e5);
-        --dc-border-strong: var(--figma-color-border-strong, #d0d0d0);
+        --dc-border-strong: #d0d0d0;
+        --dc-border-subtle: rgba(0, 0, 0, 0.06);
+        --dc-swatch-border: rgba(0, 0, 0, 0.16);
+        --dc-checker: #d8d8d8;
+        --dc-scrollbar: #c4c4c4;
+        --dc-blue: #0d99ff;
+        --dc-blue-hover: #007be5;
+        --dc-blue-tint: rgba(13, 153, 255, 0.12);
+        --dc-blue-tint-active: rgba(13, 153, 255, 0.14);
+        --dc-blue-tint-hover: rgba(13, 153, 255, 0.2);
+        --dc-blue-text: #0066b8;
+        --dc-blue-text-hover: #004e8c;
+        --dc-purple: #7c3aed;
+        --dc-purple-tint: rgba(124, 58, 237, 0.11);
+        --dc-purple-text: #6d28d9;
         --dc-text: var(--figma-color-text, #1e1e1e);
-        --dc-text-muted: var(--figma-color-text-secondary, #6e6e6e);
+        --dc-text-muted: var(--figma-color-text-secondary, #5c5c5c);
+        --dc-text-soft: #3a3a3a;
+        --dc-text-hint: #666666;
+        --dc-text-disabled: #9b9b9b;
+        --dc-unsaved-text: #855500;
+        --dc-unsaved-bg: #fff3cd;
+        --dc-unsaved-border: #e6c267;
+        --dc-unsaved-dot: #d98a00;
+        --dc-success-text: #0b7a42;
+        --dc-warning-text: #855500;
+        --dc-danger-text: #c92a0e;
+        --dc-shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
+        --dc-shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.14);
+        --dc-row-divider: rgba(0, 0, 0, 0.06);
+        --dc-rail: #c4c4c4;
+        --dc-rail-selected: #8aa8c7;
+        --dc-pill-bg: #ffffff;
+        --dc-pill-border: #d4d4d4;
+        --dc-pill-text: #1e1e1e;
+        --dc-pill-text-muted: #4a4a4a;
+        --dc-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+        --dc-kf-bg: #7a7a7a;
+        --dc-kf-hover: #404040;
+        --dc-kf-locked: #8c8c8c;
+        --dc-kf-stroke: #ffffff;
+        --dc-prop-icon-selected: #0066b8;
+      }
+      @media (prefers-color-scheme: light) {
+        :root:not(.figma-dark) {
+          color-scheme: light;
+          --dc-bg-base: var(--figma-color-bg-secondary, #f5f5f5);
+          --dc-bg-surface: var(--figma-color-bg, #ffffff);
+          --dc-bg-card: var(--figma-color-bg, #ffffff);
+          --dc-bg-input: var(--figma-color-bg-secondary, #f2f2f2);
+          --dc-bg-hover: rgba(0, 0, 0, 0.045);
+          --dc-bg-hover-strong: rgba(0, 0, 0, 0.08);
+          --dc-bg-subtle: rgba(0, 0, 0, 0.025);
+          --dc-bg-chip: #e8e8e8;
+          --dc-bg-pill: #efefef;
+          --dc-bg-subcard: #f7f7f7;
+          --dc-bg-disabled: #eaeaea;
+          --dc-border: var(--figma-color-border, #e5e5e5);
+          --dc-border-strong: #d0d0d0;
+          --dc-border-subtle: rgba(0, 0, 0, 0.06);
+          --dc-swatch-border: rgba(0, 0, 0, 0.16);
+          --dc-checker: #d8d8d8;
+          --dc-scrollbar: #c4c4c4;
+          --dc-blue-tint: rgba(13, 153, 255, 0.12);
+          --dc-blue-tint-active: rgba(13, 153, 255, 0.14);
+          --dc-blue-tint-hover: rgba(13, 153, 255, 0.2);
+          --dc-blue-text: #0066b8;
+          --dc-blue-text-hover: #004e8c;
+          --dc-purple: #7c3aed;
+          --dc-purple-tint: rgba(124, 58, 237, 0.11);
+          --dc-purple-text: #6d28d9;
+          --dc-text: var(--figma-color-text, #1e1e1e);
+          --dc-text-muted: var(--figma-color-text-secondary, #5c5c5c);
+          --dc-text-soft: #3a3a3a;
+          --dc-text-hint: #666666;
+          --dc-text-disabled: #9b9b9b;
+          --dc-unsaved-text: #855500;
+          --dc-unsaved-bg: #fff3cd;
+          --dc-unsaved-border: #e6c267;
+          --dc-unsaved-dot: #d98a00;
+          --dc-success-text: #0b7a42;
+          --dc-warning-text: #855500;
+          --dc-danger-text: #c92a0e;
+          --dc-shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
+          --dc-shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.14);
+          --dc-row-divider: rgba(0, 0, 0, 0.06);
+          --dc-rail: #c4c4c4;
+          --dc-rail-selected: #8aa8c7;
+          --dc-pill-bg: #ffffff;
+          --dc-pill-border: #d4d4d4;
+          --dc-pill-text: #1e1e1e;
+          --dc-pill-text-muted: #4a4a4a;
+          --dc-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+          --dc-kf-bg: #7a7a7a;
+          --dc-kf-hover: #404040;
+          --dc-kf-locked: #8c8c8c;
+          --dc-kf-stroke: #ffffff;
+          --dc-prop-icon-selected: #0066b8;
+        }
       }
       body {
         background-color: var(--dc-bg-base);
         color: var(--dc-text);
       }
-      body:not(.figma-light) {
+      :root:not(.figma-light),
+      :root:not(.figma-light) body {
         color-scheme: dark;
       }
       /* Image 1: Tab bar with active dark pill + blue underline and right-side actions */
@@ -1569,7 +1753,7 @@
       }
       .tab:hover {
         color: var(--dc-text);
-        background-color: rgba(255, 255, 255, 0.04);
+        background-color: var(--dc-bg-hover);
       }
       .tab[aria-selected="true"] {
         font-weight: 600;
@@ -1621,7 +1805,7 @@
         cursor: pointer;
       }
       .tab-bar-actions button:hover:not(:disabled) {
-        background-color: rgba(255, 255, 255, 0.06);
+        background-color: var(--dc-bg-hover);
       }
       .tab-bar-actions button:disabled {
         opacity: 0.4;
@@ -1638,8 +1822,8 @@
         background-color: var(--dc-blue-hover);
       }
       .tab-bar-actions button.btn-primary:disabled {
-        background-color: #2c2c2c;
-        color: #707070;
+        background-color: var(--dc-bg-disabled);
+        color: var(--dc-text-disabled);
         border-color: var(--dc-border);
         opacity: 1;
       }
@@ -1649,15 +1833,15 @@
         border-radius: 6px;
         font-size: 11.5px;
         font-weight: 500;
-        color: #f5c242;
-        background-color: #463514;
-        border: 1px solid #6b501c;
+        color: var(--dc-unsaved-text);
+        background-color: var(--dc-unsaved-bg);
+        border: 1px solid var(--dc-unsaved-border);
         gap: 6px;
       }
       .unsaved-dot {
         width: 7px;
         height: 7px;
-        background-color: #f5b82e;
+        background-color: var(--dc-unsaved-dot);
       }
       .undo-redo-group {
         display: inline-flex;
@@ -1666,6 +1850,9 @@
         border-radius: 6px;
         overflow: hidden;
         background-color: var(--dc-bg-surface);
+      }
+      .undo-redo-group:has(button:first-child:disabled):has(button:last-child:disabled) {
+        border-color: var(--dc-border);
       }
       .tab-bar-actions .undo-redo-group button {
         width: 28px;
@@ -1687,17 +1874,17 @@
       .tab-bar-actions button.issues-indicator[data-level="none"] {
         background-color: rgba(20, 174, 92, 0.16);
         border-color: rgba(20, 174, 92, 0.55);
-        color: #34d37d;
+        color: var(--dc-success-text);
       }
       .tab-bar-actions button.issues-indicator[data-level="warning"] {
         background-color: rgba(245, 184, 46, 0.16);
         border-color: rgba(245, 184, 46, 0.55);
-        color: #f5c242;
+        color: var(--dc-warning-text);
       }
       .tab-bar-actions button.issues-indicator[data-level="error"] {
         background-color: rgba(242, 72, 34, 0.16);
         border-color: rgba(242, 72, 34, 0.55);
-        color: #ff6b4a;
+        color: var(--dc-danger-text);
       }
       .issues-indicator .issues-label {
         font-size: 11.5px;
@@ -1763,22 +1950,22 @@
         font-weight: 400;
       }
       .tab-bar .more-menu button:hover:not(:disabled) {
-        background-color: rgba(255, 255, 255, 0.08);
+        background-color: var(--dc-bg-hover-strong);
       }
       .tab-bar .motion-more-btn {
         width: 28px;
         height: 28px;
         padding: 0;
+        display: inline-flex;
+        align-items: center;
         justify-content: center;
         background: transparent;
         border-color: transparent;
         color: var(--dc-text-muted);
-        font-size: 15px;
-        letter-spacing: 1px;
       }
       .tab-bar .motion-more-btn:hover:not(:disabled) {
         color: var(--dc-text);
-        background-color: rgba(255, 255, 255, 0.06);
+        background-color: var(--dc-bg-hover);
       }
       .motion-issues-wrap {
         position: relative;
@@ -1797,31 +1984,45 @@
       }
       .toolbar-check:has(input:checked),
       .toolbar-check.is-active {
-        background-color: rgba(13, 153, 255, 0.22);
-        color: #5eb9ff;
+        background-color: var(--dc-blue-tint-active);
+        color: var(--dc-blue-text);
         border-color: transparent;
       }
       .toolbar-check:has(input:checked):hover,
       .toolbar-check.is-active:hover {
-        background-color: rgba(13, 153, 255, 0.28);
-        color: #7cc9ff;
+        background-color: var(--dc-blue-tint-hover);
+        color: var(--dc-blue-text-hover);
       }
-      #controls .toolbar-icon-btn {
+      #controls .toolbar-icon-btn,
+      #editor .toolbar-icon-btn {
         width: 28px;
         height: 28px;
         padding: 0;
+        display: inline-flex;
+        align-items: center;
         justify-content: center;
         background-color: var(--dc-bg-input);
         border: 1px solid var(--dc-border);
+        border-radius: 6px;
         color: var(--dc-text-muted);
+        flex-shrink: 0;
       }
-      #controls .toolbar-icon-btn:hover:not(:disabled) {
+      #controls .toolbar-icon-btn:hover:not(:disabled),
+      #editor .toolbar-icon-btn:hover:not(:disabled) {
         color: var(--dc-text);
         border-color: var(--dc-border-strong);
       }
-      #controls .toolbar-icon-btn.btn-danger-outline:hover:not(:disabled) {
-        color: #ff6b4a;
-        border-color: rgba(242, 72, 34, 0.55);
+      #controls .toolbar-icon-btn.btn-danger-outline,
+      #editor .toolbar-icon-btn.btn-danger-outline {
+        color: var(--dc-danger-text) !important;
+        border-color: var(--dc-border) !important;
+        background-color: var(--dc-bg-input) !important;
+      }
+      #controls .toolbar-icon-btn.btn-danger-outline:hover:not(:disabled),
+      #editor .toolbar-icon-btn.btn-danger-outline:hover:not(:disabled) {
+        color: var(--dc-danger-text) !important;
+        border-color: rgba(242, 72, 34, 0.55) !important;
+        background-color: rgba(242, 72, 34, 0.08) !important;
       }
       .compact-route-pill {
         display: inline-flex;
@@ -1906,26 +2107,64 @@
       #editor .panel {
         background-color: var(--dc-bg-card);
         border: 1px solid var(--dc-border);
+        border-top: 2px solid var(--dc-border);
         border-radius: 10px;
         overflow: hidden;
         display: flex;
         flex-direction: column;
       }
+      #editor #animation-section-properties {
+        border-top-color: var(--dc-blue);
+      }
+      #editor #keyframe-properties[data-kind="custom"] {
+        border-top-color: var(--dc-purple);
+      }
       #editor .panel-header {
-        padding: 12px 14px 6px;
+        padding: 10px 14px 6px;
+        min-height: 40px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
         background: transparent;
         border-bottom: none;
       }
       #editor .panel-header-left {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
+        gap: 7px;
         min-width: 0;
+      }
+      #editor .panel-header-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .panel-kind-icon {
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        background-color: var(--dc-bg-input);
+        color: var(--dc-text-muted);
+      }
+      .panel-kind-icon.is-segment {
+        background-color: var(--dc-blue-tint);
+        color: var(--dc-blue-text);
+      }
+      .panel-kind-icon.is-keyframe-custom {
+        background-color: var(--dc-purple-tint);
+        color: var(--dc-purple-text);
       }
       #editor .panel-header h3 {
         font-size: 12.5px;
         font-weight: 600;
         color: var(--dc-text);
+        white-space: nowrap;
       }
       .route-pill {
         padding: 3px 9px;
@@ -1935,9 +2174,14 @@
         background-color: var(--dc-blue-tint);
         color: var(--dc-blue-text);
         border: none;
+        white-space: nowrap;
+      }
+      .route-pill.is-keyframe {
+        background-color: var(--dc-purple-tint);
+        color: var(--dc-purple-text);
       }
       .route-pill.is-locked {
-        background-color: rgba(255, 255, 255, 0.07);
+        background-color: var(--dc-bg-hover);
         color: var(--dc-text-muted);
       }
       .form-grid {
@@ -1946,14 +2190,17 @@
         padding: 6px 14px 14px;
       }
       #animation-section-properties .form-grid {
-        grid-template-columns: 76px minmax(0, 1fr);
-        gap: 6px 10px;
+        grid-template-columns: 60px minmax(0, 1fr);
+        gap: 7px 10px;
         padding: 6px 14px 14px;
       }
       #keyframe-properties .form-grid {
-        grid-template-columns: 44px minmax(0, 1fr) 54px minmax(0, 1fr);
+        grid-template-columns: 60px minmax(0, 1fr);
         gap: 10px 10px;
         padding: 6px 14px 14px;
+      }
+      #keyframe-properties .kf-time-wrap {
+        max-width: 160px;
       }
       #editor input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
       #editor select {
@@ -1986,42 +2233,49 @@
         display: flex;
         align-items: center;
         flex-wrap: wrap;
-        gap: 4px;
-        min-height: 22px;
+        gap: 6px;
+        min-height: 24px;
         height: auto;
-        padding: 2px 0;
+        padding: 0;
         background: transparent;
         border: none;
         border-radius: 0;
         color: var(--dc-text);
-        font-size: 11px;
+        font-size: 11.5px;
         line-height: 16px;
         min-width: 0;
         overflow: hidden;
         font-variant-numeric: tabular-nums;
       }
-      .section-playhead-label {
+      .readonly-chip {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        white-space: nowrap;
+        gap: 4px;
+        padding: 3px 8px;
+        border-radius: 6px;
+        background-color: var(--dc-bg-input);
+        border: none;
+        color: var(--dc-text);
+        font-size: 11.5px;
+        line-height: 16px;
+        min-width: 0;
+        max-width: 100%;
         font-variant-numeric: tabular-nums;
       }
-      .playhead-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: #f24822;
-        flex-shrink: 0;
-      }
       .section-playhead-box {
-        min-height: 22px;
+        min-height: 24px;
       }
       #section-playhead-value {
         display: inline-flex;
         align-items: center;
         min-width: 0;
         max-width: 100%;
+      }
+      .playhead-time-tag {
+        color: var(--dc-text-muted);
+        font-size: 10.5px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
       }
       .section-playhead-outside {
         display: inline-flex;
@@ -2052,20 +2306,18 @@
       }
       .range-arrow {
         color: var(--dc-text-muted);
-        margin: 0 4px;
+        margin: 0;
       }
       .kf-remove-btn {
-        height: 26px !important;
-        padding: 0 9px !important;
-        font-size: 11px !important;
-        gap: 5px !important;
-        background-color: var(--dc-bg-input) !important;
-        border: 1px solid var(--dc-border-strong) !important;
-        color: var(--dc-text) !important;
+        width: 28px !important;
+        height: 28px !important;
+        padding: 0 !important;
       }
-      .kf-remove-btn:hover:not(:disabled) {
-        color: #ff6b4a !important;
-        border-color: rgba(242, 72, 34, 0.55) !important;
+      .kf-remove-btn[hidden],
+      #section-playhead-value[hidden],
+      .playhead-time-tag[hidden],
+      .section-playhead-outside[hidden] {
+        display: none !important;
       }
       .kf-value-wrap {
         grid-column: 1 / -1;
@@ -2079,11 +2331,11 @@
         gap: 6px;
         font-size: 10.5px;
         line-height: 15px;
-        color: #7c7c7c;
-        border-top: 1px solid rgba(255, 255, 255, 0.05);
+        color: var(--dc-text-hint);
+        border-top: 1px solid var(--dc-border-subtle);
       }
       .panel-hint strong {
-        color: #b0b0b0;
+        color: var(--dc-text-soft);
         font-weight: 600;
       }
       .panel-hint-icon {
@@ -2193,7 +2445,7 @@
         background: var(--dc-bg-card);
         border: 1px solid var(--dc-border-strong);
         border-radius: 10px;
-        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.32);
+        box-shadow: var(--dc-shadow-popover);
         overflow: hidden;
         user-select: none;
       }
@@ -2395,10 +2647,10 @@
         border-radius: 4px;
         border: 1px solid var(--dc-border-strong);
         background-image:
-          linear-gradient(45deg, #2e2e2e 25%, transparent 25%),
-          linear-gradient(-45deg, #2e2e2e 25%, transparent 25%),
-          linear-gradient(45deg, transparent 75%, #2e2e2e 75%),
-          linear-gradient(-45deg, transparent 75%, #2e2e2e 75%);
+          linear-gradient(45deg, var(--dc-checker) 25%, transparent 25%),
+          linear-gradient(-45deg, var(--dc-checker) 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, var(--dc-checker) 75%),
+          linear-gradient(-45deg, transparent 75%, var(--dc-checker) 75%);
         background-size: 8px 8px;
         background-position: 0 0, 0 4px, 4px -4px, -4px 0;
         overflow: hidden;
@@ -2470,7 +2722,7 @@
       }
       #editor button.grad-add-btn:hover:not(:disabled) {
         border-color: var(--dc-border-strong);
-        background-color: #2c2c2c;
+        background-color: var(--dc-bg-hover);
       }
       .grad-swatch-input {
         width: 24px !important;
@@ -2532,7 +2784,7 @@
         gap: 6px;
         padding: 2px 7px;
         border-radius: 5px;
-        background-color: #262626;
+        background-color: var(--dc-bg-pill);
         border: 1px solid var(--dc-border);
         font-size: 11px;
         line-height: 16px;
@@ -2545,7 +2797,7 @@
       .prop-pill.is-positive {
         background-color: rgba(20, 174, 92, 0.14);
         border-color: rgba(20, 174, 92, 0.4);
-        color: #34d37d;
+        color: var(--dc-success-text);
       }
       .prop-pill.is-muted {
         color: var(--dc-text-muted);
@@ -2554,7 +2806,7 @@
         width: 12px;
         height: 12px;
         border-radius: 3px;
-        border: 1px solid rgba(255, 255, 255, 0.22);
+        border: 1px solid var(--dc-swatch-border);
         flex-shrink: 0;
       }
       .prop-mono {
@@ -2570,7 +2822,7 @@
         font-size: 10px;
         padding: 0 5px;
         border-radius: 3px;
-        background-color: rgba(255, 255, 255, 0.06);
+        background-color: var(--dc-bg-hover);
         color: var(--dc-text-muted);
       }
       .prop-stack {
@@ -2586,10 +2838,10 @@
         overflow: hidden;
         border: 1px solid var(--dc-border);
         background-image:
-          linear-gradient(45deg, #2e2e2e 25%, transparent 25%),
-          linear-gradient(-45deg, #2e2e2e 25%, transparent 25%),
-          linear-gradient(45deg, transparent 75%, #2e2e2e 75%),
-          linear-gradient(-45deg, transparent 75%, #2e2e2e 75%);
+          linear-gradient(45deg, var(--dc-checker) 25%, transparent 25%),
+          linear-gradient(-45deg, var(--dc-checker) 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, var(--dc-checker) 75%),
+          linear-gradient(-45deg, transparent 75%, var(--dc-checker) 75%);
         background-size: 6px 6px;
       }
       .prop-color-strip-fill {
@@ -2616,7 +2868,7 @@
         gap: 6px;
         padding: 8px;
         border-radius: 7px;
-        background-color: #1f1f1f;
+        background-color: var(--dc-bg-subcard);
         border: 1px solid var(--dc-border);
       }
       .prop-shadow-top {
@@ -2809,7 +3061,7 @@
         background-color: var(--dc-bg-card);
         border: 1px solid var(--dc-border-strong);
         border-radius: 10px;
-        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+        box-shadow: var(--dc-shadow-menu);
         overflow: visible;
       }
       #motion-issues-panel::before {
@@ -2849,7 +3101,7 @@
         width: 18px;
         height: 18px;
         flex-shrink: 0;
-        color: #20c969;
+        color: var(--dc-success-text);
         margin-top: 1px;
       }
       .issues-empty-title {
@@ -2874,7 +3126,7 @@
       }
       .tab-bar-actions #motion-issues-close:hover {
         color: var(--dc-text);
-        background-color: rgba(255, 255, 255, 0.08);
+        background-color: var(--dc-bg-hover-strong);
       }
       .tab-bar-actions button.issues-item-node {
         display: inline;
@@ -2925,7 +3177,7 @@
         gap: 6px;
       }
       .motion-group-kind {
-        background-color: rgba(255, 255, 255, 0.06);
+        background-color: var(--dc-bg-hover);
         border: none;
         padding: 1px 6px;
         border-radius: 4px;
@@ -2942,7 +3194,7 @@
         border-top-color: var(--dc-border);
       }
       .motion-row:hover {
-        background-color: rgba(255, 255, 255, 0.03);
+        background-color: var(--dc-bg-subtle);
       }
       .motion-row-status-label {
         position: absolute;
@@ -2973,7 +3225,7 @@
         color: var(--dc-text);
       }
       #motion-view button.motion-row-clear:hover {
-        background-color: rgba(255, 255, 255, 0.08);
+        background-color: var(--dc-bg-hover-strong);
       }
       #motion-view .motion-row button.motion-row-clear[data-confirm="true"] {
         width: auto;
@@ -2981,7 +3233,7 @@
         font-size: 10.5px;
       }
       .motion-chip {
-        background-color: #2f2f2f;
+        background-color: var(--dc-bg-chip);
         border: none;
         border-radius: 4px;
         padding: 2px 7px;
@@ -3029,7 +3281,7 @@
       .motion-list,
       .issues-panel-body {
         scrollbar-width: thin;
-        scrollbar-color: #3e3e3e transparent;
+        scrollbar-color: var(--dc-scrollbar) transparent;
       }
       .node-tree::-webkit-scrollbar,
       .timeline-grid::-webkit-scrollbar,
@@ -3054,7 +3306,7 @@
       #editor::-webkit-scrollbar-thumb,
       .motion-list::-webkit-scrollbar-thumb,
       .issues-panel-body::-webkit-scrollbar-thumb {
-        background-color: #3e3e3e;
+        background-color: var(--dc-scrollbar);
         border-radius: 4px;
       }
       .empty-state-pills {
@@ -3083,7 +3335,7 @@
       }
       button.empty-state-pill:hover {
         border-color: var(--dc-border-strong);
-        background-color: #2d2d2d;
+        background-color: var(--dc-bg-hover);
       }
       /* Blocks that are switched off as a whole with the `inert` attribute. */
       [inert] {
@@ -3173,6 +3425,7 @@
           id="save-button"
           class="btn-primary"
           disabled
+          hidden
           title="Save transition settings and custom keyframes into Figma"
         >
           Save
@@ -3254,7 +3507,11 @@
             aria-label="More Motion actions"
             title="More Motion actions"
           >
-            ⋯
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <circle cx="3" cy="7" r="1.2" fill="currentColor" />
+              <circle cx="7" cy="7" r="1.2" fill="currentColor" />
+              <circle cx="11" cy="7" r="1.2" fill="currentColor" />
+            </svg>
           </button>
           <div id="motion-more-menu" class="more-menu" role="menu" hidden>
             <button
@@ -3303,7 +3560,6 @@
         Pick any component set on the canvas to choreograph smooth transitions between its states.
       </p>
       <div class="empty-state-pills">
-        <span class="empty-state-pill">Works with any Figma Component Set</span>
         <button id="empty-switch-motion-button" type="button" class="empty-state-pill">
           Switch to Motion tab for ambient animations →
         </button>
@@ -3357,7 +3613,11 @@
             title="More actions: Export, Import, Clear Preview, Reset, Developer tools"
             aria-label="More actions"
           >
-            ⋯
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <circle cx="3" cy="7" r="1.2" fill="currentColor" />
+              <circle cx="7" cy="7" r="1.2" fill="currentColor" />
+              <circle cx="11" cy="7" r="1.2" fill="currentColor" />
+            </svg>
           </button>
           <div id="more-actions-menu" class="more-menu" role="menu" hidden>
             <button
@@ -3457,8 +3717,8 @@
           aria-label="Delete rule"
           title="Delete the active transition rule"
         >
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-            <path d="M2.5 3.5h7M4.5 3.5V2.4c0-.3.2-.5.5-.5h2c.3 0 .5.2.5.5v1.1M3.5 3.5l.4 6c0 .4.3.6.7.6h2.8c.4 0 .7-.2.7-.6l.4-6M5 5.5v2.8M7 5.5v2.8" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" />
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2.75 4.25h10.5M5.75 4.25V3a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1v1.25M4 4.25l.55 8.1a1.25 1.25 0 0 0 1.25 1.15h4.4a1.25 1.25 0 0 0 1.25-1.15L12 4.25M6.5 7v3.75M9.5 7v3.75" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
       </div>
@@ -3508,7 +3768,16 @@
       <div id="editor-content">
         <div class="panel" id="animation-properties" inert>
           <div class="panel-header">
-            <h3>Transition Settings</h3>
+            <div class="panel-header-left">
+              <span class="panel-kind-icon" aria-hidden="true">
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+                  <circle cx="2.5" cy="3" r="1.5" fill="currentColor" />
+                  <path d="M4 3h4a2 2 0 0 1 0 3H4a2 2 0 0 0 0 3h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+                  <circle cx="9.5" cy="9" r="1.5" stroke="currentColor" stroke-width="1.2" />
+                </svg>
+              </span>
+              <h3>Transition Settings</h3>
+            </div>
             <span id="transition-route-badge" class="route-pill"></span>
           </div>
           <div class="form-grid">
@@ -3564,9 +3833,10 @@
               </svg>
               <select id="easing" title="Default easing curve for tracks set to Inherit">
                 <option value="Linear">Linear</option>
-                <option value="EaseInOut">Ease In Out</option>
+                <option value="Instant">Instant</option>
                 <option value="EaseIn">Ease In</option>
                 <option value="EaseOut">Ease Out</option>
+                <option value="EaseInOut">Ease In Out</option>
                 <option value="EaseInCubic">Ease In Cubic</option>
                 <option value="EaseOutCubic">Ease Out Cubic</option>
                 <option value="EaseInOutCubic">Ease In Out Cubic</option>
@@ -3589,24 +3859,30 @@
             <span>Changes preview immediately. Click <strong>Save</strong> above to write to Figma.</span>
           </div>
         </div>
-        <div class="panel" id="keyframe-properties">
+        <div class="panel" id="keyframe-properties" data-kind="empty">
           <div class="panel-header">
             <div class="panel-header-left">
+              <span id="keyframe-kind-icon" class="panel-kind-icon" aria-hidden="true">
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+                  <path d="M6 1.6L10.4 6L6 10.4L1.6 6Z" fill="currentColor" />
+                </svg>
+              </span>
               <h3 id="keyframe-panel-title">Keyframe / Segment</h3>
-              <span id="keyframe-kind-badge" class="route-pill" hidden></span>
             </div>
-            <button
-              id="remove-keyframe-button"
-              class="btn-danger-outline kf-remove-btn"
-              aria-label="Remove Keyframe"
-              title="Delete this custom intermediate keyframe"
-              hidden
-            >
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path d="M2.5 3.5h7M4.5 3.5V2.4c0-.3.2-.5.5-.5h2c.3 0 .5.2.5.5v1.1M3.5 3.5l.4 6c0 .4.3.6.7.6h2.8c.4 0 .7-.2.7-.6l.4-6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              Remove
-            </button>
+            <div class="panel-header-right">
+              <span id="keyframe-kind-badge" class="route-pill" hidden></span>
+              <button
+                id="remove-keyframe-button"
+                class="toolbar-icon-btn btn-danger-outline kf-remove-btn"
+                aria-label="Remove keyframe"
+                title="Delete this custom intermediate keyframe"
+                hidden
+              >
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2.75 4.25h10.5M5.75 4.25V3a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1v1.25M4 4.25l.55 8.1a1.25 1.25 0 0 0 1.25 1.15h4.4a1.25 1.25 0 0 0 1.25-1.15L12 4.25M6.5 7v3.75M9.5 7v3.75" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
           </div>
           <div id="keyframe-empty-state" class="empty-inspector-state">
             <svg
@@ -3635,27 +3911,16 @@
               <span id="keyframe-id"></span>
               <span id="keyframe-variant-name"></span>
               <span id="keyframe-property-name"></span>
+              <span id="keyframe-node-name"></span>
               <input type="checkbox" id="keyframe-locked-status" disabled />
               <input type="number" id="keyframe-fraction-input" step="0.001" min="0" max="1" />
+              <input type="number" id="keyframe-position-percent-input" step="1" min="0" max="100" />
             </div>
             <div class="form-grid">
               <label for="keyframe-time-input" class="figma-label" title="Timestamp of this keyframe in seconds">Time</label>
-              <div class="input-unit-wrap">
+              <div class="input-unit-wrap kf-time-wrap">
                 <input type="number" id="keyframe-time-input" step="0.01" title="Timestamp of this keyframe in seconds" />
                 <span class="input-unit-suffix" aria-hidden="true">s</span>
-              </div>
-
-              <label for="keyframe-position-percent-input" class="figma-label" title="Normalized position (0% to 100%) along the active transition">Position</label>
-              <div class="input-unit-wrap">
-                <input
-                  type="number"
-                  id="keyframe-position-percent-input"
-                  step="1"
-                  min="0"
-                  max="100"
-                  title="Position (0% to 100%) along the active transition"
-                />
-                <span class="input-unit-suffix" aria-hidden="true">%</span>
               </div>
 
               <div class="kf-value-wrap">
@@ -3713,11 +3978,6 @@
                   </div>
                 </div>
               </div>
-              <span
-                id="keyframe-node-name"
-                class="kf-meta-link kf-value-wrap"
-                title="Click to select this layer on the Figma canvas"
-              ></span>
             </div>
             <div
               id="keyframe-anchor-hint"
@@ -3739,7 +3999,7 @@
                 <circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2" />
                 <path d="M7 6.3v3.3M7 4.2h.01" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
               </svg>
-              <span>Drag the diamond on the timeline to move it, or double-click it / press <strong>Remove</strong> to delete.</span>
+              <span>Drag the diamond on the timeline to move it, or double-click it / click the trash icon to delete.</span>
             </div>
           </div>
           <div id="multi-keyframes-list" hidden>
@@ -3759,7 +4019,16 @@
           hidden
         >
           <div class="panel-header">
-            <h3>Segment Properties</h3>
+            <div class="panel-header-left">
+              <span class="panel-kind-icon is-segment" aria-hidden="true">
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+                  <path d="M2.5 6h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  <circle cx="2" cy="6" r="1.4" fill="currentColor" />
+                  <circle cx="10" cy="6" r="1.4" fill="currentColor" />
+                </svg>
+              </span>
+              <h3>Segment</h3>
+            </div>
             <span id="section-route-badge" class="route-pill"></span>
           </div>
           <div hidden>
@@ -3769,27 +4038,25 @@
           <div class="form-grid">
             <label class="figma-label" title="Start and end timestamps of this segment in seconds">Range</label>
             <div class="readonly-field-box" title="Start and end timestamps of this segment in seconds">
-              <span><span id="section-start-time"></span>s</span>
+              <span class="readonly-chip"><span><span id="section-start-time"></span>s</span></span>
               <span class="range-arrow" aria-hidden="true">→</span>
-              <span><span id="section-end-time"></span>s</span>
+              <span class="readonly-chip"><span><span id="section-end-time"></span>s</span></span>
             </div>
 
             <label class="figma-label" title="Interpolated property values at the start and end of this segment">Value</label>
             <div class="readonly-field-box section-value-box" title="Start and end values for this segment">
               <div class="section-value-row">
-                <span id="section-start-value"></span><span id="section-value-sep" class="range-arrow">→</span><span id="section-end-value"></span>
+                <span id="section-start-value" class="readonly-chip"></span><span id="section-value-sep" class="range-arrow">→</span><span id="section-end-value" class="readonly-chip"></span>
               </div>
               <div id="section-value-extra" hidden></div>
             </div>
 
-            <label class="figma-label section-playhead-label" id="section-playhead-label" title="Interpolated value at the current playhead position">
-              <span class="playhead-dot" aria-hidden="true"></span>
-              <span>At <span id="section-playhead-time">0.00</span>s</span>
-            </label>
+            <label class="figma-label" id="section-playhead-label" title="Interpolated value at the current playhead position">Current</label>
             <div class="readonly-field-box section-playhead-box" id="section-playhead-value-box" title="Live interpolated value at the current playhead position">
-              <span id="section-playhead-value"></span>
+              <span id="section-playhead-value" class="readonly-chip"></span>
+              <span id="section-playhead-time-tag" class="playhead-time-tag">at <span id="section-playhead-time">0.00</span>s</span>
               <span id="section-playhead-outside" class="section-playhead-outside" hidden>
-                <span>Outside this segment</span>
+                <span>Outside segment</span>
                 <span aria-hidden="true">·</span>
                 <button id="section-playhead-jump" type="button" class="inline-jump-link">Jump to 0.00s</button>
               </span>

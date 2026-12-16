@@ -320,7 +320,7 @@ export class DataMapper {
           node.type,
         );
 
-        if (parentId) {
+        if (parentId && parentId !== effectiveId) {
           const parentNode = nodesMap.get(parentId);
           if (
             parentNode &&
@@ -329,7 +329,11 @@ export class DataMapper {
             parentNode.children.push(timelineNode);
           }
         }
-        if (node.children) {
+        if (
+          node.children &&
+          node.type !== "INSTANCE" &&
+          node.type !== "BOOLEAN_OPERATION"
+        ) {
           node.children.forEach((child) => traverse(child, effectiveId));
         }
       };
@@ -345,11 +349,16 @@ export class DataMapper {
       rootNode.name = options.rootName;
     }
 
-    const flattenNodes = (nodes: Node[]): Node[] => {
-      let flat: Node[] = [];
+    const flattenNodes = (
+      nodes: Node[],
+      visited = new Set<string>(),
+    ): Node[] => {
+      const flat: Node[] = [];
       for (const node of nodes) {
+        if (visited.has(node.id)) continue;
+        visited.add(node.id);
         flat.push(node);
-        flat = flat.concat(flattenNodes(node.children));
+        flat.push(...flattenNodes(node.children, visited));
       }
       return flat;
     };
@@ -358,20 +367,25 @@ export class DataMapper {
     const isPairMode = options.pairCustomKeyframes !== undefined;
     const variantCount = serializedVariants.length;
 
+    // Pre-collect per-variant animation node maps once (O(N * V) instead of O(N^2 * V)).
+    const variantNodesMaps = serializedVariants.map((variant) => {
+      const map = new Map<string, AnimationNode>();
+      this.collectAnimationNodes(
+        variant as unknown as AnimationNode,
+        null,
+        true,
+        map,
+      );
+      return map;
+    });
+
     allNodes.forEach((node) => {
       const properties: {
         [key: string]: (number | string | boolean | undefined)[];
       } = {};
       const nodePresence: boolean[] = new Array(variantCount).fill(false);
 
-      serializedVariants.forEach((variant: SerializedNode, vIndex) => {
-        const variantNodesMap = new Map();
-        this.collectAnimationNodes(
-          variant as unknown as AnimationNode,
-          null,
-          true,
-          variantNodesMap,
-        );
+      variantNodesMaps.forEach((variantNodesMap, vIndex) => {
         const figmaNode = variantNodesMap.get(node.id);
 
         if (figmaNode) {
@@ -789,7 +803,11 @@ export class DataMapper {
       decomposedTransform: decomposedLocal,
     });
 
-    if (node.children)
+    if (
+      node.children &&
+      node.type !== "INSTANCE" &&
+      node.type !== "BOOLEAN_OPERATION"
+    ) {
       node.children.forEach((child: AnimationNode) =>
         this.collectAnimationNodes(
           child,
@@ -798,6 +816,7 @@ export class DataMapper {
           map,
         ),
       );
+    }
   }
 
   /**

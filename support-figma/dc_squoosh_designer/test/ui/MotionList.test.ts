@@ -357,7 +357,7 @@ describe("MotionList", () => {
         ".motion-row-repeat .motion-row-none",
       )!;
       expect(dash.textContent).toBe("\u2014");
-      expect(dash.title).toBe("Press Import Motion first");
+      expect(dash.title).toBe("Import this layer first");
     });
 
     it("shows the repeat of an instance as text, not as a control", () => {
@@ -665,7 +665,7 @@ describe("MotionList", () => {
     it("counts the rows of every filter", () => {
       expect(text(el("motion-filter-all"), ".motion-filter-count")).toBe("6");
       expect(text(el("motion-filter-issues"), ".motion-filter-count")).toBe(
-        "3",
+        "2",
       );
       expect(
         text(el("motion-filter-not-exported"), ".motion-filter-count"),
@@ -676,7 +676,7 @@ describe("MotionList", () => {
     it("shows only rows that need attention under Issues, and hides empty groups", () => {
       el("motion-filter-issues").click();
 
-      expect(shownRowIds()).toEqual(["1:3", "1:4", "1:10"]);
+      expect(shownRowIds()).toEqual(["1:3", "1:10"]);
       expect(texts(document, ".motion-group-name")).toEqual([
         "Dial / State=Drive",
         "Dial / State=Park",
@@ -688,7 +688,7 @@ describe("MotionList", () => {
         "false",
       );
       expect(text(groupEl("0:1:1"), ".motion-group-rows")).toBe(
-        "2 of 3 layers shown",
+        "1 of 3 layers shown",
       );
     });
 

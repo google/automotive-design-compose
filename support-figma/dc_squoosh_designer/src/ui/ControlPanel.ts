@@ -50,7 +50,6 @@ export class ControlPanel extends EventEmitter {
   private redoButton: HTMLButtonElement | null;
   private saveButton: HTMLButtonElement;
   private discardButton: HTMLButtonElement;
-  private pingButton: HTMLButtonElement;
   private clearPreviewButton: HTMLButtonElement;
   private exportButton: HTMLButtonElement;
   private importButton: HTMLButtonElement;
@@ -61,7 +60,6 @@ export class ControlPanel extends EventEmitter {
   private motionModeSelect: HTMLSelectElement | null;
   private motionRepeatSelect: HTMLSelectElement | null;
   private motionDirectionSelect: HTMLSelectElement | null;
-  private clearAmbientButton: HTMLButtonElement | null;
   private checkMotionButton: HTMLButtonElement | null;
   private motionStatusDisplay: HTMLElement | null;
   private keyframeSelect: HTMLSelectElement;
@@ -78,8 +76,6 @@ export class ControlPanel extends EventEmitter {
   private newRuleButton: HTMLButtonElement | null;
   private moreActionsButton: HTMLButtonElement | null;
   private moreActionsMenu: HTMLElement | null;
-  private motionMoreButton: HTMLButtonElement | null;
-  private motionMoreMenu: HTMLElement | null;
   private easingCurveIcon: SVGElement | null;
   private unsavedIndicator: HTMLElement | null;
   private wildcardPreviewRow: HTMLElement | null;
@@ -140,9 +136,6 @@ export class ControlPanel extends EventEmitter {
     this.discardButton = document.getElementById(
       "discard-button",
     ) as HTMLButtonElement;
-    this.pingButton = document.getElementById(
-      "ping-button",
-    ) as HTMLButtonElement;
     this.clearPreviewButton = document.getElementById(
       "clear-preview-button",
     ) as HTMLButtonElement;
@@ -173,9 +166,6 @@ export class ControlPanel extends EventEmitter {
     this.motionDirectionSelect = document.getElementById(
       "motion-direction-select",
     ) as HTMLSelectElement | null;
-    this.clearAmbientButton = document.getElementById(
-      "clear-ambient-button",
-    ) as HTMLButtonElement | null;
     this.checkMotionButton = document.getElementById(
       "check-motion-button",
     ) as HTMLButtonElement | null;
@@ -219,10 +209,6 @@ export class ControlPanel extends EventEmitter {
       "more-actions-button",
     ) as HTMLButtonElement | null;
     this.moreActionsMenu = document.getElementById("more-actions-menu");
-    this.motionMoreButton = document.getElementById(
-      "motion-more-button",
-    ) as HTMLButtonElement | null;
-    this.motionMoreMenu = document.getElementById("motion-more-menu");
     this.easingCurveIcon = document.getElementById(
       "easing-curve-icon",
     ) as SVGElement | null;
@@ -376,7 +362,6 @@ export class ControlPanel extends EventEmitter {
 
   private setupOverflowMenu() {
     this.bindOverflowMenu(this.moreActionsButton, this.moreActionsMenu);
-    this.bindOverflowMenu(this.motionMoreButton, this.motionMoreMenu);
   }
 
   /** Detaches global document/window listeners registered by this panel. */
@@ -548,7 +533,6 @@ export class ControlPanel extends EventEmitter {
       }
     };
     this.resetButton.onclick = () => this.emit("reset");
-    this.pingButton.onclick = () => this.emit("ping");
     this.clearPreviewButton.onclick = () => this.emit("clear-preview");
     if (this.importMotionButton) {
       this.importMotionButton.onclick = () => {
@@ -560,9 +544,6 @@ export class ControlPanel extends EventEmitter {
         const direction = this.motionDirectionSelect?.value || "Normal";
         this.emit("import-motion", { mode, repeatType, direction });
       };
-    }
-    if (this.clearAmbientButton) {
-      this.clearAmbientButton.onclick = () => this.emit("clear-ambient-motion");
     }
     this.setupMotionOptions();
     if (this.checkMotionButton) {
@@ -1234,19 +1215,8 @@ export class ControlPanel extends EventEmitter {
     }
   }
 
-  /**
-   * Tells the panel how many layers are selected on the canvas. "Clear selected" works on the
-   * selection, so it is switched off while nothing is selected.
-   */
-  public setMotionSelectionCount(count: number) {
-    const button = this.clearAmbientButton;
-    if (!button) return;
-    button.disabled = count === 0;
-    button.title =
-      count === 0
-        ? "Select layers on the canvas first. Clears what was imported for them and for the layers inside them."
-        : `Remove what was imported from the ${count === 1 ? "selected layer" : `${count} selected layers`} and from the layers inside ${count === 1 ? "it" : "them"}`;
-  }
+  /** Kept as a no-op hook for MotionTab after removing the redundant "Clear selected" menu item. */
+  public setMotionSelectionCount(_count: number) {}
 
   /** Sets the icon state and accessible label of the icon-only play button. */
   private setPlayButtonState(playing: boolean) {

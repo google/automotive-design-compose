@@ -64,7 +64,6 @@ const SELECTION_INDEPENDENT = [
   "continue-checkbox",
   "throttle-updates-checkbox",
   "more-actions-button",
-  "ping-button",
   "run-tests-button",
   "tab-transitions",
   "tab-motion",

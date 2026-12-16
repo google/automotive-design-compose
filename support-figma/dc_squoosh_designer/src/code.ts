@@ -110,6 +110,10 @@ import {
   PluginTab,
 } from "./plugin/plugin_tabs";
 import {
+  TRANSITION_INDEX_MAX_NODES,
+  walkTransitionIndex,
+} from "./plugin/transition_index";
+import {
   TransitionSelectionMessage,
   TransitionSelectionState,
 } from "./plugin/transition_selection";
@@ -421,6 +425,55 @@ async function clearMotionRow(nodeId: unknown): Promise<void> {
 }
 
 /**
+ * Imports the Figma Motion keyframes of one listed layer into its `squoosh_ambient` data,
+ * without touching its children or other layers.
+ */
+async function reimportMotionRow(nodeId: unknown): Promise<void> {
+  const node = await findMotionRowNode(nodeId);
+  if (!node) return;
+  const motionNode = node as unknown as MotionCapableNode;
+  let summary: string;
+  let issues: MotionIssue[] = [];
+  try {
+    if (node.type === "INSTANCE") {
+      summary = `'${node.name}' is an instance; import Motion on its main component`;
+    } else if (isPreviewContent(motionNode)) {
+      summary = `'${node.name}' is a preview layer of the plugin and is not imported`;
+    } else {
+      const { items, warnings, apiAvailable } =
+        extractMotionFromNodeTree(motionNode);
+      const rowItems = items.filter((item) => item.nodeId === node.id);
+      const rowWarnings = warnings.filter(
+        (warning) => warning.nodeId === node.id,
+      );
+      if (!apiAvailable) {
+        summary = "Figma Motion is not available in this file; nothing was imported";
+      } else if (rowItems.length === 0) {
+        summary = `'${node.name}' has no exportable Motion keyframes`;
+      } else {
+        motionMutationGeneration += 1;
+        const written = writeExtractedMotion("ambient", rowItems, null);
+        rowWarnings.push(...written.warnings);
+        summary =
+          written.importedCount > 0
+            ? `Imported Motion for '${node.name}'`
+            : `'${node.name}' could not be imported`;
+      }
+      issues = motionIssuesFromWarnings(
+        rowWarnings.filter(
+          (warning) =>
+            warning.kind === undefined || warning.kind === "legacy_options",
+        ),
+      );
+    }
+  } catch (e) {
+    console.error("Re-importing the Motion row failed:", e);
+    summary = `Motion for '${node.name}' could not be imported; see the console for details`;
+  }
+  postMotionRowUpdate(node, summary, issues);
+}
+
+/**
  * Shows one toast for a Motion action: an error toast when there are errors, a toast marked with
  * a warning sign when there are warnings, a plain one otherwise. Toasts about issues name their
  * number and get a "Show" button that opens the Motion issues panel.
@@ -544,6 +597,34 @@ async function executeMotionDocumentWalk(
 // Only one document walk runs at a time. Requests that arrive meanwhile wait and are merged; an
 // Import is never replaced by a later check.
 const runMotionDocumentWalk = createMotionWalkQueue(executeMotionDocumentWalk);
+
+// Incremented whenever transition plugin data is written, so a scan that was in flight across a
+// save does not leave the drawer showing pre-save rules.
+let transitionIndexMutationGeneration = 0;
+
+// Lazy, serialized document scan for the "All Transitions" drawer and empty-state quick-jump.
+const runTransitionIndexScan = createMotionWalkQueue(async () => {
+  const startGeneration = transitionIndexMutationGeneration;
+  figma.ui.postMessage({ type: "transitions-index-loading" });
+  try {
+    const result = await walkTransitionIndex(motionDocumentAccess, {
+      skipSubtree: isPreviewContent,
+      maxNodes: TRANSITION_INDEX_MAX_NODES,
+      yieldToHost: yieldToFigma,
+    });
+    if (transitionIndexMutationGeneration !== startGeneration) {
+      void runTransitionIndexScan({ reexport: false, notify: false });
+      return;
+    }
+    figma.ui.postMessage({ type: "transitions-index-result", result });
+  } catch (e) {
+    console.error("Scanning transitions index failed:", e);
+    figma.ui.postMessage({
+      type: "transitions-index-error",
+      message: "Could not scan transitions in this document.",
+    });
+  }
+});
 
 /** Check Motion: checks the whole document. */
 function runMotionAudit(options: { notify: boolean }): Promise<void> {
@@ -997,9 +1078,21 @@ async function updateSelection() {
         "designcompose",
         "squoosh",
       );
-      const animationData = animationDataString
-        ? JSON.parse(animationDataString)
-        : null;
+      let animationData = null;
+      if (animationDataString) {
+        try {
+          animationData = JSON.parse(animationDataString);
+        } catch (err) {
+          console.warn(
+            `Ignoring malformed squoosh JSON on variant "${variantName}":`,
+            err,
+          );
+          figma.notify(
+            `Malformed transition JSON on "${variantName}". Inspect it in All rules.`,
+            { error: true },
+          );
+        }
+      }
       let upgraded = false;
 
       if (animationData) {
@@ -1145,49 +1238,92 @@ async function updateSelection() {
         clearMotionRow(msg.nodeId);
       }
 
-      if (msg.type === "focus-motion-node") {
-        focusMotionNode(msg.nodeId);
+      if (msg.type === "reimport-motion-row") {
+        reimportMotionRow(msg.nodeId);
       }
 
-      if (msg.type === "ping") {
+      if (msg.type === "scan-transitions-index") {
+        runTransitionIndexScan({ reexport: false, notify: false });
+      }
+
+      if (msg.type === "navigate-to-transition") {
         (async () => {
-          const selection = figma.currentPage.selection;
-          if (selection.length > 0) {
-            const node = selection[0];
-            let componentSet: ComponentSetNode | null = null;
-
-            if (node.type === "INSTANCE") {
-              const main = await node.getMainComponentAsync();
-              if (main && main.parent && main.parent.type === "COMPONENT_SET") {
-                componentSet = main.parent;
-              }
-            } else if (
-              node.type === "COMPONENT" &&
-              node.parent &&
-              node.parent.type === "COMPONENT_SET"
+          const {
+            pageId,
+            componentSetId,
+            variantId,
+            variantName,
+            from,
+            to,
+            ruleName,
+            ruleIndex,
+            focusCanvas,
+          } = msg;
+          try {
+            if (
+              typeof pageId === "string" &&
+              pageId.length > 0 &&
+              pageId !== figma.currentPage.id
             ) {
-              componentSet = node.parent;
-            } else if (node.type === "COMPONENT_SET") {
-              componentSet = node;
+              const pageNode = await figma.getNodeByIdAsync(pageId);
+              if (pageNode && pageNode.type === "PAGE") {
+                await figma.setCurrentPageAsync(pageNode);
+              }
             }
-
-            if (componentSet) {
-              // Log the first child's data for sampling
-              const firstVariant = componentSet.children[0];
-              const data = firstVariant.getSharedPluginData(
-                "designcompose",
-                "squoosh",
-              );
-              // Also dump timeline data if available
-              // We don't have easy access to the 'internal' AnimationData structure here as it's built in UI
-              // But we can dump the customKeyframeData which is part of the spec.
-            } else {
+            let targetNode: BaseNode | null = null;
+            if (typeof componentSetId === "string" && componentSetId.length > 0) {
+              targetNode = await figma.getNodeByIdAsync(componentSetId);
             }
-          } else {
+            if (
+              (!targetNode || targetNode.removed) &&
+              typeof variantId === "string" &&
+              variantId.length > 0
+            ) {
+              targetNode = await figma.getNodeByIdAsync(variantId);
+            }
+            if (
+              !targetNode ||
+              targetNode.removed ||
+              targetNode.type === "DOCUMENT" ||
+              targetNode.type === "PAGE"
+            ) {
+              figma.notify("This component no longer exists.");
+              figma.ui.postMessage({ type: "transitions-index-stale" });
+              return;
+            }
+            let parentPage: BaseNode | null = targetNode;
+            while (parentPage && parentPage.type !== "PAGE") {
+              parentPage = parentPage.parent;
+            }
+            if (
+              parentPage &&
+              parentPage.type === "PAGE" &&
+              parentPage.id !== figma.currentPage.id
+            ) {
+              await figma.setCurrentPageAsync(parentPage);
+            }
+            figma.ui.postMessage({
+              type: "select-transition-rule",
+              variantName: typeof variantName === "string" ? variantName : "",
+              from: typeof from === "string" ? from : undefined,
+              to: typeof to === "string" ? to : undefined,
+              ruleName: typeof ruleName === "string" ? ruleName : undefined,
+              ruleIndex: typeof ruleIndex === "number" ? ruleIndex : undefined,
+            });
+            figma.currentPage.selection = [targetNode as SceneNode];
+            if (focusCanvas !== false) {
+              figma.viewport.scrollAndZoomIntoView([targetNode as SceneNode]);
+            }
+            await updateSelection();
+          } catch (e) {
+            console.error("Failed to navigate to transition:", e);
+            figma.notify("Could not jump to this component.");
           }
         })();
+      }
 
-        figma.ui.postMessage({ type: "pong" });
+      if (msg.type === "focus-motion-node") {
+        focusMotionNode(msg.nodeId);
       }
 
       if (msg.type === "select-node") {
@@ -1237,6 +1373,8 @@ async function updateSelection() {
 
           if (variant) {
             variant.setSharedPluginData("designcompose", "squoosh", data);
+            transitionIndexMutationGeneration += 1;
+            figma.ui.postMessage({ type: "transitions-index-stale" });
             if (!msg.silent) {
               figma.notify(`Saved transitions for "${frameName}".`);
             }
@@ -1433,6 +1571,8 @@ async function updateSelection() {
                 );
               }
             }
+            transitionIndexMutationGeneration += 1;
+            figma.ui.postMessage({ type: "transitions-index-stale" });
             figma.notify("All animation data reset to default.");
             updateSelection(); // Reload UI
           }

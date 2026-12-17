@@ -53,6 +53,7 @@ export class PlaybackController extends EventEmitter {
   private currentKeyframeIndex: number = -1;
 
   public throttleUpdates: boolean = false;
+  private canvasPreviewEnabled: boolean = true;
   private lastUpdateTime: number = 0;
   private updateTimeout: number | null = null;
   private nextUpdateTime: number | null = null;
@@ -90,6 +91,30 @@ export class PlaybackController extends EventEmitter {
         this.updateTimeout = null;
       }
     }
+  }
+
+  /**
+   * Enables or disables posting `update-figma-preview` messages to the canvas preview frame.
+   * Disabled while the embedded in-UI preview pane is active so playback does not duplicate work.
+   */
+  public setCanvasPreviewEnabled(enabled: boolean) {
+    this.canvasPreviewEnabled = enabled;
+    if (!enabled) {
+      this.isFigmaProcessing = false;
+      this.nextUpdateTime = null;
+      if (this.updateTimeout !== null) {
+        clearTimeout(this.updateTimeout);
+        this.updateTimeout = null;
+      }
+    }
+  }
+
+  /**
+   * Computes the interpolated animated node properties at `time` without mutating playback state
+   * or posting canvas preview messages. Used by the embedded preview baker and scrubber.
+   */
+  public computeAnimatedNodesAtTime(time: number): AnimatedNode[] {
+    return this.evaluateFrameAtTime(time, false) ?? [];
   }
 
   /**
@@ -346,15 +371,41 @@ export class PlaybackController extends EventEmitter {
   }
 
   private performUpdatePreviewAtTime(time: number) {
+    const animatedNodes = this.evaluateFrameAtTime(time, true);
+    if (!animatedNodes) return;
+    if (!this.canvasPreviewEnabled) {
+      this.isFigmaProcessing = false;
+      this.nextUpdateTime = null;
+      return;
+    }
+
+    parent.postMessage(
+      {
+        pluginMessage: {
+          type: "update-figma-preview",
+          animatedNodes: animatedNodes,
+          mode: "canvas",
+        },
+      },
+      "*",
+    );
+  }
+
+  private evaluateFrameAtTime(
+    time: number,
+    emitKeyframeChange: boolean,
+  ): AnimatedNode[] | null {
     if (
       !this.animationData ||
       !this.animationData.nodes ||
       this.animationData.nodes.length === 0
     ) {
-      console.warn(
-        "performUpdatePreviewAtTime: No animation data nodes available.",
-      );
-      return;
+      if (emitKeyframeChange) {
+        console.warn(
+          "performUpdatePreviewAtTime: No animation data nodes available.",
+        );
+      }
+      return null;
     }
 
     let fromIndex = -1,
@@ -363,7 +414,7 @@ export class PlaybackController extends EventEmitter {
       segmentDuration = 1,
       segmentDelay = 0;
 
-    if (this.keyframeTimes.length < 2) return;
+    if (this.keyframeTimes.length < 2) return null;
 
     for (let i = 0; i < this.keyframeTimes.length - 1; i++) {
       const startKeyframe = this.keyframeTimes[i];
@@ -402,7 +453,11 @@ export class PlaybackController extends EventEmitter {
       emittedIndex = exact.index;
     }
 
-    if (emittedIndex !== -1 && emittedIndex !== this.currentKeyframeIndex) {
+    if (
+      emitKeyframeChange &&
+      emittedIndex !== -1 &&
+      emittedIndex !== this.currentKeyframeIndex
+    ) {
       this.currentKeyframeIndex = emittedIndex;
       this.emit("keyframe-changed", emittedIndex);
     }
@@ -676,15 +731,7 @@ export class PlaybackController extends EventEmitter {
       }
     }
 
-    parent.postMessage(
-      {
-        pluginMessage: {
-          type: "update-figma-preview",
-          animatedNodes: animatedNodes,
-        },
-      },
-      "*",
-    );
+    return animatedNodes;
   }
 
   public getInterpolatedValue(

@@ -16,13 +16,22 @@
 
 package com.android.designcompose
 
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.runtime.compositionLocalOf
 import com.android.designcompose.squoosh.CustomVariantTransition
 
 /**
  * When applied as a compositionLocal, these settings will alter features or add functionality to
- * DesignCompose Composables
+ * DesignCompose Composables.
+ *
+ * @property customVariantTransition Optional callback providing custom variant transition specs.
+ * @property variableTransition Optional [AnimationSpec] used to animate Figma variable collection,
+ *   variable mode, and MaterialTheme changes in Squoosh. When `null` (the default), variable state
+ *   changes snap immediately in a single frame.
  */
-class DesignDocSettings(val customVariantTransition: CustomVariantTransition? = null)
+class DesignDocSettings(
+    val customVariantTransition: CustomVariantTransition? = null,
+    val variableTransition: AnimationSpec<Float>? = null,
+)
 
 val LocalDesignDocSettings = compositionLocalOf { DesignDocSettings() }

@@ -45,6 +45,7 @@ import com.android.designcompose.definition.element.shaderDataOrNull
 import com.android.designcompose.definition.modifier.TextAlignVertical
 import com.android.designcompose.definition.modifier.TextOverflow
 import com.android.designcompose.definition.view.strokeOrNull
+import com.android.designcompose.definition.view.textShadowOrNull
 import com.android.designcompose.definition.view.transformOrNull
 import com.android.designcompose.getContent
 import com.android.designcompose.getCustomBrush
@@ -79,18 +80,31 @@ internal fun Modifier.squooshRender(
     childRenderSelector: SquooshChildRenderSelector,
     animations: Map<Int, SquooshAnimationRenderingInfo>,
     animPlayTimeNanosState: State<Map<Int, Long>>,
-    variableState: VariableState,
-    hasModeOverride: Boolean,
+    variableStateProvider: () -> VariableState,
     computedPathCache: ComputedPathCache,
     shaderBrushCache: ShaderBrushCache,
     appContext: Context,
     scrollOffset: State<Offset>,
+    ambientController: SquooshAmbientController? = null,
 ): Modifier =
     this.then(
         Modifier.drawWithContent {
+            val variableState = variableStateProvider()
             val parentNode = node.view
             computedPathCache.collect()
             val animPlayTimesMap = animPlayTimeNanosState.value
+            // Read ambient frame clock inside draw phase only to avoid forcing recomposition.
+            ambientController?.observeDrawFrame()
+            val activeTransitionLayoutIds =
+                if (animations.isEmpty()) {
+                    emptySet()
+                } else {
+                    HashSet<Int>().apply {
+                        for (transition in animations.values) {
+                            addAll(transition.control.targetLayoutIds())
+                        }
+                    }
+                }
             for ((id, transition) in animations) {
                 val animPlayTimeNanos = animPlayTimesMap[id]
                 if (animPlayTimeNanos == null) {
@@ -107,12 +121,13 @@ internal fun Modifier.squooshRender(
             var nodeRenderCount = 0
             val renderTime = measureTimeMillis {
                 fun renderNode(node: SquooshResolvedNode, parentVariableState: VariableState) {
-                    // If there is no programmatic mode override and this node has explicitly set
-                    // mode values, update variablestate with these values
+                    // Apply explicitly set node variable modes only to endpoints without a
+                    // programmatic mode override.
                     val newVariableState =
-                        if (!hasModeOverride && node.view.explicitVariableModesMap.isNotEmpty()) {
-                            val explicitModeValues = node.view.explicitVariableModesMap
-                            parentVariableState.copyWithModeValues(explicitModeValues)
+                        if (node.view.explicitVariableModesMap.isNotEmpty()) {
+                            parentVariableState.applyExplicitModeValues(
+                                node.view.explicitVariableModesMap
+                            )
                         } else {
                             parentVariableState
                         }
@@ -221,11 +236,19 @@ internal fun Modifier.squooshRender(
 
                                         // Draw the mask as DstIn
                                         drawContext.canvas.saveLayer(nodeSize.toRect(), dstInPaint)
-                                        translate(
-                                            pendingMask.computedLayout!!.left * density + leftInset,
-                                            pendingMask.computedLayout!!.top * density + topInset,
-                                        ) {
-                                            renderNode(pendingMask!!, newVariableState)
+                                        withAmbientSnapshot(
+                                            ambientController,
+                                            activeTransitionLayoutIds,
+                                            pendingMask,
+                                        ) { maskNode ->
+                                            maskNode.computedLayout?.let { maskLayout ->
+                                                translate(
+                                                    maskLayout.left * density + leftInset,
+                                                    maskLayout.top * density + topInset,
+                                                ) {
+                                                    renderNode(maskNode, newVariableState)
+                                                }
+                                            }
                                         }
 
                                         drawContext.canvas.restore()
@@ -245,16 +268,22 @@ internal fun Modifier.squooshRender(
 
                                     drawContext.canvas.saveLayer(nodeSize.toRect(), Paint())
                                 } else {
-                                    val childLayout = child.computedLayout
-                                    if (childLayout != null) {
-                                        translate(
-                                            childLayout.left * density + leftInset,
-                                            childLayout.top * density + topInset,
-                                        ) {
-                                            renderNode(child!!, newVariableState)
+                                    val targetChild = child
+                                    withAmbientSnapshot(
+                                        ambientController,
+                                        activeTransitionLayoutIds,
+                                        targetChild,
+                                    ) { drawnChild ->
+                                        drawnChild.computedLayout?.let { childLayout ->
+                                            translate(
+                                                childLayout.left * density + leftInset,
+                                                childLayout.top * density + topInset,
+                                            ) {
+                                                renderNode(drawnChild, newVariableState)
+                                            }
                                         }
                                     }
-                                    child = child.nextSibling
+                                    child = targetChild.nextSibling
                                 }
                             }
 
@@ -266,11 +295,19 @@ internal fun Modifier.squooshRender(
 
                                 // Draw the mask as DstIn
                                 drawContext.canvas.saveLayer(nodeSize.toRect(), dstInPaint)
-                                translate(
-                                    pendingMask.computedLayout!!.left * density + leftInset,
-                                    pendingMask.computedLayout!!.top * density + topInset,
-                                ) {
-                                    renderNode(pendingMask, newVariableState)
+                                withAmbientSnapshot(
+                                    ambientController,
+                                    activeTransitionLayoutIds,
+                                    pendingMask,
+                                ) { maskNode ->
+                                    maskNode.computedLayout?.let { maskLayout ->
+                                        translate(
+                                            maskLayout.left * density + leftInset,
+                                            maskLayout.top * density + topInset,
+                                        ) {
+                                            renderNode(maskNode, newVariableState)
+                                        }
+                                    }
                                 }
 
                                 drawContext.canvas.restore()
@@ -283,12 +320,34 @@ internal fun Modifier.squooshRender(
                     nodeRenderCount++
                     if (scroll) drawContext.canvas.restore()
                 }
-                renderNode(node, variableState)
+                withAmbientSnapshot(ambientController, activeTransitionLayoutIds, node) { rootNode
+                    ->
+                    renderNode(rootNode, variableState)
+                }
             }
             if (renderTime > 16)
                 Log.d(TAG, "$docName rendered $nodeRenderCount nodes in ${renderTime}ms")
         }
     )
+
+private inline fun withAmbientSnapshot(
+    controller: SquooshAmbientController?,
+    activeTransitionLayoutIds: Set<Int>,
+    target: SquooshResolvedNode,
+    block: (SquooshResolvedNode) -> Unit,
+) {
+    val snapshot =
+        if (controller != null && target.layoutId !in activeTransitionLayoutIds) {
+            controller.frameFor(target.layoutId)?.let { controller.applyForDraw(target, it) }
+        } else {
+            null
+        }
+    try {
+        block(target)
+    } finally {
+        snapshot?.restore(target)
+    }
+}
 
 @OptIn(ExperimentalTextApi::class)
 private fun squooshTextRender(
@@ -306,9 +365,18 @@ private fun squooshTextRender(
     val textInfo = node.textInfo!!
     val style = node.style
     val layoutWidth = computedLayout.width * density.density
+    val paragraphIntrinsics =
+        if (
+            textInfo.dynamicParagraphBuilder != null &&
+                !textInfo.matchesDrawVariableState(variableState)
+        ) {
+            textInfo.dynamicParagraphBuilder.invoke(variableState)
+        } else {
+            textInfo.paragraph
+        }
     val paragraph =
         Paragraph(
-            paragraphIntrinsics = textInfo.paragraph,
+            paragraphIntrinsics = paragraphIntrinsics,
             width = layoutWidth,
             maxLines = textInfo.maxLines,
             ellipsis = style.nodeStyle.textOverflow == TextOverflow.TEXT_OVERFLOW_ELLIPSIS,
@@ -384,11 +452,20 @@ private fun squooshTextRender(
         clipBottom,
     )
 
-    // Every time calling paragraph.paint will save the new brush, alpha and drawStyle to the
-    // paragraph. We need to pass the text brush, opacity and draw style explicitly to make sure
-    // it uses the right brush to draw the fill color.
+    val resolvedTextShadow =
+        buildSquooshTextShadow(style.nodeStyle.textShadowOrNull, density, variableState)
+
+    // Every time calling paragraph.paint will save the new brush, alpha, shadow and drawStyle to
+    // the paragraph. We need to pass them explicitly to make sure draw-phase variable transitions
+    // update both fill and text shadow colors without requiring recomposition.
     if (customFillBrush != null) {
-        paragraph.paint(drawContext.canvas, brush = customFillBrush, alpha = 1.0f, drawStyle = Fill)
+        paragraph.paint(
+            drawContext.canvas,
+            brush = customFillBrush,
+            alpha = 1.0f,
+            shadow = resolvedTextShadow,
+            drawStyle = Fill,
+        )
     } else {
         // Call this helper to get the font color since the proto field has changed over time
         val fontColor = protoVersionsFontColor(style)
@@ -403,6 +480,7 @@ private fun squooshTextRender(
             drawContext.canvas,
             brush = textBrushAndOpacity?.first ?: SolidColor(Color.Transparent),
             alpha = textBrushAndOpacity?.second ?: 1.0f,
+            shadow = resolvedTextShadow,
             drawStyle = Fill,
         )
     }

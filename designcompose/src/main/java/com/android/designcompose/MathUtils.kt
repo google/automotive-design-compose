@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Matrix
 import com.android.designcompose.definition.modifier.LayoutTransform
 import com.android.designcompose.definition.modifier.layoutTransform
 import com.android.designcompose.utils.asComposeTransform
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -37,6 +38,7 @@ internal data class DecomposedMatrix2D(
     var m12: Float = 0F,
     var m21: Float = 0F,
     var m22: Float = 1F,
+    var isAngleWrapped: Boolean = false,
 ) {
     internal fun toMatrix(): Matrix {
         val matrix = Matrix()
@@ -57,7 +59,19 @@ internal data class DecomposedMatrix2D(
         val result = DecomposedMatrix2D()
         result.translateX = target.translateX * value + translateX * iv
         result.translateY = target.translateY * value + translateY * iv
-        result.angle = target.angle * value + angle * iv
+        val rawDelta = target.angle - angle
+        // Only normalize across +-180 degrees when both endpoints came from matrix decomposition
+        // (`atan2` in [-180, 180]), where turn counts are already lost. Explicit angles preserve
+        // full linear deltas so multi-360° rotations are never collapsed.
+        val useShortestDelta = isAngleWrapped && target.isAngleWrapped
+        val angleDelta =
+            if (useShortestDelta && abs(rawDelta) > 180f) {
+                (((rawDelta + 180f) % 360f) + 360f) % 360f - 180f
+            } else {
+                rawDelta
+            }
+        result.angle = angle + angleDelta * value
+        result.isAngleWrapped = useShortestDelta
         result.scaleX = target.scaleX * value + scaleX * iv
         result.scaleY = target.scaleY * value + scaleY * iv
         result.m11 = target.m11 * value + m11 * iv
@@ -90,12 +104,12 @@ internal fun Matrix.toLayoutTransform() = layoutTransform {
 // Decompose a matrix in list form into its translation, angle, and scale parts
 internal fun LayoutTransform?.decompose(density: Float): DecomposedMatrix2D {
     val matrix = this.asComposeTransform(density)
-    return matrix?.decompose() ?: DecomposedMatrix2D()
+    return matrix?.decompose() ?: DecomposedMatrix2D(isAngleWrapped = true)
 }
 
 // Decompose a matrix into its translation, angle, and scale parts
 internal fun Matrix.decompose(): DecomposedMatrix2D {
-    val result = DecomposedMatrix2D()
+    val result = DecomposedMatrix2D(isAngleWrapped = true)
     var row0x = this[0, 0]
     var row0y = this[0, 1]
     var row1x = this[1, 0]

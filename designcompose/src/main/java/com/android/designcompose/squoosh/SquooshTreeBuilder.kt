@@ -208,6 +208,8 @@ internal fun resolveVariantsRecursively(
     overlays: List<View>? = null,
     isScrollComponent: Boolean = false,
     componentLayoutId: Int = 0,
+    explicitModes: Map<String, String>? = null,
+    layoutTextVarBindings: MutableList<LayoutTextVarBinding>? = null,
 ): SquooshResolvedNode? {
     if (!customizations.getVisible(viewFromTree.name)) return null
     customizations.getVisibleState(viewFromTree.name)?.let { if (!it.value) return null }
@@ -225,14 +227,12 @@ internal fun resolveVariantsRecursively(
         parentComps =
             ParentComponentData(parentComponents, viewFromTree.id, viewFromTree.componentInfo)
 
-        overrideStyle =
-            viewFromTree.componentInfo.overridesTableMap[
-                    viewFromTree.componentInfo.componentSetName]
-                ?.styleOrNull
-        overrideViewData =
-            viewFromTree.componentInfo.overridesTableMap[
-                    viewFromTree.componentInfo.componentSetName]
-                ?.viewDataOrNull
+        val componentInfo = viewFromTree.componentInfo
+        val componentOverrides =
+            componentInfo.overridesTableMap[componentInfo.componentSetName]
+                ?: componentInfo.overridesTableMap[componentInfo.name]
+        overrideStyle = componentOverrides?.styleOrNull
+        overrideViewData = componentOverrides?.viewDataOrNull
 
         defaultVariantView =
             interactionState.squooshRootNode(
@@ -277,6 +277,8 @@ internal fun resolveVariantsRecursively(
                     viewFromTree.id,
                     customizations.getMatchingVariant(view.componentInfo)
                         ?: viewFromTree.componentInfo.name,
+                    VariantTransitionResolver.extractExplicitOverride(overrideStyle),
+                    hasCustomVariantTransition = customVariantTransition != null,
                 )
             if (variantNodeName != null && variantNodeName != viewFromTree.componentInfo.name) {
                 // Find the view associated with the variant name
@@ -296,7 +298,13 @@ internal fun resolveVariantsRecursively(
                     view = variantView
                 }
             }
-            variantTransition.selectedVariant(viewFromTree, view, customVariantTransition)
+            variantTransition.selectedVariant(
+                viewFromTree,
+                view,
+                customVariantTransition,
+                overrideStyle,
+                docDcVersion = document.c.header.dcVersion,
+            )
         }
     } else {
         overrideViewData =
@@ -329,6 +337,23 @@ internal fun resolveVariantsRecursively(
     val layoutId = computeLayoutId(thisLayoutId, viewFromTree.uniqueId)
     layoutIdAllocator.visitLayoutId(layoutId)
 
+    val nodeVariableState =
+        if (view.explicitVariableModesMap.isNotEmpty()) {
+            variableState.applyExplicitModeValues(view.explicitVariableModesMap)
+        } else {
+            variableState
+        }
+    val nodeExplicitModes =
+        if (view.explicitVariableModesMap.isNotEmpty()) {
+            if (explicitModes == null) {
+                view.explicitVariableModesMap
+            } else {
+                HashMap(explicitModes).apply { putAll(view.explicitVariableModesMap) }
+            }
+        } else {
+            explicitModes
+        }
+
     // XXX-PERF: computeTextInfo is *super* slow. It needs to use a cache between frames.
     val textData =
         squooshComputeTextInfo(
@@ -339,11 +364,13 @@ internal fun resolveVariantsRecursively(
             document,
             customizations,
             fontResolver,
-            variableState,
+            nodeVariableState,
             appContext,
             textMeasureCache,
             textHash,
             customizedNodeName = viewFromTree.name,
+            explicitModes = nodeExplicitModes,
+            layoutTextVarBindings = layoutTextVarBindings,
         )
     val textInfo = textData?.first
     val textStyle = textData?.second
@@ -501,12 +528,14 @@ internal fun resolveVariantsRecursively(
                         layoutIdAllocator,
                         "",
                         false,
-                        variableState,
+                        nodeVariableState,
                         appContext,
                         customVariantTransition,
                         textMeasureCache,
                         textHash,
                         componentLayoutId = thisLayoutId,
+                        explicitModes = nodeExplicitModes,
+                        layoutTextVarBindings = layoutTextVarBindings,
                     ) ?: continue
 
                 childResolvedNode.parent = resolvedView
@@ -685,6 +714,8 @@ internal fun generateReplacementListChildNode(
                 clearMeterData()
                 clearHyperlink()
                 clearShaderData()
+                clearAnimationOverride()
+                nodeAnimations.clear()
             }
         }
     }

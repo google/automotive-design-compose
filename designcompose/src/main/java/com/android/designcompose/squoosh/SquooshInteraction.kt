@@ -226,13 +226,13 @@ internal fun Modifier.hyperlinkHandler(
     uriHandler: UriHandler,
 ): Modifier {
     return this.pointerInput(node.textInfo, node.computedLayout) {
-            if (node.textInfo == null) return@pointerInput
+            val textInfo = node.textInfo ?: return@pointerInput
             if (node.computedLayout == null) return@pointerInput
             val paragraph =
                 Paragraph(
-                    paragraphIntrinsics = node.textInfo.paragraph,
+                    paragraphIntrinsics = textInfo.paragraph,
                     width = node.computedLayout!!.width * density,
-                    maxLines = node.textInfo.maxLines,
+                    maxLines = textInfo.maxLines,
                     ellipsis =
                         node.view.style.nodeStyle.textOverflow ==
                             TextOverflow.TEXT_OVERFLOW_ELLIPSIS,
@@ -240,7 +240,7 @@ internal fun Modifier.hyperlinkHandler(
             detectTapGestures(
                 onPress = {
                     val offset = paragraph.getOffsetForPosition(Offset(it.x, it.y))
-                    val sortedMap = node.textInfo.hyperlinkOffsetMap
+                    val sortedMap = textInfo.hyperlinkOffsetMap
                     val iterator = sortedMap.iterator()
                     var lastKey = iterator.next().key
                     var key: Int? = null

@@ -35,50 +35,56 @@ These appear when a node exists in one variant but not in another.
 
 ## User Interface Guide
 
-### 1. Selecting and Previewing
-*   **Tabs:** The plugin has two tabs. **Transitions** holds the tools described on this page: the preview and transition toolbar, the timeline and the properties panels. **Motion** imports animations made in Figma's Motion panel (see [Figma Motion](#figma-motion)). The plugin opens on the tab that was shown the last time. The toolbar wraps when the plugin window is narrow, so no control is cut off.
-*   **Select a Component Set:** To start, select a component instance on your canvas that belongs to a Component Set with multiple variants.
-*   **Nothing to edit:** The Transitions tab works on exactly one selected layer that belongs to a component or a component set. With nothing selected, several layers selected, or a layer outside components, a line under the toolbar says what to select. The controls that need such a selection are then switched off: Play, Export, Import, Reset, the variant selector, the timeline and the properties panels. The preview frame buttons, Continue, Throttle and the developer tools stay available. The Transitions tab follows the selection only while it is shown.
-*   **Select Preview Frame:** Click the **"Select Preview Frame"** button in the Control Panel, then select a Frame on your canvas. The plugin will clone your component into this frame to show a live preview of the animation.
-*   **Throttle:** Check the **"Throttle"** box to limit preview updates to 60fps. This makes dragging the playhead smoother by dropping intermediate frames if Figma is processing slowly.
+### 1. Selecting a Transition Pair and Previewing
+*   **Tabs:** The plugin has two tabs. **Transitions** holds the variant-transition editor described here. **Motion** imports animations made in Figma's Motion panel (see [Figma Motion](#figma-motion)). The plugin opens on the tab that was shown the last time. The toolbar wraps when the plugin window is narrow, so no control is cut off.
+*   **Select a Component Set:** Select a component set, variant, or component instance on your canvas.
+*   **Transition Route Bar (`From → To` & `Rule`):** Pick the **From** origin variant (or `* (Any Origin)` for a fallback rule) and the **To** target variant, then choose or create a **Rule** (`+ New Rule` / `Delete`).
+    *   The timeline always shows **only that single `From → To` transition** (`0.00s` start pose to `Delay + Duration` end pose), listing only the layers and properties that change between the pair (plus any custom tracks you add).
+    *   When **From** is `* (Any Origin)`, a **Preview 0% from** picker appears below the route bar so you can choose which concrete start variant supplies the `0%` timeline and preview pose without changing the `*` wildcard rule.
+    *   Each variant keeps at least one transition rule; **Delete** is disabled (with a tooltip) when only one rule remains.
+*   **Nothing to edit:** The Transitions tab works on exactly one selected layer that belongs to a component or a component set. With nothing selected, several layers selected, or a layer outside components, a banner under the route bar says what to select and disables the controls that need a selection. If you had unsaved changes, your draft is kept in memory until you re-select that component.
+*   **Select Preview Frame:** Click **"Select Preview Frame"** in the top bar, then select a Frame on your canvas to preview the active `From → To` transition live.
+*   **Overflow Menu (`⋯`):** Secondary actions (**Export JSON**, **Import JSON**, **Clear Preview**, **Reset Component**) and developer tools (**Ping Main Thread**, **Run Tests**) live under the `⋯` menu in the top bar.
+*   **Throttle:** Check **"Throttle"** to limit preview updates to 60fps when dragging the playhead on large components.
 
-### 2. Timeline Navigation
+### 2. Unified Manual Save & Discard
+*   Every edit on the **Transitions** tab — rule settings (`From`, `Name`, `Delay`, `Duration`, `Easing`, `Interrupt`) AND timeline edits (added/moved/edited/removed custom keyframes, section easing overrides, `+`/`-` custom tracks) — previews live immediately without writing to Figma.
+*   While you have staged edits, the top bar shows an **Unsaved changes** badge and enables **Save** and **Discard**.
+*   Click **Save** to write both the transition rule settings and its per-transition custom keyframes to Figma atomically. Click **Discard** to revert all unsaved edits back to the last saved state.
+*   Switching **To**, switching **Rule**, creating a new rule, importing, or resetting while unsaved edits exist displays an inline confirmation bar (**Save & Switch**, **Discard & Switch**, **Cancel**) so edits are never silently lost.
+
+### 3. Timeline Navigation
 *   **Zoom:** Hover your mouse over the **Timeline Header** (the ruler area with numbers) and **scroll your mouse wheel** up or down.
 *   **Pan:** Click and drag anywhere on the **Timeline Header** to pan the view horizontally.
-*   **Scrub:** Click or drag on the **Timeline Header** to move the playhead and scrub through the animation.
+*   **Scrub:** Click or drag on the **Timeline Header** to move the playhead and scrub between the `From` (`0%`) and `To` (`100%`) states.
 
-### 3. Managing Keyframes
+### 4. Managing Keyframes
 *   **Create Keyframe:** **Double-click** on any timeline track (the horizontal line for a property) to add a new custom keyframe at that position.
-*   **Move Keyframe:** Click and drag any **unlocked** (custom) keyframe to change its timing. *Note: You cannot drag the Gray Variant Keyframes.*
+*   **Move Keyframe:** Click and drag any **unlocked** (custom) keyframe to change its timing. *Note: You cannot drag the Gray Variant Keyframes at `0%` and `100%`.*
 *   **Select Keyframes:**
     *   **Single Click:** Selects a single keyframe.
     *   **Drag Selection:** Click and drag on the empty background of the timeline grid to draw a selection box around multiple keyframes.
-*   **Remove Keyframe:** Select a keyframe and click the **"Remove Keyframe"** button in the Properties Panel, or **Double-click** an existing unlocked keyframe.
+*   **Remove Keyframe:** Select a keyframe and click **"Remove Keyframe"** in the right inspector card, or **Double-click** an existing unlocked keyframe. Remember to click **Save** in the top bar when done.
 
-### 4. Managing Timelines
+### 5. Managing Timelines
 *   **Add Timeline:** Hover over a node in the Node Tree (left panel) and click the **"+"** button. Select a property to animate (e.g., `x`, `opacity`, `fills.0.solid`).
-*   **Delete Timeline:** For custom timelines you've added, a **"-"** button appears next to the property name in the Node Tree. Click it to remove the timeline and all its custom keyframes. *Note: You cannot delete system-generated timelines derived from variants.*
+*   **Delete Timeline:** For custom timelines you've added, a **"-"** button appears next to the property name in the Node Tree. Click it to remove the timeline and its custom keyframes from the draft, then click **Save**. *Note: You cannot delete system-generated timelines derived from the variant pair.*
 
-### 5. Editing Properties
-The **Properties Panel** (right/bottom side) changes based on what you have selected.
+### 6. Bottom Inspector Cards
+The bottom area shows two side-by-side cards:
 
-#### Animation Settings (Global)
-When no specific keyframe is selected, you see the settings for the current Variant state:
-*   **Duration:** How long the transition *into* this state takes.
-*   **Initial Delay:** Delay before the transition starts.
-*   **Easing:** The default easing curve (e.g., Linear, EaseIn, EaseOut) for the transition.
+#### Transition Settings (Left Card)
+Applies to the active `From → To` rule shown in the route bar:
+*   **Name:** Rule name (`Default` for standard transitions, or a named custom transition such as `SportShift`).
+*   **Delay (s):** Initial wait before the transition starts (shown as a shaded bar on the timeline).
+*   **Duration (s):** Active animation duration after the delay.
+*   **Easing:** Default easing curve for all properties that inherit transition easing.
+*   **Interrupt:** Behavior when another state change interrupts this transition mid-flight.
 
-#### Keyframe Properties
-When a keyframe is selected:
-*   **Value:** You can manually edit the property value (e.g., X position, Opacity) for precise control.
-*   **Time/Fraction:** Fine-tune the exact timing of the keyframe.
-
-#### Animation Section Properties (Easing Overrides)
-Click on the line *between* two keyframes to select a **Section**.
-*   **Easing:** You can override the easing for just this specific segment.
-    *   **Inherit:** Uses the global easing defined for the variant transition.
-    *   **Linear/EaseIn/etc.:** Forces a specific curve for this part of the motion.
-*   **Gradient Preview:** If animating colors or gradients, a visual preview of the interpolation is displayed here.
+#### Keyframe / Segment (Right Card)
+When nothing is selected on the timeline, this card shows a calm placeholder explaining how to select or add keyframes.
+*   **Keyframe Properties (when a keyframe dot is selected):** Edit **Value**, **Time (s)**, or **Fraction** (`0` to `1` within the active duration), or remove an unlocked custom keyframe.
+*   **Animation Section Properties (when a track segment is clicked):** Override **Easing** (`Inherit`, `Linear`, `Instant`, `EaseIn`, `EaseOut`, etc.) for that specific segment and inspect color/gradient previews.
 
 ## Supported Animation Properties
 
@@ -285,4 +291,4 @@ The Motion tab was built and tested outside Figma. These points still need a che
 *   **"Nothing happens when I play":** Ensure you have selected a valid Component Set instance and that your variants have different property values to animate between.
 *   **"UI is lagging":** Enable the **"Throttle"** checkbox in the Control Panel.
 *   **"Cannot move keyframe":** Check if it is a **Variant Keyframe** (indicated by a lock icon in the panel). These are fixed points defined by your design variants.
-*   **"Run Tests":** If you suspect a bug, click the "Run Tests" button in the top control bar. This runs a suite of checks to verify that the plugin's logic and connection to Figma are working correctly.
+*   **"Run Tests":** If you suspect a bug, open the `⋯` overflow menu in the top bar and click **"Run Tests"**. This runs a suite of checks to verify that the plugin's logic and connection to Figma are working correctly.

@@ -271,24 +271,18 @@ describe("MotionTab: tabs and Motion list messages", () => {
     expect(sent).toEqual([{ type: "check-motion", silent: true }]);
   });
 
-  it("marks the selected rows and switches Clear selected off without a selection", () => {
+  it("marks the selected rows and clears selection when nothing is selected", () => {
     receive({ type: "motion-selection", count: 1, nodeIds: ["1:3"] });
 
     expect(
       document.querySelector<HTMLElement>('.motion-row[data-node-id="1:3"]')!
         .dataset.selected,
     ).toBe("true");
-    expect((el("clear-ambient-button") as HTMLButtonElement).disabled).toBe(
-      false,
-    );
 
     receive({ type: "motion-selection", count: 0, nodeIds: [] });
 
     expect(document.querySelector('.motion-row[data-selected="true"]')).toBe(
       null,
-    );
-    expect((el("clear-ambient-button") as HTMLButtonElement).disabled).toBe(
-      true,
     );
   });
 

@@ -36,6 +36,7 @@ interface PlaybackControllerOptions {
   animationData: AnimationData;
   serializedVariants: SerializedNode[];
   variants: Variant[];
+  pairMode?: boolean;
 }
 
 /**
@@ -56,17 +57,20 @@ export class PlaybackController extends EventEmitter {
   private updateTimeout: number | null = null;
   private nextUpdateTime: number | null = null;
   private isFigmaProcessing: boolean = false;
+  private suppressPreviewUpdates: boolean = false;
 
   private animationData: AnimationData;
   private serializedVariants: SerializedNode[];
   private variants: Variant[];
   private keyframeTimes: KeyframeTime[] = [];
+  private pairMode: boolean = false;
 
   constructor(options: PlaybackControllerOptions) {
     super();
     this.animationData = options.animationData;
     this.serializedVariants = options.serializedVariants;
     this.variants = options.variants;
+    this.pairMode = options.pairMode === true;
     this.calculateKeyframeData();
   }
 
@@ -105,6 +109,9 @@ export class PlaybackController extends EventEmitter {
    */
   public play() {
     if (this.isPlaying) return;
+    if (this.pairMode && this.currentTime >= this.totalTime - 0.0005) {
+      this.currentTime = 0;
+    }
     this.isPlaying = true;
     this.lastTimestamp = null; // Reset for deltaTime calculation
     this.emit("play");
@@ -152,6 +159,9 @@ export class PlaybackController extends EventEmitter {
     this.animationData = options.animationData;
     this.serializedVariants = options.serializedVariants;
     this.variants = options.variants;
+    if (options.pairMode !== undefined) {
+      this.pairMode = options.pairMode;
+    }
     this.calculateKeyframeData();
   }
 
@@ -176,6 +186,27 @@ export class PlaybackController extends EventEmitter {
    */
   public getVariants() {
     return this.variants;
+  }
+
+  /**
+   * Returns all current serialized variants.
+   */
+  public getSerializedVariants() {
+    return this.serializedVariants;
+  }
+
+  /**
+   * Returns total duration in seconds of the active timeline.
+   */
+  public getTotalTime() {
+    return this.totalTime;
+  }
+
+  /**
+   * Returns whether this controller is operating in focused single-pair mode.
+   */
+  public isPairMode() {
+    return this.pairMode;
   }
 
   /**
@@ -220,7 +251,7 @@ export class PlaybackController extends EventEmitter {
 
       // If we've passed the stop time on this tick, stop exactly at it.
       if (this.currentTime >= stopTime) {
-        if (stopTime === this.totalTime) {
+        if (stopTime === this.totalTime && !this.pairMode) {
           this.currentTime = 0; // Reset to beginning
         } else {
           this.currentTime = stopTime;
@@ -248,9 +279,9 @@ export class PlaybackController extends EventEmitter {
   }
 
   private calculateKeyframeData() {
-    const { keyframeTimes, totalTime } = DataMapper.calculateKeyframeData(
-      this.variants,
-    );
+    const { keyframeTimes, totalTime } = this.pairMode
+      ? DataMapper.calculatePairKeyframeData(this.variants)
+      : DataMapper.calculateKeyframeData(this.variants);
     this.keyframeTimes = keyframeTimes;
     this.totalTime = totalTime;
   }
@@ -266,7 +297,20 @@ export class PlaybackController extends EventEmitter {
     return null;
   }
 
+  /** Temporarily suppresses outgoing `update-figma-preview` messages (e.g. during UI tests). */
+  public setSuppressPreviewUpdates(suppress: boolean) {
+    this.suppressPreviewUpdates = suppress;
+    if (suppress) {
+      if (this.updateTimeout !== null) {
+        clearTimeout(this.updateTimeout);
+        this.updateTimeout = null;
+      }
+      this.nextUpdateTime = null;
+    }
+  }
+
   private updatePreviewAtTime(time: number) {
+    if (this.suppressPreviewUpdates) return;
     if (this.throttleUpdates) {
       this.nextUpdateTime = time;
 
@@ -390,6 +434,18 @@ export class PlaybackController extends EventEmitter {
           break;
         case "EaseInOut":
           nodeEasing = Easing.easeInOutQuad;
+          break;
+        case "EaseInCubic":
+          nodeEasing = Easing.easeInCubic;
+          break;
+        case "EaseOutCubic":
+          nodeEasing = Easing.easeOutCubic;
+          break;
+        case "EaseInOutCubic":
+          nodeEasing = Easing.easeInOutCubic;
+          break;
+        case "Instant":
+          nodeEasing = (t: number) => (t >= 1 ? 1 : 0);
           break;
       }
     }
@@ -515,16 +571,16 @@ export class PlaybackController extends EventEmitter {
         }
       }
 
-      // Post-process to fix rotation origin if no custom spatial timelines exist
+      // Post-process to keep rotation centered unless custom x/y position keyframes override top-left.
       if (fromNode && toNode) {
-        const spatialProps = ["x", "y", "width", "height", "rotation"];
-        const hasCustomSpatialTimeline = spatialProps.some((prop) =>
+        const positionProps = ["x", "y"];
+        const hasCustomPositionTimeline = positionProps.some((prop) =>
           timelineNode?.timelines.some(
             (t) => t.property === prop && t.keyframes.some((kf) => !kf.locked),
           ),
         );
 
-        if (!hasCustomSpatialTimeline) {
+        if (!hasCustomPositionTimeline) {
           const startX = this.getNodePropertyValue(fromNode, "x") as number;
           const startY = this.getNodePropertyValue(fromNode, "y") as number;
           const startW = this.getNodePropertyValue(fromNode, "width") as number;
@@ -548,9 +604,7 @@ export class PlaybackController extends EventEmitter {
 
           const degreesToRadians = (deg: number) => deg * (Math.PI / 180);
 
-          // Calculate Start Center
-          // We negate the angle because updateFigmaPreview applies node.rotation = -props.rotation
-          // implying the visual rotation is inverted relative to the DataMapper value.
+          // Calculate Start Center (negate CCW-positive Figma/decomposeMatrix degrees into CW-positive matrix radians)
           const startRotRad = degreesToRadians(-startRot);
           // Center relative to TopLeft(0,0) in local rotated space is (w/2, h/2)
           // Vector d = (w/2, h/2). Rotate d by rot. Add to TopLeft (x,y).
@@ -589,7 +643,12 @@ export class PlaybackController extends EventEmitter {
           const currentRot =
             props.rotation !== undefined
               ? props.rotation
-              : startRot + (endRot - startRot) * easedValue;
+              : (InterpolationService.interpolate(
+                  startRot,
+                  endRot,
+                  easedValue,
+                  "rotation",
+                ) as number);
 
           // Calculate New TopLeft from Interpolated Center
           const currentRotRad = degreesToRadians(-currentRot);

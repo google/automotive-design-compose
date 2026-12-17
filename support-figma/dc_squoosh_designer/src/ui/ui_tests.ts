@@ -114,43 +114,49 @@ export function registerUITests(
       
       runner.expect(playButton).toBeTruthy();
       runner.expect(saveButton).toBeTruthy();
-      runner.expect(playButton?.textContent).toBe('Play');
+      runner.expect(playButton?.getAttribute('aria-label')).toBe('Play');
     });
 
     runner.it('should update input fields when updateInputs is called', () => {
+        const previousSettings = controlPanel.getCurrentSettings();
         const settings = {
+            fromVariant: '*',
+            animationName: 'Default',
             initialDelay: 2.5,
             duration: 1.2,
             easing: 'EaseIn',
             interruptType: 'Immediate'
         };
-        
-        controlPanel.updateInputs(settings);
+        try {
+            controlPanel.updateInputs(settings);
 
-        const delayInput = document.getElementById('initial-delay') as HTMLInputElement;
-        const durationInput = document.getElementById('duration') as HTMLInputElement;
-        const easingSelect = document.getElementById('easing') as HTMLSelectElement;
+            const delayInput = document.getElementById('initial-delay') as HTMLInputElement;
+            const durationInput = document.getElementById('duration') as HTMLInputElement;
+            const easingSelect = document.getElementById('easing') as HTMLSelectElement;
 
-        runner.expect(delayInput.value).toBe('2.50');
-        runner.expect(durationInput.value).toBe('1.20');
-        runner.expect(easingSelect.value).toBe('EaseIn');
+            runner.expect(delayInput.value).toBe('2.50');
+            runner.expect(durationInput.value).toBe('1.20');
+            runner.expect(easingSelect.value).toBe('EaseIn');
+        } finally {
+            controlPanel.updateInputs(previousSettings);
+        }
     });
 
     runner.it('should enable save button when input changes', () => {
-         // Reset state
-         controlPanel.updateInputs({ initialDelay: 0, duration: 0, easing: 'Linear', interruptType: 'None' });
-         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-         controlPanel.setVariant({ name: 'Test', animation: { spec: {} } } as any);
-
-         const saveButton = document.getElementById('save-button') as HTMLButtonElement;
-         runner.expect(saveButton.disabled).toBe(true);
-
-         // Simulate User Input
+         const previousSettings = controlPanel.getCurrentSettings();
          const delayInput = document.getElementById('initial-delay') as HTMLInputElement;
-         delayInput.value = '5';
-         delayInput.dispatchEvent(new Event('input'));
+         const saveButton = document.getElementById('save-button') as HTMLButtonElement;
+         try {
+             // Simulate User Input without mutating live variant/delay state permanently
+             const nextDelay = (previousSettings.initialDelay + 0.25).toFixed(2);
+             delayInput.value = nextDelay;
+             delayInput.dispatchEvent(new Event('input'));
 
-         runner.expect(saveButton.disabled).toBe(false);
+             runner.expect(saveButton.disabled).toBe(false);
+         } finally {
+             delayInput.value = previousSettings.initialDelay.toFixed(2);
+             delayInput.dispatchEvent(new Event('input'));
+         }
     });
   });
 
@@ -240,7 +246,7 @@ export function registerUITests(
                               propertiesPanel.updateAnimationSectionProperties(timeline.id, startKf.position, endKf.position);
 
                               const panel = document.getElementById("animation-section-properties");
-                              if (!panel || panel.style.display === "none") {
+                              if (!panel || panel.hidden || panel.style.display === "none") {
                                    throw new Error(`Section panel not visible for ${node.name}.${timeline.property} segment ${i}`);
                               }
 

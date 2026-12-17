@@ -57,7 +57,7 @@ const FILTER_BUTTON_IDS: Record<MotionListFilter, string> = {
 };
 
 const REPEAT_LOCK_TITLES = {
-  not_exported: "Press Import Motion first",
+  not_exported: "Import this layer first",
   instance:
     "An instance uses the import of its main component. Change the repeat there.",
 };
@@ -109,6 +109,7 @@ function element<K extends keyof HTMLElementTagNameMap>(
  * - `focus-node` (nodeId: string): select this layer on the canvas.
  * - `set-repeat` ({ nodeId, repeat }): set the repeat of this layer's import.
  * - `clear-row` (nodeId: string): remove the import of this layer.
+ * - `reimport-row` (nodeId: string): import the Motion keyframes of this layer.
  * - `refresh`: read the document again.
  */
 export class MotionList extends EventEmitter {
@@ -131,6 +132,8 @@ export class MotionList extends EventEmitter {
   private confirmTimer: ReturnType<typeof setTimeout> | null = null;
   /** Rows whose repeat was sent to the plugin and not yet answered. */
   private savingRepeat = new Set<string>();
+  /** Rows whose re-import was sent to the plugin and not yet answered. */
+  private reimportingRows = new Set<string>();
   private lastRenderMs = 0;
 
   constructor() {
@@ -167,6 +170,7 @@ export class MotionList extends EventEmitter {
   public setInventory(inventory: MotionInventory): void {
     this.inventory = inventory;
     this.savingRepeat.clear();
+    this.reimportingRows.clear();
     this.cancelClearConfirm();
     const collapse =
       countMotionInventoryRows(inventory) > MOTION_LIST_COLLAPSE_ABOVE_ROWS;
@@ -208,6 +212,7 @@ export class MotionList extends EventEmitter {
     row: MotionInventoryRow | null,
   ): boolean {
     this.savingRepeat.delete(nodeId);
+    this.reimportingRows.delete(nodeId);
     if (this.confirmingClear === nodeId) this.cancelClearConfirm();
     const inventory = this.inventory;
     if (!inventory) return false;
@@ -247,7 +252,7 @@ export class MotionList extends EventEmitter {
         } else {
           group.exportCount += 1;
         }
-        needsRefresh = group.overLimit;
+        needsRefresh = group.overLimit || group.exportCount > inventory.limit;
       } else if (
         wasCounted &&
         isCounted &&
@@ -350,7 +355,12 @@ export class MotionList extends EventEmitter {
   }
 
   private matches(row: MotionInventoryRow): boolean {
-    if (this.filter === "issues" && row.status === "ok") return false;
+    if (
+      this.filter === "issues" &&
+      (row.status === "ok" || row.status === "not_exported")
+    ) {
+      return false;
+    }
     if (this.filter === "not_exported" && row.status !== "not_exported") {
       return false;
     }
@@ -537,7 +547,9 @@ export class MotionList extends EventEmitter {
       : [];
     const counts: Record<MotionListFilter, number> = {
       all: rows.length,
-      issues: rows.filter((row) => row.status !== "ok").length,
+      issues: rows.filter(
+        (row) => row.status !== "ok" && row.status !== "not_exported",
+      ).length,
       not_exported: rows.filter((row) => row.status === "not_exported").length,
     };
     for (const filter of FILTERS) {
@@ -553,7 +565,7 @@ export class MotionList extends EventEmitter {
     if (this.summary) {
       const imported = rows.filter((row) => row.exported).length;
       this.summary.textContent = this.inventory
-        ? `${plural(rows.length, "animated layer")}, ${imported} imported`
+        ? `${imported} of ${rows.length} imported`
         : "";
     }
   }
@@ -566,10 +578,10 @@ export class MotionList extends EventEmitter {
     const head = element("div", "motion-list-head");
     head.setAttribute("aria-hidden", "true");
     for (const [className, label] of [
-      ["motion-row-status", "Status"],
+      ["motion-row-status", ""],
       ["motion-row-name", "Layer"],
-      ["motion-row-props", "Animated properties"],
-      ["motion-row-length", "Length"],
+      ["motion-row-props", "Properties"],
+      ["motion-row-length", ""],
       ["motion-row-repeat", "Repeat"],
       ["motion-row-actions", ""],
     ]) {
@@ -857,13 +869,42 @@ export class MotionList extends EventEmitter {
 
   private renderActions(row: MotionInventoryRow): HTMLElement {
     const cell = element("span", "motion-row-actions");
-    if (!row.exported) return cell;
+    if (!row.exported) {
+      if (row.status === "not_exported" && row.repeatLock !== "instance") {
+        const pending = this.reimportingRows.has(row.nodeId);
+        const reimport = element(
+          "button",
+          "motion-row-reimport",
+          pending ? "Importing\u2026" : "Re-import",
+        );
+        reimport.dataset.role = "reimport";
+        reimport.disabled = pending;
+        reimport.title = "Import the Figma Motion keyframes of this layer";
+        reimport.setAttribute(
+          "aria-label",
+          `Re-import Motion for ${row.name}`,
+        );
+        reimport.onclick = (e: MouseEvent) => {
+          e.stopPropagation();
+          if (this.reimportingRows.has(row.nodeId)) return;
+          this.reimportingRows.add(row.nodeId);
+          this.emit("reimport-row", row.nodeId);
+          this.redrawRow(row.nodeId);
+        };
+        cell.appendChild(reimport);
+      }
+      return cell;
+    }
     const confirming = this.confirmingClear === row.nodeId;
-    const clear = element(
-      "button",
-      "motion-row-clear",
-      confirming ? "Remove?" : "Clear",
-    );
+    const clear = element("button", "motion-row-clear");
+    if (confirming) {
+      clear.textContent = "Remove?";
+    } else {
+      clear.innerHTML =
+        '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">' +
+        '<path d="M2.6 2.6 9.4 9.4M9.4 2.6 2.6 9.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>' +
+        "</svg>";
+    }
     clear.dataset.role = "clear";
     clear.dataset.confirm = confirming ? "true" : "false";
     clear.title = confirming

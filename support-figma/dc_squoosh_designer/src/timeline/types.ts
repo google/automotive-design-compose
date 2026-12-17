@@ -71,6 +71,8 @@ export interface Node {
   figmaId: string;
   /** The name of the node, typically matching the Figma layer name. */
   name: string;
+  /** Optional Figma node type (e.g. FRAME, TEXT, RECTANGLE, ELLIPSE, COMPONENT). */
+  nodeType?: string;
   /** An array of timelines for the animatable properties of this node. */
   timelines: Timeline[];
   /** An array of child nodes, representing the layer hierarchy. */
@@ -99,6 +101,72 @@ export interface KeyframeTime {
   index: number;
   /** If true, this keyframe represents the loop-back point to the beginning of the animation. */
   isLoop?: boolean;
+}
+
+/**
+ * Represents per-edge stroke weights.
+ */
+export interface StrokeWeights {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/**
+ * Represents a box or text shadow.
+ */
+export interface ShadowValue {
+  offsetX: number;
+  offsetY: number;
+  blurRadius: number;
+  spreadRadius: number;
+  color: string;
+  inset?: boolean;
+}
+
+/**
+ * Represents a 2x3 2D affine transform matrix (e.g. image fill transform).
+ */
+export type Transform2DMatrix = [
+  [number, number, number],
+  [number, number, number],
+];
+
+export interface Transform2DObject {
+  m00: number;
+  m01: number;
+  m02: number;
+  m10: number;
+  m11: number;
+  m12: number;
+}
+
+export type Transform2D = Transform2DMatrix | Transform2DObject;
+
+/**
+ * Represents meter/dial/progress parameters (angles in degrees).
+ */
+export interface MeterData {
+  value: number;
+  startAngle: number;
+  endAngle: number;
+  cornerRadius: number;
+  discrete: boolean;
+  discreteValue: number;
+}
+
+/**
+ * Represents a serialized Figma effect (e.g. DROP_SHADOW, INNER_SHADOW).
+ */
+export interface SerializedEffect {
+  type: string;
+  visible?: boolean;
+  color?: { r: number; g: number; b: number; a: number };
+  offset?: { x: number; y: number };
+  radius?: number;
+  spread?: number;
+  blendMode?: string;
 }
 
 /**
@@ -133,10 +201,29 @@ export interface AnimatedNodeProps {
   fills?: readonly Paint[] | unknown;
   /** The stroke properties of the node. */
   strokes?: readonly Paint[] | unknown;
-  /** The stroke weight of the node. */
+  /** The uniform stroke weight of the node. */
   strokeWeight?: number;
-  /** The arc properties for ellipse nodes. */
+  /** Individual edge stroke weights. */
+  strokeTopWeight?: number;
+  strokeRightWeight?: number;
+  strokeBottomWeight?: number;
+  strokeLeftWeight?: number;
+  strokeWeights?: StrokeWeights;
+  /** The arc properties for ellipse nodes (Figma clockwise radians). */
   arcData?: ArcData;
+  /** Typography properties for TEXT nodes. */
+  textColor?: string;
+  fontSize?: number;
+  fontWeight?: number;
+  letterSpacing?: number;
+  /** Effect shadow properties. */
+  boxShadow?: ShadowValue[];
+  textShadow?: ShadowValue;
+  /** Shader and meter properties. */
+  shaderFallbackColor?: string;
+  meterData?: MeterData;
+  /** Dynamic dotted properties (e.g. fills.0.solid, fills.0.imageTransform, shaderUniform.time). */
+  [key: string]: unknown;
 }
 
 /**
@@ -193,11 +280,19 @@ export interface Paint {
   blendMode?: string;
   /** The positions of gradient handles for gradient paints. */
   gradientHandlePositions?: { x: number; y: number }[];
+  /** The 2x3 transform matrix for gradient paints. */
+  gradientTransform?: Transform2DMatrix;
   /** The color stops for gradient paints. */
   gradientStops?: {
     color: { r: number; g: number; b: number; a: number };
     position: number;
   }[];
+  /** The 2x3 affine transform for image fills. */
+  imageTransform?: Transform2DMatrix;
+  /** Scale mode for image fills. */
+  scaleMode?: string;
+  /** Image hash for image fills. */
+  imageHash?: string | null;
   arcData?: ArcData;
 }
 
@@ -218,7 +313,7 @@ export interface ArcData {
  */
 export interface VectorPath {
   /** The winding rule for the vector path. */
-  windingRule: "NONZERO" | "EVENODD";
+  windingRule: "NONZERO" | "EVENODD" | "NONE";
   /** The SVG path data string. */
   data: string;
 }
@@ -253,6 +348,12 @@ export interface SerializedNode {
   strokes?: readonly Paint[] | typeof figma.mixed;
   /** The stroke weight of the node. */
   strokeWeight?: number | typeof figma.mixed;
+  /** Individual edge stroke weights. */
+  strokeTopWeight?: number;
+  strokeRightWeight?: number;
+  strokeBottomWeight?: number;
+  strokeLeftWeight?: number;
+  strokeWeights?: StrokeWeights;
   /** The corner radius for all corners of the node. */
   cornerRadius?: number | typeof figma.mixed;
   /** The top-left corner radius. */
@@ -265,8 +366,22 @@ export interface SerializedNode {
   bottomRightRadius?: number | typeof figma.mixed;
   /** The geometry of the node's fill. */
   fillGeometry?: readonly VectorPath[] | typeof figma.mixed;
-  /** The arc properties for ellipse nodes. */
+  /** The arc properties for ellipse nodes (Figma clockwise radians). */
   arcData?: ArcData;
+  /** Typography properties for TEXT nodes. */
+  textColor?: string;
+  fontSize?: number | typeof figma.mixed;
+  fontWeight?: number | typeof figma.mixed;
+  letterSpacing?: number | { value: number; unit: string } | typeof figma.mixed;
+  /** Serialized Figma effects and derived shadows. */
+  effects?: readonly SerializedEffect[];
+  boxShadow?: ShadowValue[];
+  textShadow?: ShadowValue;
+  /** Shader fallback color and uniform values. */
+  shaderFallbackColor?: string;
+  shaderUniforms?: Record<string, number | number[] | string>;
+  /** Meter/dial/progress data. */
+  meterData?: MeterData;
   /** An array of child nodes. */
   children?: SerializedNode[];
 }

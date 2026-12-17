@@ -17,11 +17,25 @@
 import { TimelineEditor } from "../timeline/TimelineEditor";
 import { PlaybackController } from "../timeline/PlaybackController";
 import { Keyframe, Timeline, Node, Variant } from "../timeline/types";
-import { getAnimationSegment } from "../timeline/utils";
+import { getAnimationSegment, resolveVariantSpec } from "../timeline/utils";
 import { interpolateColor } from "../utils/common";
-import { DataMapper } from "../services/DataMapper";
+import { isColorProperty } from "../utils/propertyHelpers";
 import { serializeKeyframes } from "../timeline/serialization";
-import { PropertyElementBuilder, applyEasing } from "./properties/PropertyElementBuilder";
+import {
+  PropertyElementBuilder,
+  combineHexAndAlpha,
+  getEasingCurvePath,
+  parseGradientStops,
+  splitHexAndAlpha,
+} from "./properties/PropertyElementBuilder";
+import {
+  buildStructuredKeyframeEditor,
+  fmtNum,
+  getPropertyMeta,
+  isMissingValue,
+  renderSegmentValue,
+  renderSingleSegmentEndpoint,
+} from "./properties/PropertyValueUI";
 
 /**
  * Manages the properties panel, displaying details for selected keyframes and animation sections.
@@ -31,13 +45,18 @@ export class PropertiesPanel {
   private timelineEditor: TimelineEditor;
   private playbackController: PlaybackController;
   private currentVariants: Variant[] = [];
+  private onDraftKeyframesChanged:
+    | ((timelineId: string, serialized: string | null) => void)
+    | null = null;
   
   // Elements
   private removeKeyframeButton: HTMLButtonElement;
   private removeAllKeyframesButton: HTMLButtonElement;
   private keyframeTimeInput: HTMLInputElement;
   private keyframeFractionInput: HTMLInputElement;
+  private keyframePositionPercentInput: HTMLInputElement | null;
   private sectionEasingSelect: HTMLSelectElement;
+  private sectionResetEasingButton: HTMLButtonElement | null;
 
   private selectedKeyframeInfo: {
     keyframeId: string;
@@ -54,10 +73,20 @@ export class PropertiesPanel {
     start: number;
     end: number;
   } | null = null;
+  private lastSectionPlayheadKey: string | null = null;
+  private lastJumpTargetTime: number = 0;
 
-  constructor(timelineEditor: TimelineEditor, playbackController: PlaybackController) {
+  constructor(
+    timelineEditor: TimelineEditor,
+    playbackController: PlaybackController,
+    onDraftKeyframesChanged?: (
+      timelineId: string,
+      serialized: string | null,
+    ) => void,
+  ) {
     this.timelineEditor = timelineEditor;
     this.playbackController = playbackController;
+    this.onDraftKeyframesChanged = onDraftKeyframesChanged ?? null;
 
     this.removeKeyframeButton = document.getElementById(
       "remove-keyframe-button",
@@ -71,11 +100,18 @@ export class PropertiesPanel {
     this.keyframeFractionInput = document.getElementById(
       "keyframe-fraction-input",
     ) as HTMLInputElement;
+    this.keyframePositionPercentInput = document.getElementById(
+      "keyframe-position-percent-input",
+    ) as HTMLInputElement | null;
     this.sectionEasingSelect = document.getElementById(
       "section-easing",
     ) as HTMLSelectElement;
-    
+    this.sectionResetEasingButton = document.getElementById(
+      "section-reset-easing-button",
+    ) as HTMLButtonElement | null;
+
     this.setupEventListeners();
+    this.resetKeyframePropertiesPanel();
   }
 
   /**
@@ -84,6 +120,7 @@ export class PropertiesPanel {
    */
   public setCurrentVariants(variants: Variant[]) {
     this.currentVariants = variants;
+    this.lastSectionPlayheadKey = null;
   }
 
   private setupEventListeners() {
@@ -96,7 +133,7 @@ export class PropertiesPanel {
         this.selectedKeyframeInfo.keyframeId,
       );
       if (findResult) {
-        this.saveCustomKeyframeData(
+        this.stageCustomKeyframeDraft(
           findResult.timeline.id,
           findResult.keyframe.id,
         );
@@ -105,6 +142,7 @@ export class PropertiesPanel {
 
     this.keyframeTimeInput.addEventListener("change", saveKeyframePosition);
     this.keyframeFractionInput.addEventListener("change", saveKeyframePosition);
+    this.keyframePositionPercentInput?.addEventListener("change", saveKeyframePosition);
 
      // Add event listeners for keyframe time/fraction changes
     this.keyframeTimeInput.addEventListener("input", () =>
@@ -113,6 +151,13 @@ export class PropertiesPanel {
     this.keyframeFractionInput.addEventListener("input", () =>
       this.handleKeyframeTimeOrFractionChanged(false),
     );
+    this.keyframePositionPercentInput?.addEventListener("input", () => {
+      const pct = parseFloat(this.keyframePositionPercentInput!.value);
+      if (Number.isNaN(pct)) return;
+      const frac = Math.max(0, Math.min(1, pct / 100));
+      this.keyframeFractionInput.value = frac.toFixed(3);
+      this.handleKeyframeTimeOrFractionChanged(false);
+    });
 
         this.removeKeyframeButton.onclick = () => {
       const selectedKeyframeId = this.timelineEditor.getSelectedKeyframeId();
@@ -127,10 +172,8 @@ export class PropertiesPanel {
           const { timeline, keyframe } = findResult;
           const keyframePosition = keyframe.position; // Capture position before removal
           this.timelineEditor.emit("keyframe:remove", selectedKeyframeId);
-          // Hide the panel after removing the keyframe
-          document.getElementById("single-keyframe-properties")!.style.display =
-            "none";
-          this.saveCustomKeyframeData(timeline.id, undefined, keyframePosition); // Pass position
+          this.resetKeyframePropertiesPanel();
+          this.stageCustomKeyframeDraft(timeline.id, undefined, keyframePosition); // Pass position
         }
       }
     };
@@ -152,7 +195,7 @@ export class PropertiesPanel {
             if (keyframe.locked) return; // Skip locked keyframes
             const keyframePosition = keyframe.position; // Capture position before removal
             this.timelineEditor.emit("keyframe:remove", keyframe.id);
-            this.saveCustomKeyframeData(
+            this.stageCustomKeyframeDraft(
               timeline.id,
               undefined,
               keyframePosition,
@@ -160,8 +203,7 @@ export class PropertiesPanel {
           }
         });
 
-        // Hide the panel after removing the keyframes
-        document.getElementById("multi-keyframes-list")!.style.display = "none";
+        this.resetKeyframePropertiesPanel();
       }
     };
 
@@ -181,9 +223,34 @@ export class PropertiesPanel {
       );
       if (findResult) {
         const { keyframe, timeline } = findResult;
-        keyframe.value = parseFloat(keyframeValueInput.value);
+        if (keyframeValueInput.type === "number") {
+          const parsed = parseFloat(keyframeValueInput.value);
+          if (!Number.isFinite(parsed)) {
+            keyframeValueInput.value = isMissingValue(keyframe.value)
+              ? ""
+              : fmtNum(Number(keyframe.value), 2);
+            return;
+          }
+          const rounded = Number(parsed.toFixed(2));
+          keyframe.value = rounded;
+          keyframeValueInput.value = fmtNum(rounded, 2);
+        } else {
+          const raw = keyframeValueInput.value.trim();
+          if (
+            (raw.startsWith("{") && raw.endsWith("}")) ||
+            (raw.startsWith("[") && raw.endsWith("]"))
+          ) {
+            try {
+              keyframe.value = JSON.parse(raw);
+            } catch {
+              keyframe.value = raw;
+            }
+          } else {
+            keyframe.value = raw;
+          }
+        }
         this.timelineEditor.setData(data);
-        this.saveCustomKeyframeData(timeline.id, keyframe.id);
+        this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
         this.playbackController.seek(this.playbackController.currentTime);
       }
     });
@@ -206,7 +273,7 @@ export class PropertiesPanel {
         const { keyframe, timeline } = findResult;
         keyframe.value = keyframeColorInput.value;
         this.timelineEditor.setData(data);
-        this.saveCustomKeyframeData(timeline.id, keyframe.id);
+        this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
         this.playbackController.seek(this.playbackController.currentTime);
       }
     });
@@ -231,7 +298,7 @@ export class PropertiesPanel {
             ? "Inherit"
             : this.sectionEasingSelect.value;
         this.timelineEditor.setData(data);
-        this.saveCustomKeyframeData(timelineData.id);
+        this.stageCustomKeyframeDraft(timelineData.id);
         this.timelineEditor.setData(data);
         // Re-run the update to refresh the UI, including the gradient preview
         this.updateAnimationSectionProperties(
@@ -243,166 +310,165 @@ export class PropertiesPanel {
       }
     });
     
+    this.sectionResetEasingButton?.addEventListener("click", () => {
+      if (this.sectionEasingSelect.disabled) return;
+      const inheritOption = this.sectionEasingSelect.querySelector(
+        'option[value="Inherit"]',
+      ) as HTMLOptionElement | null;
+      this.sectionEasingSelect.value =
+        inheritOption && !inheritOption.hidden ? "Inherit" : "Linear";
+      this.sectionEasingSelect.dispatchEvent(new Event("change"));
+    });
+
+    document
+      .getElementById("section-playhead-jump")
+      ?.addEventListener("click", () => {
+        this.playbackController.seek(this.lastJumpTargetTime);
+      });
+
     // Event listeners for gradient editor
     const gradientEditor = document.getElementById(
       "keyframe-property-gradient-editor",
     ) as HTMLElement;
     gradientEditor.addEventListener("change", (event) => {
       const target = event.target as HTMLInputElement;
-      if (target.closest(".gradient-stop")) {
-        const selectedKeyframeId = this.timelineEditor.getSelectedKeyframeId();
-        if (!selectedKeyframeId) return;
+      const stopRow = target.closest(".gradient-stop") as HTMLElement | null;
+      if (!stopRow) return;
 
-        const data = this.timelineEditor.getData();
-        if (!data) return;
+      const selectedKeyframeId = this.timelineEditor.getSelectedKeyframeId();
+      if (!selectedKeyframeId) return;
 
-        const findResult = this.playbackController.findKeyframeAndTimelineData(
-          data.nodes,
-          selectedKeyframeId,
-        );
-        if (findResult) {
-          const { keyframe, timeline } = findResult;
-          const stops =
-            typeof keyframe.value === "string"
-              ? JSON.parse(keyframe.value)
-              : keyframe.value;
-          const stopElements = Array.from(
-            gradientEditor.querySelectorAll(".gradient-stop"),
-          );
-          const index = stopElements.indexOf(
-            target.closest(".gradient-stop") as HTMLElement,
-          );
+      const data = this.timelineEditor.getData();
+      if (!data) return;
 
-          if (index !== -1) {
-            if (target.type === "color") {
-              stops[index].color = target.value;
-            } else if (target.type === "number") {
-              stops[index].position = parseFloat(target.value);
-            }
-            keyframe.value = JSON.stringify(stops);
-            this.timelineEditor.setData(data);
-            this.saveCustomKeyframeData(timeline.id, keyframe.id);
-            PropertyElementBuilder.buildGradientEditor(gradientEditor, keyframe); // Rebuild UI to update preview
-            this.playbackController.seek(this.playbackController.currentTime);
-          }
+      const findResult = this.playbackController.findKeyframeAndTimelineData(
+        data.nodes,
+        selectedKeyframeId,
+      );
+      if (!findResult) return;
+
+      const { keyframe, timeline } = findResult;
+      const stops = parseGradientStops(keyframe.value);
+      if (!stops) return;
+
+      const stopElements = Array.from(
+        gradientEditor.querySelectorAll(".gradient-stop"),
+      );
+      const index = stopElements.indexOf(stopRow);
+      if (index === -1 || !stops[index]) return;
+
+      const current = stops[index];
+      const { hex6, alphaPct } = splitHexAndAlpha(current.color);
+      const field = target.dataset.field;
+
+      if (field === "swatch" || target.type === "color") {
+        current.color = combineHexAndAlpha(target.value, alphaPct);
+      } else if (field === "hex") {
+        current.color = combineHexAndAlpha(target.value, alphaPct);
+      } else if (field === "pos") {
+        const pct = parseFloat(target.value);
+        if (Number.isFinite(pct)) {
+          current.position = Math.max(0, Math.min(1, pct / 100));
+        }
+      } else if (field === "alpha") {
+        const pct = parseFloat(target.value);
+        if (Number.isFinite(pct)) {
+          current.color = combineHexAndAlpha(hex6, pct);
+        }
+      } else if (target.type === "number") {
+        const pos = parseFloat(target.value);
+        if (Number.isFinite(pos)) {
+          current.position = Math.max(0, Math.min(1, pos));
         }
       }
+
+      keyframe.value = JSON.stringify(stops);
+      this.timelineEditor.setData(data);
+      this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
+      PropertyElementBuilder.buildGradientEditor(gradientEditor, keyframe);
+      this.playbackController.seek(this.playbackController.currentTime);
     });
 
     gradientEditor.addEventListener("click", (event) => {
-      const target = event.target as HTMLElement;
-      if (target.textContent === "Add Stop") {
-        const selectedKeyframeId = this.timelineEditor.getSelectedKeyframeId();
-        if (!selectedKeyframeId) return;
+      const target = (event.target as HTMLElement).closest("button") as HTMLElement | null;
+      if (!target) return;
+      const action = target.dataset.action;
+      const isInit = action === "init-gradient";
+      const isAdd = action === "add-stop" || target.textContent === "Add Stop";
+      const isRemove =
+        action === "remove-stop" ||
+        target.textContent === "-" ||
+        target.textContent === "−";
+      if (!isInit && !isAdd && !isRemove) return;
 
-        const data = this.timelineEditor.getData();
-        if (!data) return;
+      const selectedKeyframeId = this.timelineEditor.getSelectedKeyframeId();
+      if (!selectedKeyframeId) return;
 
-        const findResult = this.playbackController.findKeyframeAndTimelineData(
-          data.nodes,
-          selectedKeyframeId,
-        );
-        if (findResult) {
-          const { keyframe, timeline } = findResult;
-          const stops = JSON.parse(keyframe.value as string);
-          stops.push({ position: 1, color: "#000000" }); // Default new stop
-          stops.sort(
-            (a: { position: number }, b: { position: number }) =>
-              a.position - b.position,
-          );
-          keyframe.value = JSON.stringify(stops);
-          this.timelineEditor.setData(data);
-          this.saveCustomKeyframeData(timeline.id, keyframe.id);
-          PropertyElementBuilder.buildGradientEditor(gradientEditor, keyframe); // Rebuild UI
-          this.playbackController.seek(this.playbackController.currentTime);
-        }
-      } else if (target.textContent === "-") {
-        const selectedKeyframeId = this.timelineEditor.getSelectedKeyframeId();
-        if (!selectedKeyframeId) return;
+      const data = this.timelineEditor.getData();
+      if (!data) return;
 
-        const data = this.timelineEditor.getData();
-        if (!data) return;
+      const findResult = this.playbackController.findKeyframeAndTimelineData(
+        data.nodes,
+        selectedKeyframeId,
+      );
+      if (!findResult) return;
 
-        const findResult = this.playbackController.findKeyframeAndTimelineData(
-          data.nodes,
-          selectedKeyframeId,
-        );
-        if (findResult) {
-          const { keyframe, timeline } = findResult;
-          const stops =
-            typeof keyframe.value === "string"
-              ? JSON.parse(keyframe.value)
-              : keyframe.value;
-          const stopElements = Array.from(
-            gradientEditor.querySelectorAll(".gradient-stop"),
-          );
-          const index = stopElements.indexOf(
-            target.closest(".gradient-stop") as HTMLElement,
-          );
+      const { keyframe, timeline } = findResult;
+      if (isInit) {
+        keyframe.value = JSON.stringify([
+          { position: 0, color: "#0D99FF" },
+          { position: 1, color: "#7B61FF" },
+        ]);
+        this.timelineEditor.setData(data);
+        this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
+        PropertyElementBuilder.buildGradientEditor(gradientEditor, keyframe);
+        this.playbackController.seek(this.playbackController.currentTime);
+        return;
+      }
 
-          if (index !== -1 && stops.length > 2) {
-            // Ensure at least two stops remain
-            stops.splice(index, 1);
-            keyframe.value = JSON.stringify(stops);
-            this.timelineEditor.setData(data);
-            this.saveCustomKeyframeData(timeline.id, keyframe.id);
-            PropertyElementBuilder.buildGradientEditor(gradientEditor, keyframe); // Rebuild UI
-            this.playbackController.seek(this.playbackController.currentTime);
+      const stops = parseGradientStops(keyframe.value);
+      if (!stops) return;
+
+      if (isAdd) {
+        // Place new stop at midpoint of the largest gap.
+        const sorted = [...stops].sort((a, b) => a.position - b.position);
+        let bestPos = 0.5;
+        let maxGap = -1;
+        let newColor = sorted[sorted.length - 1]?.color || "#FFFFFF";
+        for (let i = 0; i < sorted.length - 1; i++) {
+          const gap = sorted[i + 1].position - sorted[i].position;
+          if (gap > maxGap) {
+            maxGap = gap;
+            bestPos = (sorted[i].position + sorted[i + 1].position) / 2;
+            newColor = interpolateColor(sorted[i].color, sorted[i + 1].color, 0.5);
           }
         }
-      }
-    });
-
-    const arcEditor = document.getElementById(
-      "keyframe-property-arc-editor",
-    ) as HTMLElement;
-    arcEditor.addEventListener("change", (event) => {
-      const target = event.target as HTMLInputElement;
-      if (target.type === "number") {
-        const selectedKeyframeId = this.timelineEditor.getSelectedKeyframeId();
-        if (!selectedKeyframeId) return;
-
-        const data = this.timelineEditor.getData();
-        if (!data) return;
-
-        const findResult = this.playbackController.findKeyframeAndTimelineData(
-          data.nodes,
-          selectedKeyframeId,
+        stops.push({ position: Number(bestPos.toFixed(3)), color: newColor });
+        stops.sort((a, b) => a.position - b.position);
+        keyframe.value = JSON.stringify(stops);
+        this.timelineEditor.setData(data);
+        this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
+        PropertyElementBuilder.buildGradientEditor(gradientEditor, keyframe);
+        this.playbackController.seek(this.playbackController.currentTime);
+      } else if (isRemove && stops.length > 2) {
+        const stopElements = Array.from(
+          gradientEditor.querySelectorAll(".gradient-stop"),
         );
-        if (findResult) {
-          const { keyframe, timeline } = findResult;
-          const startingAngle = parseFloat(
-            (
-              arcEditor.querySelector(
-                'input[type="number"]',
-              ) as HTMLInputElement
-            ).value,
-          );
-          const endingAngle = parseFloat(
-            (
-              arcEditor.querySelectorAll(
-                'input[type="number"]',
-              )[1] as HTMLInputElement
-            ).value,
-          );
-          const innerRadius = parseFloat(
-            (
-              arcEditor.querySelectorAll(
-                'input[type="number"]',
-              )[2] as HTMLInputElement
-            ).value,
-          );
-          keyframe.value = JSON.stringify({
-            startingAngle,
-            endingAngle,
-            innerRadius,
-          });
+        const index = stopElements.indexOf(
+          target.closest(".gradient-stop") as HTMLElement,
+        );
+        if (index !== -1) {
+          stops.splice(index, 1);
+          keyframe.value = JSON.stringify(stops);
           this.timelineEditor.setData(data);
-          this.saveCustomKeyframeData(timeline.id, keyframe.id);
+          this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
+          PropertyElementBuilder.buildGradientEditor(gradientEditor, keyframe);
           this.playbackController.seek(this.playbackController.currentTime);
         }
       }
     });
+
+    // Arc editor changes are wired via buildStructuredKeyframeEditor's onCommit callback.
 
     const cornerRadiusEditor = document.getElementById(
       "keyframe-property-corner-radius-editor",
@@ -422,37 +488,17 @@ export class PropertiesPanel {
         );
         if (findResult) {
           const { keyframe, timeline } = findResult;
-          const tl = parseFloat(
-            (
-              document.getElementById(
-                "corner-radius-top-left",
-              ) as HTMLInputElement
-            ).value,
-          );
-          const tr = parseFloat(
-            (
-              document.getElementById(
-                "corner-radius-top-right",
-              ) as HTMLInputElement
-            ).value,
-          );
-          const br = parseFloat(
-            (
-              document.getElementById(
-                "corner-radius-bottom-right",
-              ) as HTMLInputElement
-            ).value,
-          );
-          const bl = parseFloat(
-            (
-              document.getElementById(
-                "corner-radius-bottom-left",
-              ) as HTMLInputElement
-            ).value,
-          );
+          const readCorner = (id: string) => {
+            const v = parseFloat((document.getElementById(id) as HTMLInputElement).value);
+            return Number.isFinite(v) ? Math.max(0, v) : 0;
+          };
+          const tl = readCorner("corner-radius-top-left");
+          const tr = readCorner("corner-radius-top-right");
+          const br = readCorner("corner-radius-bottom-right");
+          const bl = readCorner("corner-radius-bottom-left");
           keyframe.value = [tl, tr, br, bl];
           this.timelineEditor.setData(data);
-          this.saveCustomKeyframeData(timeline.id, keyframe.id);
+          this.stageCustomKeyframeDraft(timeline.id, keyframe.id);
           this.playbackController.seek(this.playbackController.currentTime);
         }
       }
@@ -496,10 +542,13 @@ export class PropertiesPanel {
         newFraction =
           (newPosition - segment.activeStartPos) / segment.activeDuration;
       }
-      this.keyframeFractionInput.value = Math.max(
-        0,
-        Math.min(1, newFraction),
-      ).toFixed(3);
+      const clampedFrac = Math.max(0, Math.min(1, newFraction));
+      this.keyframeFractionInput.value = clampedFrac.toFixed(3);
+      if (this.keyframePositionPercentInput) {
+        this.keyframePositionPercentInput.value = String(
+          Math.round(clampedFrac * 100),
+        );
+      }
       this.keyframeTimeInput.value = (newPosition * totalDuration).toFixed(2); // Update with clamped value
     } else {
       // Fraction changed
@@ -513,6 +562,14 @@ export class PropertiesPanel {
 
       this.keyframeTimeInput.value = (newPosition * totalDuration).toFixed(2);
       this.keyframeFractionInput.value = newFraction.toFixed(3); // Update with clamped value
+      if (
+        this.keyframePositionPercentInput &&
+        document.activeElement !== this.keyframePositionPercentInput
+      ) {
+        this.keyframePositionPercentInput.value = String(
+          Math.round(newFraction * 100),
+        );
+      }
     }
 
     // Update the data model and the timeline UI
@@ -542,15 +599,41 @@ export class PropertiesPanel {
   }
 
   /**
-   * Hides the keyframe properties panel.
+   * Resets the right inspector card to its calm empty state when nothing is selected on the timeline.
    */
   public resetKeyframePropertiesPanel() {
-    document.getElementById("single-keyframe-properties")!.style.display =
-      "none";
-    document.getElementById("multi-keyframes-list")!.style.display = "none";
-    document.getElementById("animation-section-properties")!.style.display =
-      "none";
-    this.removeKeyframeButton.disabled = true;
+    this.selectedKeyframeInfo = null;
+    this.selectedSectionInfo = null;
+    this.lastSectionPlayheadKey = null;
+    const kfPanel = document.getElementById("keyframe-properties");
+    if (kfPanel) {
+      kfPanel.hidden = false;
+      kfPanel.dataset.kind = "empty";
+    }
+    const title = document.getElementById("keyframe-panel-title");
+    if (title) title.textContent = "Keyframe / Segment";
+    const kindIcon = document.getElementById("keyframe-kind-icon");
+    if (kindIcon) kindIcon.classList.remove("is-keyframe-custom");
+    const kindBadge = document.getElementById("keyframe-kind-badge");
+    if (kindBadge) {
+      kindBadge.hidden = true;
+      kindBadge.classList.remove("is-keyframe", "is-locked");
+    }
+    const emptyState = document.getElementById("keyframe-empty-state");
+    if (emptyState) emptyState.hidden = false;
+    const single = document.getElementById("single-keyframe-properties");
+    if (single) single.hidden = true;
+    const multi = document.getElementById("multi-keyframes-list");
+    if (multi) multi.hidden = true;
+    const section = document.getElementById("animation-section-properties");
+    if (section) section.hidden = true;
+    if (this.removeAllKeyframesButton) {
+      this.removeAllKeyframesButton.hidden = true;
+    }
+    if (this.removeKeyframeButton) {
+      this.removeKeyframeButton.disabled = true;
+      this.removeKeyframeButton.hidden = true;
+    }
   }
 
   /**
@@ -565,9 +648,8 @@ export class PropertiesPanel {
     end: number,
   ) {
     this.selectedSectionInfo = { timelineId, start, end };
-    document.getElementById("keyframe-properties")!.style.display = "none";
-    document.getElementById("animation-section-properties")!.style.display =
-      "block";
+    document.getElementById("keyframe-properties")!.hidden = true;
+    document.getElementById("animation-section-properties")!.hidden = false;
 
     const data = this.timelineEditor.getData();
     if (!data) return;
@@ -593,42 +675,24 @@ export class PropertiesPanel {
       `${duration.toFixed(2)}s`;
 
     const timelineData = this.findTimelineData(timelineId);
+    const sectionBadge = document.getElementById("section-route-badge");
+    if (sectionBadge) {
+      sectionBadge.textContent = timelineData
+        ? `${getPropertyMeta(timelineData.property).title} · ${startTime.toFixed(2)}s–${endTime.toFixed(2)}s`
+        : `${startTime.toFixed(2)}s–${endTime.toFixed(2)}s`;
+    }
 
     const startValueContainer = document.getElementById("section-start-value")!;
     const endValueContainer = document.getElementById("section-end-value")!;
+    const valueSep = document.getElementById("section-value-sep");
+    const valueExtra = document.getElementById("section-value-extra");
+    if (valueSep) valueSep.hidden = false;
+    if (valueExtra) {
+      valueExtra.innerHTML = "";
+      valueExtra.hidden = true;
+    }
 
     if (
-      timelineData &&
-      (timelineData.property.startsWith("fills.") ||
-        timelineData.property.startsWith("strokes.")) &&
-      timelineData.property.endsWith(".solid")
-    ) {
-      startValueContainer.innerHTML = `<input type="color" value="${startValue}" disabled /> <span>${startValue}</span>`;
-      endValueContainer.innerHTML = `<input type="color" value="${endValue}" disabled /> <span>${endValue}</span>`;
-
-      const gradientPreview = document.createElement("div");
-      gradientPreview.style.width = "100%";
-      gradientPreview.style.height = "20px";
-      gradientPreview.style.border = "1px solid var(--figma-color-border)";
-      gradientPreview.style.marginTop = "4px";
-      const easing = this.sectionEasingSelect.value;
-      const gradientSteps: string[] = [];
-      const numSteps = 10;
-
-      for (let i = 0; i <= numSteps; i++) {
-        const linearProgress = i / numSteps;
-        const easedProgress = applyEasing(linearProgress, easing);
-        const interpolatedColor = interpolateColor(
-          String(startValue),
-          String(endValue),
-          easedProgress,
-        );
-        gradientSteps.push(interpolatedColor);
-      }
-
-      gradientPreview.style.background = `linear-gradient(to right, ${gradientSteps.join(", ")})`;
-      endValueContainer.appendChild(gradientPreview);
-    } else if (
       timelineData &&
       (timelineData.property.startsWith("fills.") ||
         timelineData.property.startsWith("strokes.")) &&
@@ -640,61 +704,18 @@ export class PropertiesPanel {
         endValue,
         this.sectionEasingSelect.value,
       );
-      endValueContainer.innerHTML = ""; // Clear the end value container
-    } else if (
-      timelineData &&
-      timelineData.property.startsWith("cornerRadius")
-    ) {
-      startValueContainer.textContent = Array.isArray(startValue)
-        ? startValue.join(", ")
-        : String(startValue);
-      endValueContainer.textContent = Array.isArray(endValue)
-        ? endValue.join(", ")
-        : String(endValue);
-    } else if (timelineData && timelineData.property === "arcData") {
-      try {
-        const startArc =
-          typeof startValue === "string" ? JSON.parse(startValue) : startValue;
-        const endArc =
-          typeof endValue === "string" ? JSON.parse(endValue) : endValue;
-
-        if (startArc) {
-          startValueContainer.innerHTML = `
-            <div><b>Starting Angle:</b> ${startArc.startingAngle.toFixed(2)}</div>
-            <div><b>Ending Angle:</b> ${startArc.endingAngle.toFixed(2)}</div>
-            <div><b>Inner Radius:</b> ${startArc.innerRadius.toFixed(2)}</div>
-          `;
-        } else {
-          startValueContainer.textContent = "No Arc Data";
-        }
-
-        if (endArc) {
-          endValueContainer.innerHTML = `
-            <div><b>Starting Angle:</b> ${endArc.startingAngle.toFixed(2)}</div>
-            <div><b>Ending Angle:</b> ${endArc.endingAngle.toFixed(2)}</div>
-            <div><b>Inner Radius:</b> ${endArc.innerRadius.toFixed(2)}</div>
-          `;
-        } else {
-          endValueContainer.textContent = "No Arc Data";
-        }
-      } catch (e) {
-        startValueContainer.textContent = "Invalid Arc Data";
-        endValueContainer.textContent = "Invalid Arc Data";
-      }
-    } else if (
-      timelineData &&
-      timelineData.property.startsWith("fills.") &&
-      timelineData.property.endsWith(".gradient.positions")
-    ) {
-      startValueContainer.textContent = String(startValue);
-      endValueContainer.textContent = String(endValue);
+      endValueContainer.innerHTML = "";
+      if (valueSep) valueSep.hidden = true;
     } else {
-      startValueContainer.textContent =
-        typeof startValue === "number"
-          ? startValue.toFixed(2)
-          : String(startValue);
-      endValueContainer.textContent =
-        typeof endValue === "number" ? endValue.toFixed(2) : String(endValue);
+      renderSegmentValue(
+        timelineData?.property ?? "",
+        startValue,
+        endValue,
+        this.sectionEasingSelect.value,
+        startValueContainer,
+        endValueContainer,
+        valueExtra,
+      );
     }
 
     const keyframeTimes = this.playbackController.getKeyframeTimes();
@@ -752,18 +773,35 @@ export class PropertiesPanel {
     const easingLabel = document.querySelector(
       'label[for="section-easing"]',
     ) as HTMLLabelElement;
-    const easingSelect = document.getElementById(
-      "section-easing",
-    ) as HTMLSelectElement;
+    const easingSelect = this.sectionEasingSelect;
+    const easingRow = document.getElementById("section-easing-row");
+    const easingHint = document.getElementById("section-easing-hint");
+    const easingHintText = document.getElementById("section-easing-hint-text");
+    const setSectionHint = (html: string) => {
+      if (easingHint) easingHint.hidden = false;
+      if (easingHintText) {
+        easingHintText.innerHTML = html;
+      } else if (easingHint) {
+        easingHint.textContent = html.replace(/<[^>]+>/g, "");
+      }
+    };
 
     if (sectionType === "Delay") {
-      easingLabel.style.display = "none";
+      if (easingLabel) easingLabel.style.display = "none";
+      if (easingRow) easingRow.style.display = "none";
       easingSelect.style.display = "none";
       easingSelect.disabled = true;
+      setSectionHint(
+        "Initial delay segment — no property motion occurs before the active animation begins.",
+      );
     } else {
-      easingLabel.style.display = "block";
+      if (easingLabel) easingLabel.style.display = "block";
+      if (easingRow) easingRow.style.display = "flex";
       easingSelect.style.display = "block";
       easingSelect.disabled = false;
+      setSectionHint(
+        "Double-click a segment to insert a custom keyframe. <strong>Inherit</strong> follows Transition Settings easing.",
+      );
     }
 
     // Handle easing selector logic
@@ -772,22 +810,31 @@ export class PropertiesPanel {
       if (segment) {
         const animSourceVariantIndex = keyframeTimes[segment.endIndex].index;
         const animSourceVariant = this.currentVariants[animSourceVariantIndex];
+        const resolvedSpec = resolveVariantSpec(
+          animSourceVariant?.animation,
+          animSourceVariant?.name,
+        );
         const easing =
-          animSourceVariant?.animation?.spec?.animation?.Smooth?.easing ||
-          "Linear";
+          resolvedSpec?.animation?.Smooth?.easing || "Linear";
         this.sectionEasingSelect.value = easing;
       }
       this.sectionEasingSelect.disabled = true;
+      if (sectionType !== "Delay") {
+        setSectionHint(
+          "Master transition row — change the rule's default Easing in Transition Settings on the left.",
+        );
+      }
     } else {
-      // For property timelines, use the existing logic
+      // For property timelines, use the active controller's keyframe times and duration.
       const timelineData = this.findTimelineData(timelineId);
       if (timelineData) {
-        const { keyframeTimes, totalTime } = DataMapper.calculateKeyframeData(this.currentVariants);
+        const activeKeyframeTimes = this.playbackController.getKeyframeTimes();
+        const totalTime = data.duration || this.playbackController.getTotalTime() || 1;
 
-        const isStartAVariantKeyframeBoundary = keyframeTimes.some(
+        const isStartAVariantKeyframeBoundary = activeKeyframeTimes.some(
           (kt) => Math.abs(kt.time / totalTime - start) < 0.0001,
         );
-        const isEndAVariantKeyframeBoundary = keyframeTimes.some(
+        const isEndAVariantKeyframeBoundary = activeKeyframeTimes.some(
           (kt) => Math.abs(kt.time / totalTime - end) < 0.0001,
         );
 
@@ -830,6 +877,97 @@ export class PropertiesPanel {
         this.sectionEasingSelect.value = "Inherit"; // Should not happen, but as a fallback
       }
     }
+
+    const sectionCurveIcon = document.getElementById("section-easing-curve-icon");
+    if (sectionCurveIcon) {
+      const path = sectionCurveIcon.querySelector("path");
+      if (path) {
+        const chosen = this.sectionEasingSelect.value;
+        const effective =
+          chosen === "Inherit"
+            ? (document.getElementById("easing") as HTMLSelectElement | null)
+                ?.value || "Linear"
+            : chosen;
+        path.setAttribute("d", getEasingCurvePath(effective));
+      }
+    }
+    if (this.sectionResetEasingButton) {
+      const isInherited = this.sectionEasingSelect.value === "Inherit";
+      this.sectionResetEasingButton.disabled =
+        this.sectionEasingSelect.disabled || isInherited;
+    }
+
+    this.updateSectionPlayheadValue(this.playbackController.currentTime, true);
+  }
+
+  /**
+   * Updates the live `At <t>s` playhead readout row inside Segment Properties.
+   * Shows the interpolated value when the playhead is inside the selected segment,
+   * or an explicit `Outside this segment` state with a one-click jump otherwise.
+   */
+  public updateSectionPlayheadValue(time?: number, force = false) {
+    const sectionPanel = document.getElementById(
+      "animation-section-properties",
+    );
+    if (!this.selectedSectionInfo || !sectionPanel || sectionPanel.hidden) {
+      return;
+    }
+    const timeEl = document.getElementById("section-playhead-time");
+    const valEl = document.getElementById("section-playhead-value");
+    const outsideEl = document.getElementById("section-playhead-outside");
+    const jumpBtn = document.getElementById("section-playhead-jump");
+    if (!timeEl || !valEl || !outsideEl) return;
+
+    const data = this.timelineEditor.getData();
+    const totalDuration = data?.duration ?? 0;
+    const { timelineId, start, end } = this.selectedSectionInfo;
+    const startTime = start * totalDuration;
+    const endTime = end * totalDuration;
+    const rawTime =
+      typeof time === "number" && Number.isFinite(time)
+        ? time
+        : this.playbackController.currentTime;
+    const t = Math.max(0, rawTime);
+    const eps = 0.0005;
+    const inside = t >= startTime - eps && t <= endTime + eps;
+    const timeTagEl = document.getElementById("section-playhead-time-tag");
+    const displayTime = t.toFixed(2);
+    const key = `${timelineId}|${startTime.toFixed(4)}|${endTime.toFixed(4)}|${t.toFixed(5)}|${inside ? 1 : 0}`;
+    if (!force && this.lastSectionPlayheadKey === key) return;
+    this.lastSectionPlayheadKey = key;
+
+    timeEl.textContent = displayTime;
+    if (!inside) {
+      valEl.innerHTML = "";
+      valEl.hidden = true;
+      if (timeTagEl) timeTagEl.hidden = true;
+      const target = t < startTime ? startTime : endTime;
+      this.lastJumpTargetTime = target;
+      if (jumpBtn) {
+        jumpBtn.textContent = `Jump to ${target.toFixed(2)}s`;
+      }
+      outsideEl.hidden = false;
+      return;
+    }
+
+    outsideEl.hidden = true;
+    valEl.hidden = false;
+    if (timeTagEl) timeTagEl.hidden = false;
+    const clampedT = Math.max(startTime, Math.min(endTime, t));
+    const timelineData = this.findTimelineData(timelineId);
+    const prop = timelineData?.property ?? "";
+    const currentValue = this.playbackController.getInterpolatedValue(
+      timelineId,
+      clampedT,
+    );
+    if (
+      (prop.startsWith("fills.") || prop.startsWith("strokes.")) &&
+      prop.endsWith(".gradient.stops")
+    ) {
+      PropertyElementBuilder.buildGradientSwatch(valEl, currentValue);
+    } else {
+      renderSingleSegmentEndpoint(valEl, prop, currentValue);
+    }
   }
 
   /**
@@ -837,18 +975,28 @@ export class PropertiesPanel {
    * @param keyframes The list of selected keyframes.
    */
   public updateMultiKeyframeProperties(keyframes: Keyframe[]) {
-    document.getElementById("keyframe-properties")!.style.display = "block";
+    document.getElementById("keyframe-properties")!.hidden = false;
+    const emptyState = document.getElementById("keyframe-empty-state");
+    if (emptyState) emptyState.hidden = true;
     document.getElementById("keyframe-panel-title")!.textContent =
-      "Selected Keyframes";
-    document.getElementById("single-keyframe-properties")!.style.display =
-      "none";
-    document.getElementById("animation-section-properties")!.style.display =
-      "none";
+      "Keyframes";
+    const kfPanelMulti = document.getElementById("keyframe-properties");
+    if (kfPanelMulti) kfPanelMulti.dataset.kind = "custom";
+    const kindIconMulti = document.getElementById("keyframe-kind-icon");
+    if (kindIconMulti) kindIconMulti.classList.add("is-keyframe-custom");
+    const kindBadge = document.getElementById("keyframe-kind-badge");
+    if (kindBadge) {
+      kindBadge.hidden = true;
+      kindBadge.classList.remove("is-keyframe", "is-locked");
+    }
+    this.removeKeyframeButton.hidden = true;
+    document.getElementById("single-keyframe-properties")!.hidden = true;
+    document.getElementById("animation-section-properties")!.hidden = true;
     const multiKeyframesList = document.getElementById("multi-keyframes-list")!;
-    multiKeyframesList.style.display = "block";
+    multiKeyframesList.hidden = false;
     multiKeyframesList.innerHTML = "";
     this.removeKeyframeButton.disabled = true; // Disable remove button for multiple selections
-    this.removeAllKeyframesButton.style.display = "block";
+    this.removeAllKeyframesButton.hidden = false;
     const ul = document.createElement("ul");
     ul.style.listStyle = "none";
     ul.style.padding = "0";
@@ -901,14 +1049,17 @@ export class PropertiesPanel {
    */
   public updateKeyframeProperties(keyframe: Keyframe) {
     this.selectedSectionInfo = null;
-    document.getElementById("keyframe-properties")!.style.display = "block";
-    document.getElementById("keyframe-panel-title")!.textContent =
-      "Keyframe Properties";
-    document.getElementById("single-keyframe-properties")!.style.display =
-      "block";
-    document.getElementById("multi-keyframes-list")!.style.display = "none";
-    document.getElementById("animation-section-properties")!.style.display =
-      "none";
+    this.lastSectionPlayheadKey = null;
+    document.getElementById("keyframe-properties")!.hidden = false;
+    const emptyState = document.getElementById("keyframe-empty-state");
+    if (emptyState) emptyState.hidden = true;
+    document.getElementById("keyframe-panel-title")!.textContent = "Keyframe";
+    document.getElementById("single-keyframe-properties")!.hidden = false;
+    document.getElementById("multi-keyframes-list")!.hidden = true;
+    if (this.removeAllKeyframesButton) {
+      this.removeAllKeyframesButton.hidden = true;
+    }
+    document.getElementById("animation-section-properties")!.hidden = true;
 
     this.selectedKeyframeInfo = null; // Reset
     const data = this.timelineEditor.getData();
@@ -920,25 +1071,22 @@ export class PropertiesPanel {
     );
     if (findResult) {
       const { node, timeline } = findResult;
-      const nodeNameElement = document.getElementById("keyframe-node-name")!;
-      
-      if (timeline.id === "variant-change") {
-          const variantIndex = keyframe.value as number;
-          if (this.currentVariants[variantIndex]) {
-              nodeNameElement.textContent = this.currentVariants[variantIndex].name;
-          } else {
-              nodeNameElement.textContent = node.name;
-          }
-      } else {
-          nodeNameElement.textContent = node.name;
+      const titleEl = document.getElementById("keyframe-panel-title");
+      if (titleEl) {
+        titleEl.textContent = "Keyframe";
       }
-
-      nodeNameElement.onclick = () => {
-        parent.postMessage(
-          { pluginMessage: { type: "select-node", nodeId: node.figmaId } },
-          "*",
-        );
-      };
+      const nodeNameElement = document.getElementById("keyframe-node-name");
+      if (nodeNameElement) {
+        if (timeline.id === "variant-change") {
+          const variantIndex = keyframe.value as number;
+          nodeNameElement.textContent = this.currentVariants[variantIndex]
+            ? this.currentVariants[variantIndex].name
+            : node.name;
+        } else {
+          nodeNameElement.textContent = node.name;
+        }
+        nodeNameElement.onclick = null;
+      }
 
       document.getElementById("keyframe-id")!.textContent = keyframe.id;
 
@@ -970,6 +1118,11 @@ export class PropertiesPanel {
         // Clamp fraction between 0 and 1 for safety.
         fraction = Math.max(0, Math.min(1, fraction));
         this.keyframeFractionInput.value = fraction.toFixed(3);
+        if (this.keyframePositionPercentInput) {
+          this.keyframePositionPercentInput.value = String(
+            Math.round(fraction * 100),
+          );
+        }
 
         this.selectedKeyframeInfo = {
           keyframeId: keyframe.id,
@@ -982,6 +1135,9 @@ export class PropertiesPanel {
         };
       } else {
         this.keyframeFractionInput.value = "N/A";
+        if (this.keyframePositionPercentInput) {
+          this.keyframePositionPercentInput.value = "";
+        }
       }
 
       const keyframeTime = keyframeTimes.find(
@@ -1035,139 +1191,220 @@ export class PropertiesPanel {
           
           checkbox.addEventListener("change", () => {
               const selectedKeyframeId = this.timelineEditor.getSelectedKeyframeId();
-              if (findResult && selectedKeyframeId) {
-                  findResult.keyframe.value = checkbox.checked;
-                  this.timelineEditor.setData(data);
-                  this.saveCustomKeyframeData(findResult.timeline.id, findResult.keyframe.id);
+              const currentData = this.timelineEditor.getData();
+              if (!selectedKeyframeId || !currentData) return;
+              const currentResult = this.playbackController.findKeyframeAndTimelineData(
+                  currentData.nodes,
+                  selectedKeyframeId,
+              );
+              if (currentResult) {
+                  currentResult.keyframe.value = checkbox.checked;
+                  this.timelineEditor.setData(currentData);
+                  this.stageCustomKeyframeDraft(currentResult.timeline.id, currentResult.keyframe.id);
                   this.playbackController.seek(this.playbackController.currentTime);
               }
           });
       }
       const booleanCheckbox = booleanEditor.querySelector("input") as HTMLInputElement;
 
+      const scalarWrap = document.getElementById("keyframe-scalar-wrap");
+      const valueUnit = document.getElementById("keyframe-value-unit");
+      const structuredEditor = document.getElementById(
+        "keyframe-property-structured-editor",
+      );
+
+      // Compute lock status before building structured editors so they render cleanly disabled/enabled.
+      const isLocked = (keyframe.locked === true) || (timeline.id === "variant-change");
+      const isMissing = keyframe.isMissing === true;
+      const isValueLocked = isLocked && !isMissing;
+
       // Hide all value editors by default
+      if (scalarWrap) scalarWrap.style.display = "none";
       valueInput.style.display = "none";
+      if (structuredEditor) {
+        structuredEditor.style.display = "none";
+        structuredEditor.innerHTML = "";
+      }
       colorInput.style.display = "none";
       gradientEditor.style.display = "none";
       arcEditor.style.display = "none";
       cornerRadiusEditor.style.display = "none";
       booleanEditor.style.display = "none";
 
-      if (
+      const commitStructuredValue = (nextVal: Keyframe["value"]) => {
+        const latestData = this.timelineEditor.getData();
+        if (!latestData) return;
+        const latest = this.playbackController.findKeyframeAndTimelineData(
+          latestData.nodes,
+          keyframe.id,
+        );
+        if (!latest) return;
+        latest.keyframe.value = nextVal;
+        this.timelineEditor.setData(latestData);
+        this.stageCustomKeyframeDraft(latest.timeline.id, latest.keyframe.id);
+        this.playbackController.seek(this.playbackController.currentTime);
+        this.updateKeyframeProperties(latest.keyframe);
+      };
+
+      const meta = getPropertyMeta(timeline.property);
+      const isGradientStops =
         (timeline.property.startsWith("fills.") ||
           timeline.property.startsWith("strokes.")) &&
-        timeline.property.endsWith(".solid")
-      ) {
-        colorInput.style.display = "block";
-        colorInput.value = String(keyframe.value);
-      } else if (
-        timeline.property.startsWith("fills.") &&
-        timeline.property.endsWith(".gradient.positions")
-      ) {
-        valueInput.style.display = "block";
-        valueInput.type = "text";
-        valueInput.value = String(keyframe.value);
-      } else if (
-        timeline.property.startsWith("fills.") &&
-        timeline.property.endsWith(".gradient.stops")
-      ) {
+        timeline.property.endsWith(".gradient.stops");
+
+      if (isGradientStops) {
         gradientEditor.style.display = "block";
-        this.buildGradientEditor(gradientEditor, keyframe);
-      } else if (timeline.property === "arcData") {
-        arcEditor.style.display = "block";
-        this.buildArcEditor(arcEditor, keyframe);
-      } else if (timeline.property.startsWith("cornerRadius")) {
+        PropertyElementBuilder.buildGradientEditor(gradientEditor, {
+          ...keyframe,
+          locked: isValueLocked,
+        });
+        valueInput.type = "text";
+        valueInput.value = isMissingValue(keyframe.value)
+          ? "None"
+          : typeof keyframe.value === "string"
+            ? keyframe.value
+            : JSON.stringify(keyframe.value);
+      } else if (timeline.property === "cornerRadius") {
         cornerRadiusEditor.style.display = "block";
-        // Assuming the value is a single number or an array of 4 numbers
-        const values = Array.isArray(keyframe.value)
-          ? keyframe.value
-          : [keyframe.value, keyframe.value, keyframe.value, keyframe.value];
+        const raw = keyframe.value;
+        const fallback = typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+        const values = Array.isArray(raw)
+          ? [0, 1, 2, 3].map((i) => {
+              const n = Number(raw[i]);
+              return Number.isFinite(n) ? n : 0;
+            })
+          : [fallback, fallback, fallback, fallback];
         (
           document.getElementById("corner-radius-top-left") as HTMLInputElement
-        ).value = String(values[0]);
+        ).value = fmtNum(values[0], 2);
         (
           document.getElementById("corner-radius-top-right") as HTMLInputElement
-        ).value = String(values[1]);
+        ).value = fmtNum(values[1], 2);
         (
           document.getElementById(
             "corner-radius-bottom-right",
           ) as HTMLInputElement
-        ).value = String(values[2]);
+        ).value = fmtNum(values[2], 2);
         (
           document.getElementById(
             "corner-radius-bottom-left",
           ) as HTMLInputElement
-        ).value = String(values[3]);
-      } else if (timeline.property === "visible") {
-          booleanEditor.style.display = "block";
-          booleanCheckbox.checked = Boolean(keyframe.value);
-      } else {
-        valueInput.style.display = "block";
-        // Check if value is a number to determine input type
-        if (typeof keyframe.value === 'number') {
-            valueInput.type = "number";
+        ).value = fmtNum(values[3], 2);
+        valueInput.type = "text";
+        valueInput.value = values.join(", ");
+      } else if (
+        structuredEditor &&
+        buildStructuredKeyframeEditor(
+          timeline.property === "arcData" ? arcEditor : structuredEditor,
+          timeline.property,
+          keyframe.value,
+          isValueLocked,
+          commitStructuredValue,
+        )
+      ) {
+        if (timeline.property === "arcData") {
+          arcEditor.style.display = "block";
         } else {
-            valueInput.type = "text";
+          structuredEditor.style.display = "block";
         }
-        valueInput.value = String(keyframe.value);
+        // Keep hidden legacy inputs synchronized for tests and contract compatibility.
+        if (isColorProperty(timeline.property)) {
+          colorInput.value =
+            typeof keyframe.value === "string" && keyframe.value.startsWith("#")
+              ? keyframe.value.slice(0, 7)
+              : "#000000";
+        }
+        if (timeline.property === "visible") {
+          booleanCheckbox.checked = isMissingValue(keyframe.value)
+            ? true
+            : Boolean(keyframe.value);
+        }
+        if (typeof keyframe.value === "number" && Number.isFinite(keyframe.value)) {
+          valueInput.type = "number";
+          valueInput.value = String(keyframe.value);
+        } else if (isMissingValue(keyframe.value)) {
+          valueInput.type = "text";
+          valueInput.value = meta.emptyLabel ?? "None";
+        } else if (typeof keyframe.value === "object") {
+          valueInput.type = "text";
+          valueInput.value = JSON.stringify(keyframe.value);
+        } else {
+          valueInput.type = "text";
+          valueInput.value = String(keyframe.value);
+        }
+      } else {
+        if (scalarWrap) scalarWrap.style.display = "flex";
+        valueInput.style.display = "block";
+        if (valueUnit) valueUnit.textContent = meta.unit ?? "";
+        if (isMissingValue(keyframe.value)) {
+          valueInput.type = meta.step ? "number" : "text";
+          if (meta.step) valueInput.step = meta.step;
+          valueInput.value = "";
+          valueInput.placeholder = meta.emptyLabel ?? "None";
+        } else if (typeof keyframe.value === "number") {
+          valueInput.type = "number";
+          valueInput.step = meta.step ?? "0.01";
+          if (meta.min !== undefined) valueInput.min = String(meta.min);
+          else valueInput.removeAttribute("min");
+          if (meta.max !== undefined) valueInput.max = String(meta.max);
+          else valueInput.removeAttribute("max");
+          valueInput.value = fmtNum(keyframe.value, 2);
+        } else if (typeof keyframe.value === "object") {
+          valueInput.type = "text";
+          valueInput.value = JSON.stringify(keyframe.value);
+        } else {
+          valueInput.type = "text";
+          valueInput.value = String(keyframe.value);
+        }
       }
 
-      (
-        document.getElementById("keyframe-locked-status") as HTMLInputElement
-      ).checked = keyframe.locked || false;
+      const lockedCheckbox = document.getElementById(
+        "keyframe-locked-status",
+      ) as HTMLInputElement | null;
+      if (lockedCheckbox) {
+        lockedCheckbox.checked = keyframe.locked || false;
+      }
+      const isAnchor = Boolean(keyframe.locked);
+      const kfPanelEl = document.getElementById("keyframe-properties");
+      if (kfPanelEl) kfPanelEl.dataset.kind = isAnchor ? "anchor" : "custom";
+      const kindIcon = document.getElementById("keyframe-kind-icon");
+      if (kindIcon) kindIcon.classList.toggle("is-keyframe-custom", !isAnchor);
+      const kindBadge = document.getElementById("keyframe-kind-badge");
+      if (kindBadge) {
+        const propTitle = getPropertyMeta(timeline.property).title;
+        kindBadge.hidden = false;
+        kindBadge.textContent = isAnchor
+          ? `${propTitle} · Anchor`
+          : `${propTitle} · Custom`;
+        kindBadge.classList.toggle("is-locked", isAnchor);
+        kindBadge.classList.toggle("is-keyframe", !isAnchor);
+      }
 
-      // Enable/disable controls based on locked status
-      // Only consider it locked if it is explicitly marked as locked OR it is the variant-change timeline.
-      // EXCEPTION: If it is marked as 'missing', we allow editing the VALUE, but not the position or removing it.
-      const isLocked = (keyframe.locked === true) || (timeline.id === "variant-change");
-      const isMissing = keyframe.isMissing === true;
-      
       // Position and removal are always locked for variant keyframes (including missing ones)
       this.removeKeyframeButton.disabled = isLocked;
+      this.removeKeyframeButton.hidden = isLocked;
+      const anchorHint = document.getElementById("keyframe-anchor-hint");
+      if (anchorHint) {
+        anchorHint.hidden = !isLocked;
+      }
+      const customHint = document.getElementById("keyframe-custom-hint");
+      if (customHint) {
+        customHint.hidden = isLocked;
+      }
       this.keyframeTimeInput.disabled = isLocked;
       this.keyframeFractionInput.disabled =
         isLocked || this.selectedKeyframeInfo?.segment === null;
-
-      // Value inputs are unlocked if it's NOT locked, OR if it IS locked but IS MISSING.
-      // Effectively: isValueLocked = isLocked && !isMissing
-      const isValueLocked = isLocked && !isMissing;
+      if (this.keyframePositionPercentInput) {
+        this.keyframePositionPercentInput.disabled =
+          isLocked || this.selectedKeyframeInfo?.segment === null;
+      }
 
       valueInput.disabled = isValueLocked;
       colorInput.disabled = isValueLocked;
-      // Also update other editors if they exist/are shown
       if (booleanCheckbox) booleanCheckbox.disabled = isValueLocked;
-      
-      // We need to propagate this to gradient/arc/corner/etc editors if they check 'locked' property internally
-      // The helper functions buildGradientEditor etc check keyframe.locked.
-      // We should update them or just temporarily patch keyframe object? 
-      // Patching is risky. Better to pass 'isValueLocked' to them or have them check isMissing.
-      // Since those methods are private and take 'keyframe', I should update them to use the calculated lock state.
-      // But for now, let's rely on re-rendering. 
-      // Wait, buildGradientEditor uses `keyframe.locked`. I need to update it.
-      
-      // I will update buildGradientEditor, buildArcEditor calls below.
-      // Or I can just modify the 'disabled' attribute of their inputs after calling them?
-      // The inputs are created inside.
-      
-      // Let's update the calls to pass a "readOnly" flag or update the methods.
-      // For now, I will just update the standard inputs above.
-      // If the user uses gradient editor, I need to fix that too.
-      
-      // To do this cleanly, I'll wrap the 'disabled' logic update in a helper or update the build methods.
-      // Since I can't easily change the signature in this replace block without replacing the whole class,
-      // I will update the inputs AFTER building them if they are displayed.
-      
-      if (gradientEditor.style.display === "block") {
-          const inputs = gradientEditor.querySelectorAll("input, button");
-          inputs.forEach(el => (el as HTMLInputElement).disabled = isValueLocked);
-      }
-      if (arcEditor.style.display === "block") {
-           const inputs = arcEditor.querySelectorAll("input");
-           inputs.forEach(el => (el as HTMLInputElement).disabled = isValueLocked);
-      }
       if (cornerRadiusEditor.style.display === "block") {
-           const inputs = cornerRadiusEditor.querySelectorAll("input");
-           inputs.forEach(el => (el as HTMLInputElement).disabled = isValueLocked);
+        const inputs = cornerRadiusEditor.querySelectorAll("input");
+        inputs.forEach((el) => ((el as HTMLInputElement).disabled = isValueLocked));
       }
 
     }
@@ -1209,7 +1446,7 @@ export class PropertiesPanel {
 
         const colorInput = document.createElement("input");
         colorInput.type = "color";
-        colorInput.value = stop.color;
+        colorInput.value = stop.color.slice(0, 7);
         colorInput.disabled = keyframe.locked;
 
         const positionInput = document.createElement("input");
@@ -1294,23 +1531,75 @@ export class PropertiesPanel {
     easing: string,
   ) {
     container.innerHTML = "";
-    let startStops;
-    let endStops;
 
-    try {
-      startStops =
-        typeof startValue === "string" ? JSON.parse(startValue) : startValue;
-      endStops = typeof endValue === "string" ? JSON.parse(endValue) : endValue;
-      if (
-        !Array.isArray(startStops) ||
-        !Array.isArray(endStops) ||
-        startStops.length !== endStops.length
-      ) {
-        container.textContent = "Gradient stops mismatch";
-        return;
+    const parseStops = (
+      val: unknown,
+    ): Array<{ position: number; color: string }> | null => {
+      if (val === undefined || val === null || val === "" || val === "undefined") {
+        return null;
       }
-    } catch (e) {
-      container.textContent = "Invalid gradient data";
+      if (Array.isArray(val)) {
+        return val.length > 0 ? val : null;
+      }
+      if (typeof val === "string") {
+        try {
+          const parsed = JSON.parse(val);
+          return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    };
+
+    const startStops = parseStops(startValue);
+    const endStops = parseStops(endValue);
+
+    const toCssLinearGradient = (
+      stops: Array<{ position: number; color: string }>,
+    ): string => {
+      const parts = stops.map(
+        (s) => `${s.color} ${Math.round((s.position ?? 0) * 100)}%`,
+      );
+      return `linear-gradient(to right, ${parts.join(", ")})`;
+    };
+
+    const hasStartArray = startStops !== null;
+    const hasEndArray = endStops !== null;
+    if (!hasStartArray && !hasEndArray) {
+      container.textContent = "None (transparent)";
+      return;
+    }
+    if (!hasStartArray || !hasEndArray || startStops.length !== endStops.length) {
+      const wrap = document.createElement("div");
+      wrap.style.display = "flex";
+      wrap.style.alignItems = "center";
+      wrap.style.gap = "8px";
+
+      const makeSwatch = (
+        stops: Array<{ position: number; color: string }> | null,
+      ) => {
+        if (!stops || stops.length === 0) {
+          const span = document.createElement("span");
+          span.textContent = "None (transparent)";
+          return span;
+        }
+        const bar = document.createElement("div");
+        bar.style.width = "72px";
+        bar.style.height = "16px";
+        bar.style.borderRadius = "3px";
+        bar.style.border = "1px solid var(--figma-color-border)";
+        bar.style.background = toCssLinearGradient(stops);
+        bar.title = `${stops.length}-stop gradient`;
+        return bar;
+      };
+
+      wrap.appendChild(makeSwatch(hasStartArray ? startStops : null));
+      const arrow = document.createElement("span");
+      arrow.textContent = "→";
+      wrap.appendChild(arrow);
+      wrap.appendChild(makeSwatch(hasEndArray ? endStops : null));
+      container.appendChild(wrap);
       return;
     }
 
@@ -1398,12 +1687,13 @@ export class PropertiesPanel {
   }
 
   /**
-   * Saves changes to a custom keyframe back to the Figma variant data.
+   * Stages changes to a custom keyframe or section easing into the active in-memory draft.
+   * Nothing is written to Figma until the user explicitly clicks Save.
    * @param timelineId The ID of the timeline.
    * @param changedKeyframeId Optional ID of the changed keyframe.
    * @param removedKeyframePosition Optional position of a removed keyframe.
    */
-  public saveCustomKeyframeData(
+  public stageCustomKeyframeDraft(
     timelineId: string,
     changedKeyframeId?: string,
     removedKeyframePosition?: number,
@@ -1429,7 +1719,7 @@ export class PropertiesPanel {
     } else if (this.selectedSectionInfo) {
       targetPosition = this.selectedSectionInfo.start;
     } else {
-      return; // No specific keyframe or section selected/changed
+      targetPosition = 0.5;
     }
 
     const segment = getAnimationSegment(
@@ -1443,16 +1733,18 @@ export class PropertiesPanel {
       return;
     }
 
-    const endingVariantKeyframe = timelineData.keyframes.find(
-      (kf) => kf.locked && Math.abs(kf.position - segment.endPos) < 0.001,
-    );
+    const endingVariantKeyframe =
+      timelineData.keyframes.find(
+        (kf) => kf.locked && Math.abs(kf.position - segment.endPos) < 0.001,
+      ) ||
+      timelineData.keyframes.find(
+        (kf) => Math.abs(kf.position - segment.endPos) < 0.001,
+      );
 
     if (!endingVariantKeyframe) {
       console.warn("Ending variant keyframe not found in timeline data.");
       return;
     }
-
-    const endingVariantName = keyframeTimes[segment.endIndex].name;
 
     // Collect all *unlocked* keyframes within this segment
     const customKeyframesInSegment = timelineData.keyframes
@@ -1482,63 +1774,21 @@ export class PropertiesPanel {
       targetEasing,
     );
 
-    // Update the local state of currentVariants immediately.
-    const endingVariantIndex = this.currentVariants.findIndex(
-      (v) => v.name === endingVariantName,
-    );
-    if (endingVariantIndex !== -1) {
-      const targetVariant = this.currentVariants[endingVariantIndex];
-      if (!targetVariant.animation) {
-        targetVariant.animation = { customKeyframeData: {} };
-      }
-      if (!targetVariant.animation.customKeyframeData) {
-        targetVariant.animation.customKeyframeData = {};
-      }
-      targetVariant.animation.customKeyframeData[timelineId] =
-        serializedCustomKeyframes;
-    } else {
-      console.error("Could not find ending variant in currentVariants");
-    }
-
-    // Update the data field of the ending variant keyframe
+    // Update the in-memory data field on the ending variant keyframe for immediate preview scrubbing
     if (!endingVariantKeyframe.data) {
       endingVariantKeyframe.data = {};
     }
-    endingVariantKeyframe.data.keyframes = serializedCustomKeyframes; // Store as string
-    // Send message to backend to save this data
-    parent.postMessage(
-      {
-        pluginMessage: {
-          type: "save-custom-keyframes",
-          timelineId: timelineId,
-          endingVariantName: endingVariantName,
-          serializedKeyframes: serializedCustomKeyframes,
-        },
-      },
-      "*",
-    );
+    endingVariantKeyframe.data.keyframes = serializedCustomKeyframes;
+
+    this.onDraftKeyframesChanged?.(timelineId, serializedCustomKeyframes);
   }
 
   /**
-   * Deletes a custom timeline and its keyframes from the variant data.
+   * Stages deletion of a custom timeline into the active in-memory draft.
+   * Persists to Figma strictly when the user clicks Save.
    * @param timelineId The ID of the timeline to delete.
    */
-  public deleteCustomTimeline(timelineId: string) {
-      // Remove from currentVariants locally to keep state consistent
-      this.currentVariants.forEach(variant => {
-          if (variant.animation && variant.animation.customKeyframeData) {
-              delete variant.animation.customKeyframeData[timelineId];
-          }
-      });
-      // Send message to backend
-      parent.postMessage(
-          {
-            pluginMessage: {
-              type: "delete-custom-timeline",
-              timelineId: timelineId,
-            },
-          },
-          "*",
-      );
+  public stageCustomTimelineDeletion(timelineId: string) {
+    this.onDraftKeyframesChanged?.(timelineId, null);
   }
 }

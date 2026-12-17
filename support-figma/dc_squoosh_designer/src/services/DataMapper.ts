@@ -19,6 +19,7 @@ import {
   AnimationData,
   SerializedNode,
   Variant,
+  VariantAnimationSpec,
   KeyframeTime,
   Timeline,
   Keyframe,
@@ -30,18 +31,54 @@ import {
   AnimatedNode,
 } from "../timeline/types";
 import {
-  rgbToHex,
   decomposeMatrix,
   invertMatrix,
   multiplyMatrix,
 } from "../utils/common";
+import { getNodePropertyValue } from "../utils/nodeProperty";
 import { deserializeKeyframes } from "../timeline/serialization";
 import {
+  durationToSeconds,
   getAnimationSegment,
   resolveVariantSpec,
   resolveVariantCustomKeyframeData,
 } from "../timeline/utils";
-// Remove PlaybackController dependency
+
+const ANIMATABLE_NODE_PROPS = [
+  "x",
+  "y",
+  "rotation",
+  "width",
+  "height",
+  "opacity",
+  "topLeftRadius",
+  "topRightRadius",
+  "bottomLeftRadius",
+  "bottomRightRadius",
+  "arcData",
+  "strokeWeight",
+  "strokeTopWeight",
+  "strokeRightWeight",
+  "strokeBottomWeight",
+  "strokeLeftWeight",
+  "strokeWeights",
+  "textColor",
+  "fontSize",
+  "fontWeight",
+  "letterSpacing",
+  "boxShadow",
+  "textShadow",
+  "shaderFallbackColor",
+  "meterData",
+] as const;
+
+function valuesDiffer(a: unknown, b: unknown): boolean {
+  if (a === b) return false;
+  if (typeof a === "object" && typeof b === "object" && a && b) {
+    return JSON.stringify(a) !== JSON.stringify(b);
+  }
+  return true;
+}
 
 /**
  * Service responsible for transforming Figma variant data into animation-ready structures.
@@ -182,22 +219,460 @@ export class DataMapper {
         }
       }
 
-      if (value !== undefined) {
-        const keyframeId = kt.isLoop
-          ? `${nodeId}-${propName}-loop`
-          : `${nodeId}-${propName}-${vIndex}`;
-        const keyframe: Keyframe = {
-          id: keyframeId,
-          position: kt.time / totalTime,
-          value: value,
-          locked: true,
-          isMissing: isMissing,
-          easing: "Inherit",
-        };
+      const keyframeId = kt.isLoop
+        ? `${nodeId}-${propName}-loop`
+        : `${nodeId}-${propName}-${vIndex}`;
+      const keyframe: Keyframe = {
+        id: keyframeId,
+        position: kt.time / totalTime,
+        value: value,
+        locked: true,
+        isMissing: isMissing,
+        easing: "Inherit",
+      };
 
-        timeline.keyframes.push(keyframe);
-      }
+      timeline.keyframes.push(keyframe);
     });
+  }
+
+  /**
+   * Calculates keyframe times for a single focused `[fromVariant -> toVariant]` pair without a
+   * loop-back segment. The timeline runs strictly from `0` (start pose) to `delay + duration`
+   * (target pose).
+   */
+  static calculatePairKeyframeData(pairVariants: Variant[]): {
+    keyframeTimes: KeyframeTime[];
+    totalTime: number;
+  } {
+    if (!pairVariants || pairVariants.length === 0) {
+      return { keyframeTimes: [], totalTime: 1 };
+    }
+    const fromVariant = pairVariants[0];
+    const toVariant = pairVariants[pairVariants.length > 1 ? 1 : 0];
+    const toIndex = pairVariants.length > 1 ? 1 : 0;
+
+    let delay = 0;
+    let duration = 0.3;
+    const spec = resolveVariantSpec(toVariant?.animation, toVariant?.name);
+    if (spec) {
+      delay = durationToSeconds(spec.initial_delay);
+      if (spec.animation?.Smooth) {
+        duration = durationToSeconds(spec.animation.Smooth.duration);
+      }
+    }
+
+    const rawTotal = delay + duration;
+    const totalTime = rawTotal > 0 ? rawTotal : 0.01;
+
+    return {
+      keyframeTimes: [
+        { time: 0, name: fromVariant.name, index: 0 },
+        { time: totalTime, name: toVariant.name, index: toIndex },
+      ],
+      totalTime,
+    };
+  }
+
+  /**
+   * Shared timeline builder used by both single-pair projection and full multi-variant export.
+   */
+  private static buildAnimationData(
+    variants: Variant[],
+    serializedVariants: SerializedNode[],
+    keyframeTimes: KeyframeTime[],
+    totalTime: number,
+    options: {
+      rootName?: string;
+      activeTransitionsMap?:
+        | { [variantName: string]: number }
+        | Map<string, number>;
+      pairCustomKeyframes?: { [key: string]: string };
+    },
+  ): AnimationData {
+    // Build a superset tree of nodes across all included variants.
+    const nodesMap = new Map<string, Node>();
+    const getOrCreateNode = (
+      id: string,
+      name: string,
+      figmaId: string,
+      nodeType?: string,
+    ): Node => {
+      if (!nodesMap.has(id)) {
+        nodesMap.set(id, {
+          id,
+          figmaId,
+          name,
+          nodeType,
+          children: [],
+          timelines: [],
+        });
+      }
+      return nodesMap.get(id)!;
+    };
+
+    serializedVariants.forEach((variantRoot) => {
+      const traverse = (node: SerializedNode, parentId: string | null) => {
+        const effectiveId = parentId === null ? "__ROOT__" : node.name;
+        const timelineNode = getOrCreateNode(
+          effectiveId,
+          node.name,
+          node.id,
+          node.type,
+        );
+
+        if (parentId && parentId !== effectiveId) {
+          const parentNode = nodesMap.get(parentId);
+          if (
+            parentNode &&
+            !parentNode.children.find((c) => c.id === effectiveId)
+          ) {
+            parentNode.children.push(timelineNode);
+          }
+        }
+        if (
+          node.children &&
+          node.type !== "INSTANCE" &&
+          node.type !== "BOOLEAN_OPERATION"
+        ) {
+          node.children.forEach((child) => traverse(child, effectiveId));
+        }
+      };
+      traverse(variantRoot, null);
+    });
+
+    const rootNode = nodesMap.get("__ROOT__");
+    if (!rootNode) {
+      return { nodes: [], duration: totalTime };
+    }
+
+    if (options.rootName) {
+      rootNode.name = options.rootName;
+    }
+
+    const flattenNodes = (
+      nodes: Node[],
+      visited = new Set<string>(),
+    ): Node[] => {
+      const flat: Node[] = [];
+      for (const node of nodes) {
+        if (visited.has(node.id)) continue;
+        visited.add(node.id);
+        flat.push(node);
+        flat.push(...flattenNodes(node.children, visited));
+      }
+      return flat;
+    };
+
+    const allNodes = flattenNodes([rootNode]);
+    const isPairMode = options.pairCustomKeyframes !== undefined;
+    const variantCount = serializedVariants.length;
+
+    // Pre-collect per-variant animation node maps once (O(N * V) instead of O(N^2 * V)).
+    const variantNodesMaps = serializedVariants.map((variant) => {
+      const map = new Map<string, AnimationNode>();
+      this.collectAnimationNodes(
+        variant as unknown as AnimationNode,
+        null,
+        true,
+        map,
+      );
+      return map;
+    });
+
+    allNodes.forEach((node) => {
+      const properties: {
+        [key: string]: (number | string | boolean | undefined)[];
+      } = {};
+      const nodePresence: boolean[] = new Array(variantCount).fill(false);
+
+      variantNodesMaps.forEach((variantNodesMap, vIndex) => {
+        const figmaNode = variantNodesMap.get(node.id);
+
+        if (figmaNode) {
+          nodePresence[vIndex] = true;
+          ANIMATABLE_NODE_PROPS.forEach((p) => {
+            const val = this.getNodePropertyValue(figmaNode, p);
+            if (val !== undefined) {
+              if (!properties[p]) {
+                properties[p] = new Array(variantCount).fill(undefined);
+              }
+              properties[p][vIndex] = val;
+            }
+          });
+
+          if (
+            figmaNode.shaderUniforms &&
+            typeof figmaNode.shaderUniforms === "object"
+          ) {
+            for (const uniformName of Object.keys(
+              figmaNode.shaderUniforms as Record<string, unknown>,
+            )) {
+              const p = `shaderUniform.${uniformName}`;
+              const val = this.getNodePropertyValue(figmaNode, p);
+              if (val !== undefined) {
+                if (!properties[p]) {
+                  properties[p] = new Array(variantCount).fill(undefined);
+                }
+                properties[p][vIndex] = val;
+              }
+            }
+          }
+
+          if (figmaNode.fills && Array.isArray(figmaNode.fills)) {
+            (figmaNode.fills as any[]).forEach((_fill: unknown, i: number) => {
+              const fillProps = [
+                `fills.${i}.solid`,
+                `fills.${i}.solid.opacity`,
+                `fills.${i}.gradient.positions`,
+                `fills.${i}.gradient.stops`,
+                `fills.${i}.gradient.opacity`,
+                `fills.${i}.imageTransform`,
+                `fills.${i}.opacity`,
+                `fills.${i}.arc`,
+              ];
+              fillProps.forEach((p) => {
+                const val = this.getNodePropertyValue(figmaNode, p);
+                if (val !== 0 && val !== undefined) {
+                  if (!properties[p]) {
+                    properties[p] = new Array(variantCount).fill(undefined);
+                  }
+                  properties[p][vIndex] = val;
+                }
+              });
+            });
+          }
+
+          if (figmaNode.strokes && Array.isArray(figmaNode.strokes)) {
+            (figmaNode.strokes as any[]).forEach(
+              (_stroke: unknown, i: number) => {
+                const strokeProps = [
+                  `strokes.${i}.solid`,
+                  `strokes.${i}.opacity`,
+                  `strokes.${i}.gradient.stops`,
+                  `strokes.${i}.gradient.positions`,
+                  `strokes.${i}.arc`,
+                ];
+                strokeProps.forEach((p) => {
+                  const val = this.getNodePropertyValue(figmaNode, p);
+                  if (val !== 0 && val !== undefined) {
+                    if (!properties[p]) {
+                      properties[p] = new Array(variantCount).fill(undefined);
+                    }
+                    properties[p][vIndex] = val;
+                  }
+                });
+              },
+            );
+          }
+        } else {
+          nodePresence[vIndex] = false;
+        }
+      });
+
+      for (const [propName, values] of Object.entries(properties)) {
+        const isAnimated = isPairMode
+          ? nodePresence[0] !== nodePresence[1] ||
+            valuesDiffer(values[0], values[1])
+          : values.some((v) => valuesDiffer(v, values[0]));
+        if (isAnimated) {
+          const timeline: Timeline = {
+            id: `${node.id}-${propName}`,
+            property: propName,
+            keyframes: [],
+          };
+          this.populateVariantKeyframes(
+            timeline,
+            keyframeTimes,
+            values,
+            totalTime,
+            nodePresence,
+            propName,
+            node.id,
+          );
+          node.timelines.push(timeline);
+        }
+      }
+
+      const customMaps: Array<{ [key: string]: string } | undefined> = isPairMode
+        ? [options.pairCustomKeyframes]
+        : variants.map((variant) =>
+            resolveVariantCustomKeyframeData(
+              variant.animation,
+              variant.name,
+              options.activeTransitionsMap,
+            ),
+          );
+
+      customMaps.forEach((kfData) => {
+        if (!kfData) return;
+        for (const timelineId in kfData) {
+          if (timelineId.startsWith(`${node.id}-`)) {
+            const propName = timelineId.substring(node.id.length + 1);
+            if (!node.timelines.some((t) => t.property === propName)) {
+              const timeline: Timeline = {
+                id: timelineId,
+                property: propName,
+                keyframes: [],
+                isCustom: true,
+              };
+              const values = properties[propName];
+              if (values) {
+                this.populateVariantKeyframes(
+                  timeline,
+                  keyframeTimes,
+                  values,
+                  totalTime,
+                  nodePresence,
+                  propName,
+                  node.id,
+                );
+              }
+              node.timelines.push(timeline);
+            }
+          }
+        }
+      });
+    });
+
+    allNodes.forEach((node) => {
+      node.timelines.forEach((timeline) => {
+        if (timeline.id === "variant-change") return;
+
+        for (let i = 0; i < keyframeTimes.length - 1; i++) {
+          const segment = getAnimationSegment(
+            keyframeTimes[i].time / totalTime,
+            keyframeTimes,
+            totalTime,
+            variants,
+          );
+          if (!segment) continue;
+
+          const animSourceVariantIndex = keyframeTimes[i + 1].index;
+          const animSourceVariant = variants[animSourceVariantIndex];
+
+          const kfData = isPairMode
+            ? options.pairCustomKeyframes
+            : resolveVariantCustomKeyframeData(
+                animSourceVariant?.animation,
+                animSourceVariant?.name,
+                options.activeTransitionsMap,
+              );
+          const serializedCustomKeyframes = kfData?.[timeline.id];
+          if (!serializedCustomKeyframes) continue;
+
+          const { keyframes: customKeyframes, targetEasing } =
+            deserializeKeyframes(serializedCustomKeyframes);
+
+          if (targetEasing && targetEasing !== "Inherit") {
+            const endKeyframeTime = keyframeTimes[i + 1].time / totalTime;
+            const endKeyframe = timeline.keyframes.find(
+              (kf) => Math.abs(kf.position - endKeyframeTime) < 0.0001,
+            );
+            if (endKeyframe) {
+              endKeyframe.easing = targetEasing as any;
+            }
+          }
+
+          customKeyframes.forEach((customKf, kfIdx) => {
+            const absolutePosition =
+              segment.activeStartPos +
+              customKf.fraction * segment.activeDuration;
+            timeline.keyframes.push({
+              id: `${timeline.id}-custom-${kfIdx}-${Math.random()
+                .toString(36)
+                .substr(2, 6)}`,
+              position: absolutePosition,
+              value: customKf.value as any,
+              locked: false,
+              easing: customKf.easing,
+            });
+          });
+        }
+        timeline.keyframes.sort((a, b) => a.position - b.position);
+      });
+    });
+
+    return { nodes: [rootNode], duration: totalTime };
+  }
+
+  /**
+   * Builds `AnimationData` scoped strictly to a single `[fromVariant -> toVariant]` transition
+   * pair. Only properties that differ between the pair (plus custom timelines in
+   * `customKeyframeData`) are included, with two locked anchors at `0` (`from`) and `1` (`to`).
+   */
+  static transformPairToAnimationData(
+    fromVariant: Variant,
+    toVariant: Variant,
+    fromSerialized: SerializedNode,
+    toSerialized: SerializedNode,
+    activeSpec?: VariantAnimationSpec,
+    customKeyframeData?: { [key: string]: string },
+  ): {
+    animationData: AnimationData;
+    pairVariants: Variant[];
+    pairSerializedVariants: SerializedNode[];
+    keyframeTimes: KeyframeTime[];
+    totalTime: number;
+  } {
+    const resolvedSpec =
+      activeSpec || resolveVariantSpec(toVariant.animation, toVariant.name);
+    const resolvedCustomKf =
+      customKeyframeData !== undefined
+        ? customKeyframeData
+        : resolveVariantCustomKeyframeData(
+            toVariant.animation,
+            toVariant.name,
+          ) || {};
+
+    const syntheticToVariant: Variant = {
+      name: toVariant.name,
+      animation: {
+        spec: resolvedSpec,
+        transitions: [
+          {
+            from: fromVariant.name,
+            to: toVariant.name,
+            name: "ActivePair",
+            spec: resolvedSpec,
+            customKeyframeData: resolvedCustomKf,
+          },
+        ],
+        customKeyframeData: resolvedCustomKf,
+      },
+    };
+
+    const pairVariants: Variant[] = [fromVariant, syntheticToVariant];
+    const pairSerializedVariants: SerializedNode[] = [
+      fromSerialized,
+      toSerialized,
+    ];
+
+    const { keyframeTimes, totalTime } =
+      this.calculatePairKeyframeData(pairVariants);
+
+    const rootName =
+      fromVariant.name === toVariant.name
+        ? toVariant.name
+        : `${fromVariant.name} → ${toVariant.name}`;
+
+    const animationData = this.buildAnimationData(
+      pairVariants,
+      pairSerializedVariants,
+      keyframeTimes,
+      totalTime,
+      {
+        rootName,
+        pairCustomKeyframes: resolvedCustomKf,
+      },
+    );
+
+    return {
+      animationData,
+      pairVariants,
+      pairSerializedVariants,
+      keyframeTimes,
+      totalTime,
+    };
   }
 
   /**
@@ -238,305 +713,13 @@ export class DataMapper {
       activeTransitionsMap,
     );
 
-    // Build a superset tree of nodes from ALL variants
-    const nodesMap = new Map<string, Node>();
-
-    const getOrCreateNode = (
-      id: string,
-      name: string,
-      figmaId: string,
-    ): Node => {
-      if (!nodesMap.has(id)) {
-        nodesMap.set(id, {
-          id,
-          figmaId,
-          name,
-          children: [],
-          timelines: [],
-        });
-      }
-      return nodesMap.get(id)!;
-    };
-
-    serializedVariants.forEach((variantRoot) => {
-      const traverse = (node: SerializedNode, parentId: string | null) => {
-        let effectiveId = node.name;
-        if (parentId === null) effectiveId = "__ROOT__";
-
-        const timelineNode = getOrCreateNode(effectiveId, node.name, node.id);
-
-        if (parentId) {
-          const parentNode = nodesMap.get(parentId);
-          if (parentNode) {
-            // Check if already added to children to avoid duplicates
-            if (!parentNode.children.find((c) => c.id === effectiveId)) {
-              parentNode.children.push(timelineNode);
-            }
-          }
-        }
-
-        if (node.children) {
-          node.children.forEach((child) => traverse(child, effectiveId));
-        }
-      };
-      traverse(variantRoot, null);
-    });
-
-    const figmaVariantRootNode = nodesMap.get("__ROOT__");
-    if (!figmaVariantRootNode) {
-      console.warn(
-        "transformDataToAnimationData: __ROOT__ node not found in nodesMap.",
-      );
-      return { nodes: [], duration: 1 };
-    }
-
-    const variantChangeTimeline: Timeline = {
-      id: "variant-change",
-      property: "variant-change",
-      keyframes: [],
-    };
-    keyframeTimes.forEach((kt: KeyframeTime) => {
-      const keyframeId = kt.isLoop
-        ? `variant-change-loop`
-        : `variant-change-${kt.index}`;
-      variantChangeTimeline.keyframes.push({
-        id: keyframeId,
-        position: kt.time / totalTime,
-        value: kt.index,
-        locked: true,
-      });
-    });
-    figmaVariantRootNode.timelines.push(variantChangeTimeline);
-
-    const _findNode = (nodes: Node[], id: string): Node | null => {
-      for (const node of nodes) {
-        if (node.id === id) return node;
-        const found = _findNode(node.children, id);
-        if (found) return found;
-      }
-      return null;
-    };
-
-    const flattenNodes = (nodes: Node[]): Node[] => {
-      let flat: Node[] = [];
-      for (const node of nodes) {
-        flat.push(node);
-        flat = flat.concat(flattenNodes(node.children));
-      }
-      return flat;
-    };
-
-    const allNodes = flattenNodes([figmaVariantRootNode]);
-
-    allNodes.forEach((node) => {
-      const properties: {
-        [key: string]: (number | string | boolean | undefined)[];
-      } = {};
-      const nodePresence: boolean[] = [];
-
-      serializedVariants.forEach((variant: SerializedNode, vIndex) => {
-        const variantNodesMap = new Map();
-        // SerializedNode is strictly not AnimationNode but structurally similar enough here.
-        // We cast to avoid TS errors as we know the structure matches for what collectAnimationNodes needs.
-        this.collectAnimationNodes(
-          variant as unknown as AnimationNode,
-          null,
-          true,
-          variantNodesMap,
-        );
-        const figmaNode = variantNodesMap.get(node.id);
-
-        if (figmaNode) {
-          nodePresence[vIndex] = true;
-          const props = [
-            "x",
-            "y",
-            "rotation",
-            "width",
-            "height",
-            "opacity",
-            "topLeftRadius",
-            "topRightRadius",
-            "bottomLeftRadius",
-            "bottomRightRadius",
-            "arcData",
-            "strokeWeight",
-          ];
-          props.forEach((p) => {
-            if (!properties[p]) properties[p] = [];
-            properties[p][vIndex] = this.getNodePropertyValue(figmaNode, p); // eslint-disable-line @typescript-eslint/no-explicit-any
-          });
-
-          if (figmaNode.fills && Array.isArray(figmaNode.fills)) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (figmaNode.fills as any[]).forEach((fill: unknown, i: number) => {
-              // We need to check all potential properties for fills
-              const fillProps = [
-                `fills.${i}.solid`,
-                `fills.${i}.solid.opacity`,
-                `fills.${i}.gradient.positions`,
-                `fills.${i}.gradient.stops`,
-                `fills.${i}.gradient.opacity`,
-                `fills.${i}.opacity`,
-                `fills.${i}.arc`,
-              ];
-              fillProps.forEach((p) => {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const val = this.getNodePropertyValue(figmaNode, p);
-                if (val !== 0 && val !== undefined) {
-                  if (!properties[p]) properties[p] = [];
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  properties[p][vIndex] = val;
-                }
-              });
-            });
-          }
-
-          if (figmaNode.strokes && Array.isArray(figmaNode.strokes)) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (figmaNode.strokes as any[]).forEach(
-              (stroke: unknown, i: number) => {
-                const strokeProps = [
-                  `strokes.${i}.solid`,
-                  `strokes.${i}.opacity`,
-                  `strokes.${i}.arc`,
-                ];
-                strokeProps.forEach((p) => {
-                  const val = this.getNodePropertyValue(figmaNode, p);
-                  if (val !== 0 && val !== undefined) {
-                    if (!properties[p]) properties[p] = [];
-                    properties[p][vIndex] = val; // eslint-disable-line @typescript-eslint/no-explicit-any
-                  }
-                });
-              },
-            );
-          }
-        } else {
-          nodePresence[vIndex] = false;
-        }
-      });
-
-      for (const [propName, values] of Object.entries(properties)) {
-        const isAnimated = values.some((v) => v !== values[0]);
-        if (isAnimated) {
-          const timeline: Timeline = {
-            id: `${node.id}-${propName}`,
-            property: propName,
-            keyframes: [],
-          };
-
-          this.populateVariantKeyframes(
-            timeline,
-            keyframeTimes,
-            values,
-            totalTime,
-            nodePresence,
-            propName,
-            node.id,
-          );
-          node.timelines.push(timeline);
-        }
-      }
-
-      variants.forEach((variant) => {
-        const kfData = resolveVariantCustomKeyframeData(
-          variant.animation,
-          variant.name,
-          activeTransitionsMap,
-        );
-        if (kfData) {
-          for (const timelineId in kfData) {
-            if (timelineId.startsWith(`${node.id}-`)) {
-              const propName = timelineId.substring(node.id.length + 1);
-              if (!node.timelines.some((t) => t.property === propName)) {
-                const timeline: Timeline = {
-                  id: timelineId,
-                  property: propName,
-                  keyframes: [],
-                  isCustom: true,
-                };
-
-                const values = properties[propName];
-                if (values) {
-                  this.populateVariantKeyframes(
-                    timeline,
-                    keyframeTimes,
-                    values,
-                    totalTime,
-                    nodePresence,
-                    propName,
-                    node.id,
-                  );
-                }
-
-                node.timelines.push(timeline);
-              }
-            }
-          }
-        }
-      });
-    });
-
-    allNodes.forEach((node) => {
-      node.timelines.forEach((timeline) => {
-        if (timeline.id === "variant-change") return;
-
-        for (let i = 0; i < keyframeTimes.length - 1; i++) {
-          const segment = getAnimationSegment(
-            keyframeTimes[i].time / totalTime,
-            keyframeTimes,
-            totalTime,
-            variants,
-          );
-          if (!segment) continue;
-
-          const animSourceVariantIndex = keyframeTimes[i + 1].index;
-          const animSourceVariant = variants[animSourceVariantIndex];
-
-          const kfData = resolveVariantCustomKeyframeData(
-            animSourceVariant?.animation,
-            animSourceVariant?.name,
-            activeTransitionsMap,
-          );
-          if (kfData && kfData[timeline.id]) {
-            const serializedCustomKeyframes = kfData[timeline.id];
-            const { keyframes: customKeyframes, targetEasing } =
-              deserializeKeyframes(serializedCustomKeyframes);
-
-            if (targetEasing && targetEasing !== "Inherit") {
-              const endKeyframeTime = keyframeTimes[i + 1].time / totalTime;
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              const endKeyframe = timeline.keyframes.find(
-                (kf) => Math.abs(kf.position - endKeyframeTime) < 0.0001,
-              );
-              if (endKeyframe) {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                endKeyframe.easing = targetEasing as any;
-              }
-            }
-
-            customKeyframes.forEach((customKf) => {
-              const absolutePosition =
-                segment.activeStartPos +
-                customKf.fraction * segment.activeDuration;
-
-              timeline.keyframes.push({
-                id: `${timeline.id}-custom-${Math.random()
-                  .toString(36)
-                  .substr(2, 9)}`,
-                position: absolutePosition,
-                value: customKf.value as any, // Cast to any
-                locked: false,
-                easing: customKf.easing,
-              });
-            });
-          }
-        }
-        timeline.keyframes.sort((a, b) => a.position - b.position);
-      });
-    });
-
-    return { nodes: [figmaVariantRootNode], duration: totalTime };
+    return this.buildAnimationData(
+      variants,
+      serializedVariants,
+      keyframeTimes,
+      totalTime,
+      { activeTransitionsMap },
+    );
   }
 
   // Helper method for node property retrieval
@@ -551,121 +734,7 @@ export class DataMapper {
     propertyName: string,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ): any {
-    if (!node) return 0;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = node as any;
-    switch (propertyName) {
-      case "x":
-        return n.relativeLeft;
-      case "y":
-        return n.relativeTop;
-      case "rotation":
-        return n.decomposedTransform.angle;
-      case "width":
-        return node.width;
-      case "height":
-        return node.height;
-      case "opacity":
-        return node.opacity !== undefined ? node.opacity : 1;
-      case "topLeftRadius":
-        return node.topLeftRadius !== undefined
-          ? node.topLeftRadius
-          : typeof node.cornerRadius === "number"
-            ? node.cornerRadius
-            : 0;
-      case "topRightRadius":
-        return node.topRightRadius !== undefined
-          ? node.topRightRadius
-          : typeof node.cornerRadius === "number"
-            ? node.cornerRadius
-            : 0;
-      case "bottomLeftRadius":
-        return node.bottomLeftRadius !== undefined
-          ? node.bottomLeftRadius
-          : typeof node.cornerRadius === "number"
-            ? node.cornerRadius
-            : 0;
-      case "bottomRightRadius":
-        return node.bottomRightRadius !== undefined
-          ? node.bottomRightRadius
-          : typeof node.cornerRadius === "number"
-            ? node.cornerRadius
-            : 0;
-      case "arcData":
-        return node.arcData ? node.arcData : undefined;
-      default: {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const nodeAny = node as any;
-        if (propertyName.startsWith("fills.")) {
-          const parts = propertyName.split(".");
-          const index = parseInt(parts[1], 10);
-          const fill = nodeAny.fills && nodeAny.fills[index];
-          if (fill) {
-            const fillProp = parts.slice(2).join(".");
-            if (fillProp === "solid") {
-              if (fill.color) {
-                return rgbToHex(
-                  Math.round(fill.color.r * 255),
-                  Math.round(fill.color.g * 255),
-                  Math.round(fill.color.b * 255),
-                );
-              }
-              return undefined;
-            } else if (fillProp === "solid.opacity") {
-              return fill.opacity !== undefined ? fill.opacity : 1;
-            } else if (fillProp === "gradient.positions") {
-              return fill.gradientHandlePositions;
-            } else if (fillProp === "gradient.stops") {
-              return fill.gradientStops && Array.isArray(fill.gradientStops)
-                ? (fill.gradientStops.map(
-                    (stop: {
-                      position: number;
-                      color: { r: number; g: number; b: number };
-                    }) => {
-                      if (stop.color) {
-                        return {
-                          position: stop.position,
-                          color: rgbToHex(
-                            Math.round(stop.color.r * 255),
-                            Math.round(stop.color.g * 255),
-                            Math.round(stop.color.b * 255),
-                          ),
-                        };
-                      }
-                      return stop;
-                    },
-                  ) as unknown)
-                : undefined;
-            } else if (fillProp === "gradient.opacity") {
-              return fill.opacity !== undefined ? fill.opacity : 1;
-            } else if (fillProp === "arc") {
-              return fill.arcData;
-            }
-          }
-        }
-        if (propertyName.startsWith("strokes.")) {
-          const parts = propertyName.split(".");
-          const index = parseInt(parts[1], 10);
-          const stroke = nodeAny.strokes && nodeAny.strokes[index];
-          if (stroke) {
-            const strokeProp = parts.slice(2).join(".");
-            if (strokeProp === "solid") {
-              if (stroke.color) {
-                return rgbToHex(
-                  Math.round(stroke.color.r * 255),
-                  Math.round(stroke.color.g * 255),
-                  Math.round(stroke.color.b * 255),
-                );
-              }
-              return undefined;
-            } else if (strokeProp === "opacity") {
-              return stroke.opacity !== undefined ? stroke.opacity : 1;
-            }
-          }
-        }
-        return 0;
-      }
-    }
+    return getNodePropertyValue(node, propertyName);
   }
 
   /**
@@ -734,7 +803,11 @@ export class DataMapper {
       decomposedTransform: decomposedLocal,
     });
 
-    if (node.children)
+    if (
+      node.children &&
+      node.type !== "INSTANCE" &&
+      node.type !== "BOOLEAN_OPERATION"
+    ) {
       node.children.forEach((child: AnimationNode) =>
         this.collectAnimationNodes(
           child,
@@ -743,6 +816,7 @@ export class DataMapper {
           map,
         ),
       );
+    }
   }
 
   /**

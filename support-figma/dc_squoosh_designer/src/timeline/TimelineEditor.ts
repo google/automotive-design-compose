@@ -18,7 +18,7 @@ import "./styles.css";
 import { AnimationData, Node, Timeline, Keyframe } from "./types";
 import { NodeTreeView } from "./NodeTreeView";
 import { TimelineGridView } from "./TimelineGridView";
-import { getAnimationSegment } from "./utils";
+import { getAnimationSegment, resolveVariantActiveDuration } from "./utils";
 import { TimelineHeaderView } from "./TimelineHeaderView";
 import { EventEmitter } from "./EventEmitter";
 import { PlaybackController } from "./PlaybackController";
@@ -44,6 +44,9 @@ export class TimelineEditor {
   private isSyncingScroll: boolean = false;
   private playheadPosition: number = 0;
   private isDraggingPlayhead: boolean = false;
+  private isResizingSidebar: boolean = false;
+  private sidebarResizeStartX: number = 0;
+  private sidebarResizeStartWidth: number = 196;
   private isThrottlingPlayhead: boolean = false;
   private playheadDragPosition: number = 0;
 
@@ -188,12 +191,14 @@ export class TimelineEditor {
             timelineGrid.offsetWidth - timelineGrid.clientWidth;
           this.timelineHeaderView.setScrollbarWidth(scrollbarWidth);
         }
+        this.syncTreeBottomPadding();
         this.setPlayheadPosition(this.playheadPosition);
       });
 
       timelineGrid.addEventListener("scroll", () => {
         if (!this.isSyncingScroll) {
           this.isSyncingScroll = true;
+          this.syncTreeBottomPadding();
           nodeTree.scrollTop = timelineGrid.scrollTop;
           requestAnimationFrame(() => {
             this.isSyncingScroll = false;
@@ -204,6 +209,7 @@ export class TimelineEditor {
       nodeTree.addEventListener("scroll", () => {
         if (!this.isSyncingScroll) {
           this.isSyncingScroll = true;
+          this.syncTreeBottomPadding();
           timelineGrid.scrollTop = nodeTree.scrollTop;
           requestAnimationFrame(() => {
             this.isSyncingScroll = false;
@@ -211,7 +217,27 @@ export class TimelineEditor {
         }
       });
     }
+    this.syncTreeBottomPadding();
     this.updateDataOutput();
+  }
+
+  /**
+   * Matches `.node-tree` bottom padding to the live horizontal scrollbar height of `.timeline-grid`
+   * so both panes reach the exact same max scrollTop without row misalignment at the bottom.
+   */
+  private syncTreeBottomPadding(): void {
+    const nodeTree = this.container.querySelector(
+      ".node-tree",
+    ) as HTMLElement | null;
+    const timelineGrid = this.container.querySelector(
+      ".timeline-grid",
+    ) as HTMLElement | null;
+    if (!nodeTree || !timelineGrid) return;
+    const hScrollbar = Math.max(
+      0,
+      timelineGrid.offsetHeight - timelineGrid.clientHeight,
+    );
+    nodeTree.style.paddingBottom = `${hScrollbar}px`;
   }
 
   private updateDataOutput(): void {
@@ -226,6 +252,21 @@ export class TimelineEditor {
    */
   public getPlayheadPosition(): number {
     return this.playheadPosition;
+  }
+
+  /** Returns the ID of the currently selected timeline row, if any. */
+  public getSelectedTimelineId(): string | null {
+    return this.timelineGridView?.getSelectedTimelineId() ?? null;
+  }
+
+  /** Returns the active normalized segment selection range (0-1), if any. */
+  public getSelectionRange(): { start: number; end: number } | null {
+    return this.timelineGridView?.getSelectionRange() ?? null;
+  }
+
+  /** Selects a timeline row and the segment containing `position` (0-1). */
+  public selectTimelineById(timelineId: string, position = 0.0001): void {
+    this.timelineGridView?.selectTimelineById(timelineId, position);
   }
 
   /**
@@ -354,6 +395,7 @@ export class TimelineEditor {
         if (this.timelineGridView) {
           this.timelineGridView.toggleNodeVisibility(nodeId, isCollapsed);
         }
+        this.syncTreeBottomPadding();
       },
     );
 
@@ -448,6 +490,7 @@ export class TimelineEditor {
       (timelineId: string, position: number) => {
         if (!this.data) return;
 
+        let addedKeyframeId: string | null = null;
         const findAndAddKeyframe = (nodes: Node[]): boolean => {
           for (const node of nodes) {
             for (const timeline of node.timelines) {
@@ -464,10 +507,21 @@ export class TimelineEditor {
 
                 if (segment && position > segment.delayEndPos) {
                   const newKeyframeId = `${timeline.id}-custom-${Date.now()}`;
-                  const value = this.playbackController.getInterpolatedValue(
+                  const rawValue = this.playbackController.getInterpolatedValue(
                     timeline.id,
                     position * totalDuration,
                   );
+                  const isHighPrecisionScalar =
+                    timeline.property === "opacity" ||
+                    timeline.property.endsWith(".opacity") ||
+                    timeline.property === "scaleX" ||
+                    timeline.property === "scaleY";
+                  const value =
+                    typeof rawValue === "number" && Number.isFinite(rawValue)
+                      ? Number(
+                          rawValue.toFixed(isHighPrecisionScalar ? 3 : 2),
+                        )
+                      : rawValue;
                   const newKeyframe: Keyframe = {
                     id: newKeyframeId,
                     position: position,
@@ -476,6 +530,7 @@ export class TimelineEditor {
                   };
                   timeline.keyframes.push(newKeyframe);
                   timeline.keyframes.sort((a, b) => a.position - b.position);
+                  addedKeyframeId = newKeyframeId;
                   this.setData(this.data);
                   this.emit(
                     "custom-keyframe:added",
@@ -502,6 +557,10 @@ export class TimelineEditor {
 
           if (this.timelineGridView) {
             this.timelineGridView.setZoom(this.zoom);
+          }
+          if (addedKeyframeId) {
+            this.emit("keyframe:select_in_view", addedKeyframeId);
+            this.emit("keyframe:selected", addedKeyframeId);
           }
         }
       },
@@ -583,19 +642,9 @@ export class TimelineEditor {
                     const segmentStart = keyframeTimes[i];
                     const segmentEnd = keyframeTimes[i + 1];
 
-                    const anim = this.playbackController.getVariant(
-                      segmentEnd.index,
-                    ).animation;
-                    let duration = 0;
-                    if (
-                      anim &&
-                      anim.spec &&
-                      anim.spec.animation &&
-                      anim.spec.animation.Smooth
-                    ) {
-                      const d = anim.spec.animation.Smooth.duration;
-                      duration = (d.secs || 0) + (d.nanos || 0) / 1e9;
-                    }
+                    const duration = resolveVariantActiveDuration(
+                      this.playbackController.getVariant(segmentEnd.index),
+                    );
 
                     const delayDuration =
                       segmentEnd.time - segmentStart.time - duration;
@@ -685,6 +734,26 @@ export class TimelineEditor {
     });
 
     this.eventEmitter.on(
+      "timeline:select-from-tree",
+      (timelineId: string) => {
+        this.timelineGridView?.selectTimelineById(timelineId);
+      },
+    );
+
+    this.eventEmitter.on(
+      "timeline:selected",
+      (...args: unknown[]) => {
+        this.nodeTreeView?.setSelectedTimeline(
+          (args[0] as string | null) ?? null,
+        );
+      },
+    );
+
+    this.eventEmitter.on("selection:cleared", () => {
+      this.nodeTreeView?.setSelectedTimeline(null);
+    });
+
+    this.eventEmitter.on(
       "keyframe:selected",
       (_keyframeId: string | null) => {},
     );
@@ -699,20 +768,73 @@ export class TimelineEditor {
       });
     }
 
+    const sidebarResizer = this.container.querySelector(
+      ".sidebar-resizer",
+    ) as HTMLElement | null;
+    if (sidebarResizer) {
+      sidebarResizer.addEventListener("mousedown", (event: MouseEvent) => {
+        const sidebar = this.container.querySelector(
+          ".node-tree-container",
+        ) as HTMLElement | null;
+        if (!sidebar) return;
+        event.preventDefault();
+        this.isResizingSidebar = true;
+        this.sidebarResizeStartX = event.clientX;
+        this.sidebarResizeStartWidth = sidebar.getBoundingClientRect().width;
+        sidebarResizer.classList.add("resizing");
+        document.body.classList.add("no-select");
+      });
+    }
+
     window.addEventListener("mousemove", this.mouseMoveHandler);
     window.addEventListener("mouseup", this.mouseUpHandler);
   }
 
+  private getTrackMetrics(timelineGrid: HTMLElement): {
+    inset: number;
+    trackWidth: number;
+  } {
+    const track = timelineGrid.querySelector(
+      ".timeline-track",
+    ) as HTMLElement | null;
+    const parsedInset = track
+      ? parseFloat(getComputedStyle(track).paddingLeft)
+      : NaN;
+    const inset = Number.isFinite(parsedInset) ? parsedInset : 0;
+    const trackWidth = Math.max(1, timelineGrid.scrollWidth - inset * 2);
+    return { inset, trackWidth };
+  }
+
   private handleMouseMove(event: MouseEvent): void {
+    if (this.isResizingSidebar) {
+      const sidebar = this.container.querySelector(
+        ".node-tree-container",
+      ) as HTMLElement | null;
+      if (sidebar) {
+        const nextWidth = Math.max(
+          140,
+          Math.min(
+            420,
+            this.sidebarResizeStartWidth +
+              (event.clientX - this.sidebarResizeStartX),
+          ),
+        );
+        sidebar.style.width = `${nextWidth}px`;
+        this.syncTreeBottomPadding();
+        this.setPlayheadPosition(this.playheadPosition);
+      }
+      return;
+    }
     if (this.isDraggingPlayhead) {
       const timelineGrid = this.container.querySelector(
         ".timeline-grid",
       ) as HTMLElement;
       if (timelineGrid) {
         const rect = timelineGrid.getBoundingClientRect();
+        const { inset, trackWidth } = this.getTrackMetrics(timelineGrid);
         const position =
-          (event.clientX - rect.left + timelineGrid.scrollLeft) /
-          timelineGrid.scrollWidth;
+          (event.clientX - rect.left + timelineGrid.scrollLeft - inset) /
+          trackWidth;
         this.playheadDragPosition = Math.max(0, Math.min(1, position));
 
         if (!this.isThrottlingPlayhead) {
@@ -727,6 +849,15 @@ export class TimelineEditor {
   }
 
   private handleMouseUp(): void {
+    if (this.isResizingSidebar) {
+      this.isResizingSidebar = false;
+      this.container
+        .querySelector(".sidebar-resizer")
+        ?.classList.remove("resizing");
+      document.body.classList.remove("no-select");
+      this.syncTreeBottomPadding();
+      this.setPlayheadPosition(this.playheadPosition);
+    }
     if (this.isDraggingPlayhead) {
       this.isDraggingPlayhead = false;
       document.body.classList.remove("no-select");
@@ -735,15 +866,23 @@ export class TimelineEditor {
 
   private setPlayheadPosition(position: number): void {
     const playhead = this.container.querySelector(".playhead") as HTMLElement;
+    const playheadHandle = this.container.querySelector(
+      ".playhead-handle",
+    ) as HTMLElement | null;
     const timelineGrid = this.container.querySelector(
       ".timeline-grid",
     ) as HTMLElement;
     if (playhead && timelineGrid) {
-      // Calculate the absolute pixel position within the *total scrollable width*
-      const absolutePlayheadX = position * timelineGrid.scrollWidth;
-      // Calculate the position relative to the *visible area* of the timelineGrid
+      const { inset, trackWidth } = this.getTrackMetrics(timelineGrid);
+      const absolutePlayheadX = inset + position * trackWidth;
       const relativePlayheadX = absolutePlayheadX - timelineGrid.scrollLeft;
       playhead.style.transform = `translateX(${relativePlayheadX}px)`;
+    }
+    if (playheadHandle) {
+      const duration = this.data?.duration ?? 0;
+      playheadHandle.textContent = `${(position * duration).toFixed(2)}s`;
+      playheadHandle.classList.toggle("edge-start", position < 0.04);
+      playheadHandle.classList.toggle("edge-end", position > 0.96);
     }
   }
 
@@ -751,13 +890,14 @@ export class TimelineEditor {
     this.container.innerHTML = `
       <div class="timeline-editor">
         <div class="node-tree-container">
-          <div class="node-tree-header"></div>
+          <div class="node-tree-header">Layers &amp; Properties</div>
           <div class="node-tree"></div>
         </div>
+        <div class="sidebar-resizer" title="Drag to resize sidebar"></div>
         <div class="timeline-content">
           <div class="timeline-header"></div>
           <div class="timeline-grid"></div>
-          <div class="playhead"><div class="playhead-handle"></div></div>
+          <div class="playhead"><div class="playhead-handle">0.00s</div></div>
         </div>
       </div>
     `;

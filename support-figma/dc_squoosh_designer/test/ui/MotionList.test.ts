@@ -234,7 +234,7 @@ describe("MotionList", () => {
       );
       expect(shownRowIds()).toEqual([]);
       expect(text(document, "#motion-list-summary")).toBe(
-        "0 animated layers, 0 imported",
+        "0 of 0 imported",
       );
     });
 
@@ -278,7 +278,7 @@ describe("MotionList", () => {
         "2:3",
       ]);
       expect(text(document, "#motion-list-summary")).toBe(
-        "6 animated layers, 5 imported",
+        "5 of 6 imported",
       );
     });
 
@@ -357,7 +357,7 @@ describe("MotionList", () => {
         ".motion-row-repeat .motion-row-none",
       )!;
       expect(dash.textContent).toBe("\u2014");
-      expect(dash.title).toBe("Press Import Motion first");
+      expect(dash.title).toBe("Import this layer first");
     });
 
     it("shows the repeat of an instance as text, not as a control", () => {
@@ -500,19 +500,22 @@ describe("MotionList", () => {
       expect(clearButton("1:2")!.textContent).toBe("Remove?");
       expect(clearButton("1:2")!.dataset.confirm).toBe("true");
       // Only this row asks.
-      expect(clearButton("1:3")!.textContent).toBe("Clear");
+      expect(clearButton("1:3")!.dataset.confirm).toBe("false");
+      expect(clearButton("1:3")!.querySelector("svg")).not.toBeNull();
 
       clearButton("1:2")!.click();
 
       expect(events).toEqual([["clear-row", "1:2"]]);
-      expect(clearButton("1:2")!.textContent).toBe("Clear");
+      expect(clearButton("1:2")!.dataset.confirm).toBe("false");
+      expect(clearButton("1:2")!.querySelector("svg")).not.toBeNull();
     });
 
     it("gives up the question after a while", () => {
       clearButton("1:2")!.click();
       jest.advanceTimersByTime(4000);
 
-      expect(clearButton("1:2")!.textContent).toBe("Clear");
+      expect(clearButton("1:2")!.dataset.confirm).toBe("false");
+      expect(clearButton("1:2")!.querySelector("svg")).not.toBeNull();
       clearButton("1:2")!.click();
       expect(events).toEqual([]);
     });
@@ -521,7 +524,8 @@ describe("MotionList", () => {
       clearButton("1:2")!.click();
       clearButton("1:3")!.click();
 
-      expect(clearButton("1:2")!.textContent).toBe("Clear");
+      expect(clearButton("1:2")!.dataset.confirm).toBe("false");
+      expect(clearButton("1:2")!.querySelector("svg")).not.toBeNull();
       expect(clearButton("1:3")!.textContent).toBe("Remove?");
       expect(events).toEqual([]);
     });
@@ -661,7 +665,7 @@ describe("MotionList", () => {
     it("counts the rows of every filter", () => {
       expect(text(el("motion-filter-all"), ".motion-filter-count")).toBe("6");
       expect(text(el("motion-filter-issues"), ".motion-filter-count")).toBe(
-        "3",
+        "2",
       );
       expect(
         text(el("motion-filter-not-exported"), ".motion-filter-count"),
@@ -672,7 +676,7 @@ describe("MotionList", () => {
     it("shows only rows that need attention under Issues, and hides empty groups", () => {
       el("motion-filter-issues").click();
 
-      expect(shownRowIds()).toEqual(["1:3", "1:4", "1:10"]);
+      expect(shownRowIds()).toEqual(["1:3", "1:10"]);
       expect(texts(document, ".motion-group-name")).toEqual([
         "Dial / State=Drive",
         "Dial / State=Park",
@@ -684,7 +688,7 @@ describe("MotionList", () => {
         "false",
       );
       expect(text(groupEl("0:1:1"), ".motion-group-rows")).toBe(
-        "2 of 3 layers shown",
+        "1 of 3 layers shown",
       );
     });
 

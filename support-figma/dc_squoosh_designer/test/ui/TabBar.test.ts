@@ -97,6 +97,7 @@ describe("TabBar", () => {
   it("keeps the transition editor and the Motion controls in their own panels", () => {
     const transitions = el("panel-transitions");
     const motion = el("panel-motion");
+    const motionActions = el("tab-bar-motion-actions");
 
     for (const id of [
       "play-button",
@@ -111,11 +112,13 @@ describe("TabBar", () => {
       "check-motion-button",
       "motion-issues-button",
       "motion-issues-panel",
-      "motion-status",
     ]) {
-      expect(motion.contains(el(id))).toBe(true);
+      expect(motionActions.contains(el(id))).toBe(true);
       expect(transitions.contains(el(id))).toBe(false);
     }
+    expect(motion.contains(el("motion-status"))).toBe(true);
+    expect(transitions.contains(el("motion-status"))).toBe(false);
+    expect(motionActions.hidden).toBe(true);
   });
 
   it("shows the Motion panel when the Motion tab is clicked", () => {

@@ -57,6 +57,10 @@ export class TabBar extends EventEmitter {
         this.handleKey(e, tab),
       );
     }
+    const switchMotionBtn = document.getElementById("empty-switch-motion-button");
+    if (switchMotionBtn) {
+      switchMotionBtn.addEventListener("click", () => this.select("motion"));
+    }
     this.apply();
   }
 
@@ -113,6 +117,10 @@ export class TabBar extends EventEmitter {
       const panel = this.panels[tab];
       if (panel) panel.hidden = !selected;
     }
+    const transitionsActions = document.getElementById("tab-bar-transitions-actions");
+    if (transitionsActions) transitionsActions.hidden = this.active !== "transitions";
+    const motionActions = document.getElementById("tab-bar-motion-actions");
+    if (motionActions) motionActions.hidden = this.active !== "motion";
   }
 
   private handleKey(e: KeyboardEvent, tab: PluginTab): void {

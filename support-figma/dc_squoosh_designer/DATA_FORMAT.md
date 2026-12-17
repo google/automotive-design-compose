@@ -43,13 +43,9 @@ The root payload defines an explicit array of transition rules (`transitions`) a
         },
         "interrupt_type": "None"
       },
-      "timelines": {
-        "PRNDState-x": {
-          "targetEasing": "Inherit",
-          "keyframes": [
-            { "fraction": 0.5, "value": { "Scalar": 100.0 }, "easing": "EaseIn" }
-          ]
-        }
+      "timelines": {},
+      "customKeyframeData": {
+        "PRNDState-x": "{\"targetEasing\":\"Inherit\",\"keyframes\":[{\"fraction\":0.5,\"value\":100,\"easing\":\"EaseIn\"}]}"
       }
     },
     {
@@ -67,11 +63,14 @@ The root payload defines an explicit array of transition rules (`transitions`) a
         },
         "interrupt_type": "None"
       },
-      "timelines": {}
+      "timelines": {},
+      "customKeyframeData": {}
     }
   ]
 }
 ```
+
+Each entry in `transitions` stores its own `customKeyframeData` map (keyed by `<nodeId>-<property>`, with stringified `{ targetEasing, keyframes }` JSON values parsed by `dc_figma_import`). When saving a variant that still has legacy root-level `customKeyframeData`, the plugin copies those entries onto untouched transition rules and clears the root-level copy so per-transition deletions are never resurrected by the importer.
 
 ### Transition Matrix Lookup Hierarchy
 

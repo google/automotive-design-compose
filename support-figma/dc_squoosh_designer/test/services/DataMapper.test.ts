@@ -15,7 +15,7 @@
  */
 
 import { DataMapper } from "../../src/services/DataMapper";
-import { Variant } from "../../src/timeline/types";
+import { SerializedNode, Variant } from "../../src/timeline/types";
 import { resolveVariantCustomKeyframeData } from "../../src/timeline/utils";
 
 describe("DataMapper", () => {
@@ -247,6 +247,403 @@ describe("DataMapper", () => {
 
       expect(kfDefault).toEqual({ "node1-x": "0:0;1:100" });
       expect(kfSport).toEqual({ "node1-y": "0:50;1:200" });
+    });
+  });
+
+  describe("single-pair timeline projection", () => {
+    const makeSerialized = (
+      id: string,
+      name: string,
+      x: number,
+      extraOpacity?: number,
+    ): SerializedNode => ({
+      id,
+      name,
+      type: "COMPONENT",
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 100,
+      opacity: 1,
+      visible: true,
+      absoluteTransform: [
+        [1, 0, 0],
+        [0, 1, 0],
+      ],
+      children: [
+        {
+          id: `${id}-pill`,
+          name: "Pill",
+          type: "RECTANGLE",
+          x,
+          y: 10,
+          width: 40,
+          height: 20,
+          opacity: 1,
+          visible: true,
+          absoluteTransform: [
+            [1, 0, x],
+            [0, 1, 10],
+          ],
+        },
+        {
+          id: `${id}-badge`,
+          name: "Badge",
+          type: "RECTANGLE",
+          x: 5,
+          y: 5,
+          width: 10,
+          height: 10,
+          opacity: extraOpacity ?? 1,
+          visible: true,
+          absoluteTransform: [
+            [1, 0, 5],
+            [0, 1, 5],
+          ],
+        },
+      ],
+    });
+
+    it("calculatePairKeyframeData returns exactly 2 anchors with no loop-back point", () => {
+      const pair: Variant[] = [
+        { name: "Gear=P", animation: null },
+        {
+          name: "Gear=D",
+          animation: {
+            spec: {
+              initial_delay: { secs: 0, nanos: 200000000 },
+              animation: {
+                Smooth: {
+                  duration: { secs: 0, nanos: 500000000 },
+                  easing: "EaseOut",
+                },
+              },
+            },
+          },
+        },
+      ];
+
+      const { keyframeTimes, totalTime } =
+        DataMapper.calculatePairKeyframeData(pair);
+
+      expect(keyframeTimes).toHaveLength(2);
+      expect(keyframeTimes[0]).toEqual({ time: 0, name: "Gear=P", index: 0 });
+      expect(keyframeTimes[1].name).toBe("Gear=D");
+      expect(keyframeTimes[1].index).toBe(1);
+      expect(keyframeTimes[1].isLoop).toBeUndefined();
+      expect(totalTime).toBeCloseTo(0.7);
+      expect(keyframeTimes[1].time).toBeCloseTo(0.7);
+    });
+
+    it("transformPairToAnimationData scopes timelines strictly to properties changing in the active pair and applies draft custom keyframes", () => {
+      const fromV: Variant = { name: "Gear=P", animation: null };
+      const toV: Variant = { name: "Gear=D", animation: null };
+      // Pill moves x: 10 -> 150 between P and D; Badge stays identical (opacity 1 -> 1).
+      const fromSer = makeSerialized("p", "Gear=P", 10, 1);
+      const toSer = makeSerialized("d", "Gear=D", 150, 1);
+
+      const activeSpec = {
+        initial_delay: { secs: 0, nanos: 200000000 }, // 0.2s delay
+        animation: {
+          Smooth: {
+            duration: { secs: 0, nanos: 800000000 }, // 0.8s active -> 1.0s total
+            easing: "EaseInOut",
+          },
+        },
+        interrupt_type: "None",
+      };
+      const customKfPayload = JSON.stringify({
+        targetEasing: "EaseOut",
+        keyframes: [{ fraction: 0.5, value: 99, easing: "EaseIn" }],
+      });
+
+      const result = DataMapper.transformPairToAnimationData(
+        fromV,
+        toV,
+        fromSer,
+        toSer,
+        activeSpec,
+        { "Pill-x": customKfPayload },
+      );
+
+      expect(result.totalTime).toBeCloseTo(1.0);
+      expect(result.animationData.duration).toBeCloseTo(1.0);
+      const root = result.animationData.nodes[0];
+      expect(root.name).toBe("Gear=P → Gear=D");
+
+      const pill = root.children.find((c) => c.name === "Pill")!;
+      const badge = root.children.find((c) => c.name === "Badge")!;
+      // Badge didn't change between Gear=P and Gear=D, so it gets no noise timelines.
+      expect(badge.timelines).toHaveLength(0);
+
+      const xTimeline = pill.timelines.find((t) => t.property === "x")!;
+      // Locked start (0), unlocked custom at delay + 0.5 * active = 0.2 + 0.4 = 0.6, locked end (1).
+      expect(xTimeline.keyframes).toHaveLength(3);
+      expect(xTimeline.keyframes[0]).toMatchObject({
+        position: 0,
+        value: 10,
+        locked: true,
+      });
+      expect(xTimeline.keyframes[1].position).toBeCloseTo(0.6);
+      expect(xTimeline.keyframes[1].value).toBe(99);
+      expect(xTimeline.keyframes[1].locked).toBe(false);
+      expect(xTimeline.keyframes[2]).toMatchObject({
+        position: 1,
+        value: 150,
+        locked: true,
+        easing: "EaseOut",
+      });
+    });
+
+    it("transformPairToAnimationData handles custom timeline on unchanged property, asymmetric node presence, single-variant pair, and object-valued arcData", () => {
+      const fromSer = makeSerialized("p", "Gear=P", 10, 1);
+      const toSer = makeSerialized("d", "Gear=D", 10, 1);
+
+      // Add a child present only in target variant (asymmetric nodePresence)
+      toSer.children!.push({
+        id: "d-glow",
+        name: "Glow",
+        type: "RECTANGLE",
+        x: 0,
+        y: 0,
+        width: 20,
+        height: 20,
+        opacity: 0.8,
+        visible: true,
+        absoluteTransform: [
+          [1, 0, 0],
+          [0, 1, 0],
+        ],
+      });
+
+      // Add differing object-valued arcData on Pill
+      fromSer.children![0].arcData = {
+        startingAngle: 0,
+        endingAngle: 1.5,
+        innerRadius: 0.5,
+      };
+      toSer.children![0].arcData = {
+        startingAngle: 0,
+        endingAngle: 3.14,
+        innerRadius: 0.5,
+      };
+
+      const badgeCustom = JSON.stringify({
+        targetEasing: "Inherit",
+        keyframes: [{ fraction: 0.5, value: 0.25, easing: "Linear" }],
+      });
+
+      const pairResult = DataMapper.transformPairToAnimationData(
+        { name: "Gear=P", animation: null },
+        { name: "Gear=D", animation: null },
+        fromSer,
+        toSer,
+        undefined,
+        { "Badge-opacity": badgeCustom },
+      );
+
+      const root = pairResult.animationData.nodes[0];
+      const pill = root.children.find((c) => c.name === "Pill")!;
+      const badge = root.children.find((c) => c.name === "Badge")!;
+      const glow = root.children.find((c) => c.name === "Glow")!;
+
+      // Object-valued arcData diff detected on Pill
+      expect(pill.timelines.some((t) => t.property === "arcData")).toBe(true);
+      // Custom timeline attached on unchanged Badge property
+      const badgeOpacity = badge.timelines.find(
+        (t) => t.property === "opacity",
+      )!;
+      expect(badgeOpacity.isCustom).toBe(true);
+      expect(badgeOpacity.keyframes).toHaveLength(3);
+      // Asymmetric presence detected on Glow (missing at start -> opacity 0 -> 0.8)
+      const glowOpacity = glow.timelines.find((t) => t.property === "opacity")!;
+      expect(glowOpacity.keyframes[0]).toMatchObject({
+        value: 0,
+        isMissing: true,
+      });
+      expect(glowOpacity.keyframes[1]).toMatchObject({
+        value: 0.8,
+        isMissing: false,
+      });
+
+      // Single-variant (from === to) keeps root name without duplicate arrow
+      const solo = DataMapper.transformPairToAnimationData(
+        { name: "Solo", animation: null },
+        { name: "Solo", animation: null },
+        fromSer,
+        fromSer,
+      );
+      expect(solo.animationData.nodes[0].name).toBe("Solo");
+    });
+
+    it("handles ancestor-descendant duplicate names without stack overflow", () => {
+      const fromSer = {
+        id: "v1",
+        name: "state=A",
+        type: "COMPONENT",
+        x: 0,
+        y: 0,
+        children: [
+          {
+            id: "a1",
+            name: "App icon",
+            type: "FRAME",
+            x: 0,
+            y: 0,
+            opacity: 1,
+            children: [
+              {
+                id: "a2",
+                name: "App icon",
+                type: "FRAME",
+                x: 4,
+                y: 4,
+                absoluteTransform: [
+                  [1, 0, 4],
+                  [0, 1, 4],
+                ] as [[number, number, number], [number, number, number]],
+                opacity: 1,
+              },
+            ],
+          },
+        ],
+      };
+      const toSer = {
+        id: "v2",
+        name: "state=B",
+        type: "COMPONENT",
+        x: 0,
+        y: 0,
+        children: [
+          {
+            id: "b1",
+            name: "App icon",
+            type: "FRAME",
+            x: 0,
+            y: 0,
+            opacity: 0.5,
+            children: [
+              {
+                id: "b2",
+                name: "App icon",
+                type: "FRAME",
+                x: 12,
+                y: 4,
+                absoluteTransform: [
+                  [1, 0, 12],
+                  [0, 1, 4],
+                ] as [[number, number, number], [number, number, number]],
+                opacity: 1,
+              },
+            ],
+          },
+        ],
+      };
+
+      const result = DataMapper.transformPairToAnimationData(
+        { name: "state=A", animation: null },
+        { name: "state=B", animation: null },
+        fromSer,
+        toSer,
+      );
+
+      const root = result.animationData.nodes[0];
+      expect(root.children.length).toBeGreaterThanOrEqual(1);
+      expect(root.children[0].id).toBe("App icon");
+      expect(root.children[0].children).toHaveLength(0);
+    });
+
+    it("skips INSTANCE and BOOLEAN_OPERATION children while keeping flat IDs for unique layers", () => {
+      const fromSer = {
+        id: "v1",
+        name: "state=A",
+        type: "COMPONENT",
+        x: 0,
+        y: 0,
+        children: [
+          {
+            id: "u1",
+            name: "Pill",
+            type: "FRAME",
+            x: 0,
+            y: 0,
+            opacity: 1,
+          },
+          {
+            id: "i1",
+            name: "NestedIcon",
+            type: "INSTANCE",
+            x: 0,
+            y: 0,
+            children: [
+              { id: "ic1", name: "InnerVector", type: "VECTOR", x: 0, y: 0 },
+            ],
+          },
+          {
+            id: "b1",
+            name: "MaskShape",
+            type: "BOOLEAN_OPERATION",
+            x: 0,
+            y: 0,
+            children: [
+              { id: "bc1", name: "SubPath", type: "VECTOR", x: 0, y: 0 },
+            ],
+          },
+        ],
+      };
+      const toSer = {
+        id: "v2",
+        name: "state=B",
+        type: "COMPONENT",
+        x: 0,
+        y: 0,
+        children: [
+          {
+            id: "u2",
+            name: "Pill",
+            type: "FRAME",
+            x: 0,
+            y: 0,
+            opacity: 0.5,
+          },
+          {
+            id: "i2",
+            name: "NestedIcon",
+            type: "INSTANCE",
+            x: 0,
+            y: 0,
+            children: [
+              { id: "ic2", name: "InnerVector", type: "VECTOR", x: 10, y: 0 },
+            ],
+          },
+          {
+            id: "b2",
+            name: "MaskShape",
+            type: "BOOLEAN_OPERATION",
+            x: 0,
+            y: 0,
+            children: [
+              { id: "bc2", name: "SubPath", type: "VECTOR", x: 5, y: 0 },
+            ],
+          },
+        ],
+      };
+
+      const result = DataMapper.transformPairToAnimationData(
+        { name: "state=A", animation: null },
+        { name: "state=B", animation: null },
+        fromSer,
+        toSer,
+      );
+
+      const root = result.animationData.nodes[0];
+      const pill = root.children.find((c) => c.name === "Pill")!;
+      const inst = root.children.find((c) => c.name === "NestedIcon")!;
+      const bool = root.children.find((c) => c.name === "MaskShape")!;
+      expect(pill.id).toBe("Pill");
+      expect(pill.timelines.some((t) => t.id === "Pill-opacity")).toBe(true);
+      expect(inst.children).toHaveLength(0);
+      expect(bool.children).toHaveLength(0);
     });
   });
 });

@@ -141,6 +141,8 @@ export function invertMatrix(m: number[][]): number[][] | null {
 
 /**
  * Decomposes a 2D affine transform matrix into translation, rotation, and scale.
+ * Rotation is returned in degrees, CCW-positive in screen Y-down coordinates
+ * (+90 maps (1, 0) -> (0, -1)), matching Figma `node.rotation`.
  * @param matrix The 2D matrix as [[a, c, e], [b, d, f]].
  * @returns The decomposed transform.
  */
@@ -155,19 +157,20 @@ export function decomposeMatrix(matrix: number[][]) {
     scaleY = 1;
   if (a !== 0 || b !== 0) {
     const r = Math.sqrt(a * a + b * b);
-    angle = b > 0 ? Math.acos(a / r) : -Math.acos(a / r);
+    angle = -Math.atan2(b, a);
     scaleX = r;
     scaleY = delta / r;
   } else if (c !== 0 || d !== 0) {
     const s = Math.sqrt(c * c + d * d);
-    angle = Math.PI / 2 - (d > 0 ? Math.acos(-c / s) : -Math.acos(c / s));
+    angle = Math.atan2(c, d);
     scaleX = delta / s;
     scaleY = s;
   }
+  const angleDeg = angle * (180 / Math.PI);
   return {
     translateX,
     translateY,
-    angle: angle * (180 / Math.PI),
+    angle: angleDeg === 0 ? 0 : angleDeg,
     scaleX,
     scaleY,
   };

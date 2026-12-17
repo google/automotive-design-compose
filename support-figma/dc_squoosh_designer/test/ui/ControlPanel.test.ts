@@ -393,4 +393,56 @@ describe("ControlPanel", () => {
     mockElements["import-button"].click();
     expect(clickSpy).toHaveBeenCalled();
   });
+
+  it("should emit check-motion when the Check Motion button is clicked", () => {
+    mockElements["check-motion-button"] = document.createElement("button");
+    const panel = new ControlPanel(playbackController);
+    const checkSpy = jest.fn();
+    panel.on("check-motion", checkSpy);
+
+    mockElements["check-motion-button"].click();
+
+    expect(checkSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("should show the Motion status on one line with the full text as its tooltip", () => {
+    mockElements["motion-status"] = document.createElement("span");
+    const panel = new ControlPanel(playbackController);
+
+    panel.setMotionStatus("Motion check: 1 not exported (Pulse)");
+
+    expect(mockElements["motion-status"].textContent).toBe(
+      "Motion check: 1 not exported (Pulse)",
+    );
+    expect(mockElements["motion-status"].title).toBe(
+      "Motion check: 1 not exported (Pulse)",
+    );
+
+    panel.setMotionStatus("");
+    expect(mockElements["motion-status"].textContent).toBe("");
+    expect(mockElements["motion-status"].title).toBe("");
+  });
+
+  it("should mark the play button while playing, for its icon", () => {
+    const playBtn = mockElements["play-button"] as HTMLButtonElement;
+    const handlers: { [event: string]: (...args: unknown[]) => void } = {};
+    (playbackController.on as jest.Mock).mock.calls.forEach(
+      ([event, handler]) => {
+        handlers[event] = handler;
+      },
+    );
+
+    handlers["play"]();
+    expect(playBtn.textContent).toBe("Pause");
+    expect(playBtn.classList.contains("is-playing")).toBe(true);
+
+    handlers["pause"]();
+    expect(playBtn.textContent).toBe("Play");
+    expect(playBtn.classList.contains("is-playing")).toBe(false);
+
+    handlers["play"]();
+    handlers["stop"]();
+    expect(playBtn.textContent).toBe("Play");
+    expect(playBtn.classList.contains("is-playing")).toBe(false);
+  });
 });

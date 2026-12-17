@@ -24,6 +24,11 @@ import {
 import { DataMapper } from "./services/DataMapper";
 import { PropertiesPanel } from "./ui/PropertiesPanel";
 import { ControlPanel, AnimationSettings } from "./ui/ControlPanel";
+import { MotionIssuesPanel } from "./ui/MotionIssuesPanel";
+import { MotionList } from "./ui/MotionList";
+import { MotionTab } from "./ui/MotionTab";
+import { TransitionSelectionMessage } from "./plugin/transition_selection";
+import { TabBar } from "./ui/TabBar";
 import { TimelineManager } from "./ui/TimelineManager";
 import { ResizeManager } from "./ui/ResizeManager";
 import { SimpleTestRunner } from "./utils/SimpleTestRunner";
@@ -35,6 +40,7 @@ class AnimationUI {
   private playbackController: PlaybackController;
   private propertiesPanel: PropertiesPanel;
   private controlPanel: ControlPanel;
+  private motionTab: MotionTab;
   private resizeManager: ResizeManager;
 
   private timelineContainer: HTMLElement;
@@ -58,6 +64,14 @@ class AnimationUI {
 
     // Initialize Components
     this.controlPanel = new ControlPanel(this.playbackController);
+    // The tabs and everything on the Motion tab.
+    this.motionTab = new MotionTab({
+      tabBar: new TabBar(),
+      issuesPanel: new MotionIssuesPanel(),
+      list: new MotionList(),
+      controls: this.controlPanel,
+      post: (message) => parent.postMessage({ pluginMessage: message }, "*"),
+    });
 
     this.timelineManager = new TimelineManager(
       this.timelineContainer,
@@ -105,6 +119,33 @@ class AnimationUI {
     this.controlPanel.on("import", (file: File) => this.handleImport(file));
     this.controlPanel.on("reset", () =>
       parent.postMessage({ pluginMessage: { type: "reset-data" } }, "*"),
+    );
+    this.controlPanel.on("import-motion", (payload: unknown) => {
+      const { mode, repeatType, direction } = payload as {
+        mode: string;
+        repeatType: string;
+        direction: string;
+      };
+      parent.postMessage(
+        {
+          pluginMessage: {
+            type: "import-motion",
+            mode,
+            repeatType,
+            direction,
+          },
+        },
+        "*",
+      );
+    });
+    this.controlPanel.on("clear-ambient-motion", () =>
+      parent.postMessage(
+        { pluginMessage: { type: "clear-ambient-motion" } },
+        "*",
+      ),
+    );
+    this.controlPanel.on("check-motion", () =>
+      parent.postMessage({ pluginMessage: { type: "check-motion" } }, "*"),
     );
     this.controlPanel.on("ping", () => {
       parent.postMessage({ pluginMessage: { type: "ping" } }, "*");
@@ -574,6 +615,8 @@ class AnimationUI {
   private handleMessage(event: MessageEvent) {
     const pluginMessage = event.data.pluginMessage;
     if (!pluginMessage) return;
+    // The tabs and everything about Figma Motion.
+    if (this.motionTab.handleMessage(pluginMessage)) return;
 
     switch (pluginMessage.type) {
       case "animation-ready": {
@@ -701,6 +744,17 @@ class AnimationUI {
       }
       case "preview-update-complete": {
         this.playbackController.acknowledgePreviewUpdate();
+        break;
+      }
+      case "transition-selection": {
+        // Whether there is one component or variant selected to edit.
+        const state = pluginMessage as TransitionSelectionMessage;
+        this.controlPanel.setTransitionSelection({
+          valid: state.valid === true,
+          count: typeof state.count === "number" ? state.count : 0,
+          reason: state.reason,
+          name: typeof state.name === "string" ? state.name : undefined,
+        });
         break;
       }
     }

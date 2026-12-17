@@ -22,7 +22,9 @@ use crate::meter_schema::MeterJson;
 
 use crate::Error;
 use crate::{
-    animation_override::parse_squoosh_plugin_override,
+    animation_override::{
+        parse_squoosh_node_animations_plugin_data, parse_squoosh_plugin_override,
+    },
     component_context::ComponentContext,
     extended_layout_schema::{ExtendedAutoLayout, LayoutType, SizePolicy},
     figma_schema,
@@ -2239,6 +2241,10 @@ fn visit_node(
     );
     if let Some(anim_override) = parse_squoosh_plugin_override(node) {
         view.style_mut().node_style_mut().animation_override = Some(anim_override).into();
+    }
+    let node_animations = parse_squoosh_node_animations_plugin_data(node);
+    if !node_animations.is_empty() {
+        view.style_mut().node_style_mut().node_animations = node_animations;
     }
 
     // Iterate over our visible children, but not vectors because they always

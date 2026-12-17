@@ -93,7 +93,6 @@ import com.android.designcompose.LayoutManager
 import com.android.designcompose.LiveUpdateMode
 import com.android.designcompose.LocalCustomizationContext
 import com.android.designcompose.LocalDesignDocSettings
-import com.android.designcompose.LocalVariableState
 import com.android.designcompose.ShaderBrushCache
 import com.android.designcompose.VariableState
 import com.android.designcompose.branches
@@ -469,7 +468,22 @@ fun SquooshRoot(
     // what's different from last time? Does the Rust side track
     val composableList = ComposableList()
     keyEventTracker.clearListeners()
-    val variableState = VariableState.create()
+    val currentVariableState = VariableState.create()
+    val variableTransitionSpec = LocalDesignDocSettings.current.variableTransition
+    val variableDurationScale =
+        rememberAnimatorDurationScale(enabled = variableTransitionSpec != null)
+    val effectiveVariableTransitionSpec =
+        effectiveVariableTransitionSpec(variableTransitionSpec, variableDurationScale)
+    val variableTransitionState =
+        remember(docId) { SquooshVariableTransitionState(currentVariableState) }
+    variableTransitionState.updateTarget(currentVariableState, effectiveVariableTransitionSpec)
+    val treeVariableState =
+        if (variableTransitionState.animatesLayout) {
+            variableTransitionState.currentRenderState()
+        } else {
+            currentVariableState
+        }
+    val layoutTextVarBindings = ArrayList<LayoutTextVarBinding>()
     val root =
         resolveVariantsRecursively(
             startFrame,
@@ -485,13 +499,14 @@ fun SquooshRoot(
             layoutIdAllocator,
             variantParentName,
             isRoot,
-            variableState,
+            treeVariableState,
             LocalContext.current,
             LocalDesignDocSettings.current.customVariantTransition,
             textMeasureCache,
             rootRecurseParams.textHash,
             overlays,
             rootRecurseParams.isScrollComponent,
+            layoutTextVarBindings = layoutTextVarBindings,
         ) ?: return
     val rootRemovalNodes = layoutIdAllocator.removalNodes()
 
@@ -540,17 +555,19 @@ fun SquooshRoot(
                 layoutIdAllocator,
                 variantParentName,
                 isRoot,
-                VariableState.create(),
+                treeVariableState,
                 LocalContext.current,
                 LocalDesignDocSettings.current.customVariantTransition,
                 textMeasureCache,
                 rootRecurseParams.textHash,
                 overlays,
                 rootRecurseParams.isScrollComponent,
+                layoutTextVarBindings = layoutTextVarBindings,
             )
         transitionRootRemovalNodes = layoutIdAllocator.removalNodes()
     }
 
+    variableTransitionState.updateLayoutTextBindings(layoutTextVarBindings)
     variantTransitions.afterRenderPhases()
 
     textMeasureCache.collect()
@@ -611,7 +628,7 @@ fun SquooshRoot(
                 transitionRoot,
                 requestedAnimations,
                 LocalDesignDocSettings.current.customVariantTransition,
-                variableState,
+                treeVariableState,
             )
 
         // Now create Compose animations for all of the requestedAnimations that
@@ -714,7 +731,12 @@ fun SquooshRoot(
     }
     val hasAmbientTimelines =
         remember(presentationRoot) { hasAnyOnVisibleAmbientTimeline(presentationRoot) }
-    val animatorDurationScale = rememberAnimatorDurationScale(enabled = hasAmbientTimelines)
+    val ambientDurationScale =
+        rememberAnimatorDurationScale(
+            enabled = hasAmbientTimelines && variableTransitionSpec == null
+        )
+    val animatorDurationScale =
+        if (variableTransitionSpec != null) variableDurationScale else ambientDurationScale
     ambientController.syncTree(presentationRoot, animatorDurationScale)
 
     // The presentationRoot tree doesn't have any layout values. It has to copy them all
@@ -817,6 +839,14 @@ fun SquooshRoot(
     //
     // This is covered in the interaction test document's "Combos" screen; the purple button has no
     // interactions in its ON_PRESS variant.
+    LaunchedEffect(
+        docId,
+        variableTransitionState.transitionId,
+        effectiveVariableTransitionSpec != null,
+    ) {
+        variableTransitionState.runTransition(variableTransitionState.transitionId)
+    }
+
     CompositionLocalProvider(
         LocalSquooshIsRootContext provides SquooshIsRoot(false),
         LocalCustomizationContext provides customizationContext,
@@ -833,8 +863,7 @@ fun SquooshRoot(
                         // Is there a nicer way of passing these two?
                         currentAnimations,
                         animPlayTimeNanosState,
-                        VariableState.create(),
-                        LocalVariableState.hasOverrideModeValues(),
+                        { variableTransitionState.currentRenderState() },
                         computedPathCache,
                         shaderBrushCache,
                         appContext = LocalContext.current,

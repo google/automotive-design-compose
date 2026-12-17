@@ -16,6 +16,7 @@
 
 package com.android.designcompose
 
+import androidx.compose.animation.core.tween
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,5 +31,14 @@ class DesignDocSettingsTest {
     fun testDesignDocSettings() {
         val settings = DesignDocSettings()
         assertThat(settings.customVariantTransition).isNull()
+        assertThat(settings.variableTransition).isNull()
+    }
+
+    @Test
+    fun testDesignDocSettingsWithVariableTransition() {
+        val spec = tween<Float>(durationMillis = 500)
+        val settings = DesignDocSettings(variableTransition = spec)
+        assertThat(settings.customVariantTransition).isNull()
+        assertThat(settings.variableTransition).isEqualTo(spec)
     }
 }

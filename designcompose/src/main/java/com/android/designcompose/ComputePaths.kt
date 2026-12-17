@@ -129,7 +129,9 @@ private fun ViewShape.extractCornerRadii(variableState: VariableState): FloatArr
             ViewShape.ShapeCase.ROUND_RECT -> roundRect.cornerRadiiList
             else -> return floatArrayOf(0.0f, 0.0f, 0.0f, 0.0f)
         }
-    return FloatArray(4) { i -> cornerRadius.getOrNull(i)?.getValue(variableState) ?: 0.0f }
+    return FloatArray(4) { i ->
+        (cornerRadius.getOrNull(i)?.getValue(variableState) ?: 0.0f).coerceAtLeast(0.0f)
+    }
 }
 
 internal fun ViewShape.computePaths(

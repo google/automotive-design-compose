@@ -16,6 +16,7 @@
 
 package com.android.designcompose
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 
 // Collection name for material theme generated from Material Theme Builder plugin
@@ -110,5 +111,48 @@ internal object MaterialThemeValues {
             }
         }
         return null
+    }
+
+    // Material3 ColorScheme is not a data class, so compare all DesignCompose-mapped color tokens
+    // explicitly to detect real theme color changes while ignoring equivalent rebuilt instances.
+    fun hasSameColors(a: ColorScheme?, b: ColorScheme?): Boolean {
+        if (a === b) return true
+        if (a == null || b == null) return false
+        return a.primary == b.primary &&
+            a.onPrimary == b.onPrimary &&
+            a.primaryContainer == b.primaryContainer &&
+            a.onPrimaryContainer == b.onPrimaryContainer &&
+            a.inversePrimary == b.inversePrimary &&
+            a.secondary == b.secondary &&
+            a.onSecondary == b.onSecondary &&
+            a.secondaryContainer == b.secondaryContainer &&
+            a.onSecondaryContainer == b.onSecondaryContainer &&
+            a.tertiary == b.tertiary &&
+            a.onTertiary == b.onTertiary &&
+            a.tertiaryContainer == b.tertiaryContainer &&
+            a.onTertiaryContainer == b.onTertiaryContainer &&
+            a.background == b.background &&
+            a.onBackground == b.onBackground &&
+            a.surface == b.surface &&
+            a.onSurface == b.onSurface &&
+            a.surfaceVariant == b.surfaceVariant &&
+            a.onSurfaceVariant == b.onSurfaceVariant &&
+            a.surfaceTint == b.surfaceTint &&
+            a.inverseSurface == b.inverseSurface &&
+            a.inverseOnSurface == b.inverseOnSurface &&
+            a.error == b.error &&
+            a.onError == b.onError &&
+            a.errorContainer == b.errorContainer &&
+            a.onErrorContainer == b.onErrorContainer &&
+            a.outline == b.outline &&
+            a.outlineVariant == b.outlineVariant &&
+            a.scrim == b.scrim &&
+            a.surfaceBright == b.surfaceBright &&
+            a.surfaceDim == b.surfaceDim &&
+            a.surfaceContainer == b.surfaceContainer &&
+            a.surfaceContainerHigh == b.surfaceContainerHigh &&
+            a.surfaceContainerHighest == b.surfaceContainerHighest &&
+            a.surfaceContainerLow == b.surfaceContainerLow &&
+            a.surfaceContainerLowest == b.surfaceContainerLowest
     }
 }

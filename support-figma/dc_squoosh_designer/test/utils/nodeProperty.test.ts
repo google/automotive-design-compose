@@ -70,3 +70,35 @@ describe("getNodePropertyValue paint fallbacks", () => {
     expect(getNodePropertyValue(stroked, "strokes.1.arc")).toEqual(arc);
   });
 });
+
+describe("getNodePropertyValue visibility and corner radius", () => {
+  it("reads visible as a boolean, true unless the node is hidden", () => {
+    expect(getNodePropertyValue(node({}), "visible")).toBe(true);
+    expect(getNodePropertyValue(node({ visible: false }), "visible")).toBe(
+      false,
+    );
+  });
+
+  it("reads cornerRadius as a number when uniform and [TL, TR, BR, BL] when mixed", () => {
+    expect(
+      getNodePropertyValue(node({ cornerRadius: 8 }), "cornerRadius"),
+    ).toBe(8);
+    // Figma reports a mixed radius without `cornerRadius`; the four corners carry it.
+    const mixed = node({
+      topLeftRadius: 12,
+      topRightRadius: 12,
+      bottomRightRadius: 0,
+      bottomLeftRadius: 4,
+    });
+    expect(getNodePropertyValue(mixed, "cornerRadius")).toEqual([12, 12, 0, 4]);
+    const equalCorners = node({
+      topLeftRadius: 6,
+      topRightRadius: 6,
+      bottomRightRadius: 6,
+      bottomLeftRadius: 6,
+    });
+    expect(getNodePropertyValue(equalCorners, "cornerRadius")).toBe(6);
+    // A node with no radius fields (TEXT, VECTOR) has no corner radius to anchor.
+    expect(getNodePropertyValue(node({}), "cornerRadius")).toBeUndefined();
+  });
+});

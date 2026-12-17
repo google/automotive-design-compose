@@ -51,6 +51,8 @@ const ANIMATABLE_NODE_PROPS = [
   "width",
   "height",
   "opacity",
+  "visible",
+  "cornerRadius",
   "topLeftRadius",
   "topRightRadius",
   "bottomLeftRadius",

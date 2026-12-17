@@ -39,6 +39,26 @@ function getCornerRadius(
   return typeof fallback === "number" ? fallback : 0;
 }
 
+/**
+ * The node's corner radius as one value: a number when all corners agree, `[TL, TR, BR, BL]`
+ * when they differ (the order the preview and both runtimes use), and undefined for a node
+ * that has no corner radius at all.
+ */
+function getUniformOrCornerRadii(
+  node: AnimationNode,
+): number | number[] | undefined {
+  if (typeof node.cornerRadius === "number") return node.cornerRadius;
+  const corners = [
+    node.topLeftRadius,
+    node.topRightRadius,
+    node.bottomRightRadius,
+    node.bottomLeftRadius,
+  ];
+  if (!corners.every((c) => typeof c === "number")) return undefined;
+  const radii = corners as number[];
+  return radii.every((r) => r === radii[0]) ? radii[0] : radii;
+}
+
 function getStrokeEdgeWeight(
   specific: unknown,
   uniform: unknown,
@@ -174,6 +194,10 @@ export function getNodePropertyValue(
       return node.height;
     case "opacity":
       return node.opacity !== undefined ? node.opacity : 1;
+    case "visible":
+      return node.visible !== false;
+    case "cornerRadius":
+      return getUniformOrCornerRadii(node);
     case "topLeftRadius":
       return getCornerRadius(node.topLeftRadius, node.cornerRadius);
     case "topRightRadius":

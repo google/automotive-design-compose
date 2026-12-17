@@ -735,5 +735,93 @@ describe("DataMapper", () => {
         "fills.0.solid.opacity",
       ]);
     });
+
+    it("rebuilds a custom cornerRadius or visible timeline with its variant anchors", () => {
+      const custom = (value: unknown) =>
+        JSON.stringify({
+          targetEasing: "Inherit",
+          keyframes: [{ fraction: 0.5, value, easing: "Linear" }],
+        });
+
+      const root = pair(
+        frame("State=A", [
+          layer("Card", {
+            cornerRadius: 4,
+            topLeftRadius: 4,
+            topRightRadius: 4,
+            bottomRightRadius: 4,
+            bottomLeftRadius: 4,
+          }),
+          layer("Badge"),
+        ]),
+        frame("State=B", [
+          layer("Card", {
+            topLeftRadius: 12,
+            topRightRadius: 12,
+            bottomRightRadius: 0,
+            bottomLeftRadius: 0,
+          }),
+          layer("Badge"),
+        ]),
+        {
+          "Card-cornerRadius": custom(20),
+          "Badge-visible": custom(false),
+        },
+      );
+
+      const card = root.children.find((c) => c.name === "Card")!;
+      const radius = card.timelines.find((t) => t.property === "cornerRadius")!;
+      // Uniform radius is a number; mixed corners are [TL, TR, BR, BL].
+      expect(
+        radius.keyframes.map((kf) => [kf.value, kf.locked === true]),
+      ).toEqual([
+        [4, true],
+        [20, false],
+        [[12, 12, 0, 0], true],
+      ]);
+
+      const badge = root.children.find((c) => c.name === "Badge")!;
+      const visible = badge.timelines.find((t) => t.property === "visible")!;
+      expect(
+        visible.keyframes.map((kf) => [kf.value, kf.locked === true]),
+      ).toEqual([
+        [true, true],
+        [false, false],
+        [true, true],
+      ]);
+    });
+
+    it("lists cornerRadius and visible among the timelines DataMapper builds on its own", () => {
+      const corners = (r: number) => ({
+        cornerRadius: r,
+        topLeftRadius: r,
+        topRightRadius: r,
+        bottomRightRadius: r,
+        bottomLeftRadius: r,
+      });
+      const root = pair(
+        frame("State=A", [layer("Card", corners(4))]),
+        frame("State=B", [layer("Card", corners(12)), layer("Glow")]),
+      );
+
+      // A uniform radius change is one cornerRadius timeline next to the four corner ones.
+      const card = root.children.find((c) => c.name === "Card")!;
+      expect(card.timelines.map((t) => t.property).sort()).toEqual([
+        "bottomLeftRadius",
+        "bottomRightRadius",
+        "cornerRadius",
+        "topLeftRadius",
+        "topRightRadius",
+      ]);
+
+      // A layer that exists in one variant only gets a visible timeline like its other
+      // properties, anchored at the value of the variant that has it.
+      const glow = root.children.find((c) => c.name === "Glow")!;
+      const visible = glow.timelines.find((t) => t.property === "visible")!;
+      expect(visible.keyframes.map((kf) => [kf.value, kf.isMissing])).toEqual([
+        [true, true],
+        [true, false],
+      ]);
+    });
   });
 });

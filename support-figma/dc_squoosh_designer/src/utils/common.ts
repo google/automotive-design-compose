@@ -21,19 +21,39 @@
 export const EPSILON = 0.0001;
 
 /**
- * Converts a hex color string to an RGB object.
- * @param hex The hex color string (e.g., "#RRGGBB" or "RRGGBB").
- * @returns An object with r, g, b values (0-255) or null if invalid.
+ * Converts a hex color string to an RGBA object.
+ * Supports "#RRGGBB", "RRGGBB", "#RRGGBBAA", and "RRGGBBAA".
+ * @param hex The hex color string.
+ * @returns An object with r, g, b, a values (0-255) or null if invalid.
  */
-export function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
-  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+export function hexToRgba(
+  hex: string,
+): { r: number; g: number; b: number; a: number } | null {
+  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})?$/i.exec(
+    hex.trim(),
+  );
   return result
     ? {
         r: parseInt(result[1], 16),
         g: parseInt(result[2], 16),
         b: parseInt(result[3], 16),
+        a: result[4] !== undefined ? parseInt(result[4], 16) : 255,
       }
     : null;
+}
+
+/**
+ * Converts a hex color string to an RGB object.
+ * @param hex The hex color string (e.g., "#RRGGBB", "RRGGBB", or "#RRGGBBAA").
+ * @returns An object with r, g, b values (0-255) or null if invalid.
+ */
+export function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
+  const rgba = hexToRgba(hex);
+  return rgba ? { r: rgba.r, g: rgba.g, b: rgba.b } : null;
+}
+
+function clampByte(v: number): number {
+  return Math.max(0, Math.min(255, Math.round(v)));
 }
 
 /**
@@ -44,11 +64,45 @@ export function hexToRgb(hex: string): { r: number; g: number; b: number } | nul
  * @returns The hex color string (e.g., "#RRGGBB").
  */
 export function rgbToHex(r: number, g: number, b: number): string {
-  return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+  const cr = clampByte(r);
+  const cg = clampByte(g);
+  const cb = clampByte(b);
+  return "#" + ((1 << 24) + (cr << 16) + (cg << 8) + cb).toString(16).slice(1);
 }
 
 /**
- * Interpolates between two hex colors.
+ * Converts RGBA values (0-255) to a hex color string.
+ * Emits "#RRGGBB" when alpha is omitted or fully opaque (255), and "#RRGGBBAA" otherwise.
+ */
+export function rgbaToHex(
+  r: number,
+  g: number,
+  b: number,
+  a?: number,
+): string {
+  const base = rgbToHex(r, g, b);
+  if (a === undefined) {
+    return base;
+  }
+  const ca = clampByte(a);
+  if (ca >= 255) {
+    return base;
+  }
+  const alphaHex = ca.toString(16).padStart(2, "0");
+  return `${base}${alphaHex}`;
+}
+
+/**
+ * Returns a fully transparent counterpart of a hex color, preserving RGB channels.
+ */
+export function transparentColor(color: string): string {
+  const rgba = hexToRgba(color);
+  if (!rgba) return "#00000000";
+  return rgbaToHex(rgba.r, rgba.g, rgba.b, 0);
+}
+
+/**
+ * Interpolates between two hex colors (supporting #RRGGBB and #RRGGBBAA).
  * @param color1 The start hex color.
  * @param color2 The end hex color.
  * @param factor The interpolation factor (0-1).
@@ -59,30 +113,51 @@ export function interpolateColor(
   color2: string,
   factor: number,
 ): string {
-  const rgb1 = hexToRgb(color1);
-  const rgb2 = hexToRgb(color2);
-  if (!rgb1 || !rgb2) return color1; // Fallback
+  const rgba1 = hexToRgba(color1);
+  const rgba2 = hexToRgba(color2);
+  if (!rgba1 || !rgba2) return color1; // Fallback
 
-  const r = Math.round(rgb1.r + factor * (rgb2.r - rgb1.r));
-  const g = Math.round(rgb1.g + factor * (rgb2.g - rgb1.g));
-  const b = Math.round(rgb1.b + factor * (rgb2.b - rgb1.b));
+  const r = Math.round(rgba1.r + factor * (rgba2.r - rgba1.r));
+  const g = Math.round(rgba1.g + factor * (rgba2.g - rgba1.g));
+  const b = Math.round(rgba1.b + factor * (rgba2.b - rgba1.b));
+  const a = Math.round(rgba1.a + factor * (rgba2.a - rgba1.a));
 
-  return rgbToHex(r, g, b);
+  return rgbaToHex(r, g, b, a);
 }
 
 /**
- * Converts a color object with 0-1 range to a hex string.
- * @param color The color object with r, g, b values between 0 and 1.
- * @returns The hex color string (e.g., "#RRGGBB").
+ * Converts a color object with 0-1 range to a hex string (preserving alpha if < 1).
+ * @param color The color object with r, g, b (and optional a) values between 0 and 1.
+ * @returns The hex color string (e.g., "#RRGGBB" or "#RRGGBBAA").
  */
-export function colorToHex(color: { r: number; g: number; b: number }): string {
-    const toHex = (c: number) => {
-      const i = Math.round(c * 255);
-      const hex = i.toString(16);
-      return hex.length == 1 ? "0" + hex : hex;
-    };
-    return `#${toHex(color.r)}${toHex(color.g)}${toHex(color.b)}`;
-  }
+export function colorToHex(color: {
+  r: number;
+  g: number;
+  b: number;
+  a?: number;
+}): string {
+  return rgbaToHex(
+    color.r * 255,
+    color.g * 255,
+    color.b * 255,
+    color.a !== undefined ? color.a * 255 : undefined,
+  );
+}
+
+/**
+ * Wraps an angular delta in degrees into [-180, 180).
+ */
+export function wrapAngleDeltaDegrees(delta: number): number {
+  return ((((delta + 180) % 360) + 360) % 360) - 180;
+}
+
+/**
+ * Wraps an angular delta in radians into [-PI, PI).
+ */
+export function wrapAngleDeltaRadians(delta: number): number {
+  const tau = 2 * Math.PI;
+  return ((((delta + Math.PI) % tau) + tau) % tau) - Math.PI;
+}
 
 /**
  * Multiplies two 2D affine transform matrices.

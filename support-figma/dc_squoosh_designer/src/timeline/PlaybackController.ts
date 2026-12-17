@@ -474,6 +474,12 @@ export class PlaybackController extends EventEmitter {
     const allNodeNames = new Set([...fromNodes.keys(), ...toNodes.keys()]);
     const animatedNodes: AnimatedNode[] = [];
 
+    // A node can be turned about its center only if it reports a position, a size and a rotation.
+    const hasPose = (node: AnimationNode) =>
+      ["x", "y", "width", "height", "rotation"].every((prop) =>
+        Number.isFinite(this.getNodePropertyValue(node, prop)),
+      );
+
     for (const nodeName of allNodeNames) {
       const fromNode = fromNodes.get(nodeName);
       const toNode = toNodes.get(nodeName);
@@ -572,7 +578,11 @@ export class PlaybackController extends EventEmitter {
       }
 
       // Post-process to keep rotation centered unless custom x/y position keyframes override top-left.
-      if (fromNode && toNode) {
+      // A layer that exists in only one variant has a single pose, which is both its start and
+      // its end: its rotation timeline still turns it about its center, like a matched layer.
+      const pivotFrom = fromNode ?? toNode;
+      const pivotTo = toNode ?? fromNode;
+      if (pivotFrom && pivotTo && hasPose(pivotFrom) && hasPose(pivotTo)) {
         const positionProps = ["x", "y"];
         const hasCustomPositionTimeline = positionProps.some((prop) =>
           timelineNode?.timelines.some(
@@ -581,24 +591,27 @@ export class PlaybackController extends EventEmitter {
         );
 
         if (!hasCustomPositionTimeline) {
-          const startX = this.getNodePropertyValue(fromNode, "x") as number;
-          const startY = this.getNodePropertyValue(fromNode, "y") as number;
-          const startW = this.getNodePropertyValue(fromNode, "width") as number;
+          const startX = this.getNodePropertyValue(pivotFrom, "x") as number;
+          const startY = this.getNodePropertyValue(pivotFrom, "y") as number;
+          const startW = this.getNodePropertyValue(
+            pivotFrom,
+            "width",
+          ) as number;
           const startH = this.getNodePropertyValue(
-            fromNode,
+            pivotFrom,
             "height",
           ) as number;
           const startRot = this.getNodePropertyValue(
-            fromNode,
+            pivotFrom,
             "rotation",
           ) as number;
 
-          const endX = this.getNodePropertyValue(toNode, "x") as number;
-          const endY = this.getNodePropertyValue(toNode, "y") as number;
-          const endW = this.getNodePropertyValue(toNode, "width") as number;
-          const endH = this.getNodePropertyValue(toNode, "height") as number;
+          const endX = this.getNodePropertyValue(pivotTo, "x") as number;
+          const endY = this.getNodePropertyValue(pivotTo, "y") as number;
+          const endW = this.getNodePropertyValue(pivotTo, "width") as number;
+          const endH = this.getNodePropertyValue(pivotTo, "height") as number;
           const endRot = this.getNodePropertyValue(
-            toNode,
+            pivotTo,
             "rotation",
           ) as number;
 

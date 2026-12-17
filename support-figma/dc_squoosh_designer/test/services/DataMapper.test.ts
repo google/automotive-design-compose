@@ -646,4 +646,94 @@ describe("DataMapper", () => {
       expect(bool.children).toHaveLength(0);
     });
   });
+
+  describe("variant anchors of paint, visibility and corner properties", () => {
+    const frame = (
+      name: string,
+      children: Record<string, unknown>[],
+    ): SerializedNode =>
+      ({
+        id: `${name}-id`,
+        name,
+        type: "COMPONENT",
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 100,
+        opacity: 1,
+        visible: true,
+        absoluteTransform: [
+          [1, 0, 0],
+          [0, 1, 0],
+        ],
+        children,
+      }) as unknown as SerializedNode;
+
+    const layer = (
+      name: string,
+      props: Record<string, unknown> = {},
+    ): Record<string, unknown> => ({
+      id: `${name}-id`,
+      name,
+      type: "RECTANGLE",
+      x: 0,
+      y: 0,
+      width: 40,
+      height: 20,
+      opacity: 1,
+      visible: true,
+      absoluteTransform: [
+        [1, 0, 0],
+        [0, 1, 0],
+      ],
+      ...props,
+    });
+
+    const pair = (
+      from: SerializedNode,
+      to: SerializedNode,
+      customKeyframes?: { [key: string]: string },
+    ) =>
+      DataMapper.transformPairToAnimationData(
+        { name: "State=A", animation: null },
+        { name: "State=B", animation: null },
+        from,
+        to,
+        undefined,
+        customKeyframes,
+      ).animationData.nodes[0];
+
+    it("anchors an image paint's opacity change at the paint's own opacity, opaque when unset", () => {
+      const root = pair(
+        frame("State=A", [
+          layer("Photo", { fills: [{ type: "IMAGE", scaleMode: "FILL" }] }),
+          layer("Chip", {
+            fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0 } }],
+          }),
+        ]),
+        frame("State=B", [
+          layer("Photo", {
+            fills: [{ type: "IMAGE", scaleMode: "FILL", opacity: 0.4 }],
+          }),
+          layer("Chip", {
+            fills: [
+              { type: "SOLID", color: { r: 1, g: 0, b: 0 }, opacity: 0.4 },
+            ],
+          }),
+        ]),
+      );
+
+      const photo = root.children.find((c) => c.name === "Photo")!;
+      const photoOpacity = photo.timelines.find(
+        (t) => t.property === "fills.0.opacity",
+      )!;
+      expect(photoOpacity.keyframes.map((kf) => kf.value)).toEqual([1, 0.4]);
+
+      // A solid paint keeps its one typed opacity timeline.
+      const chip = root.children.find((c) => c.name === "Chip")!;
+      expect(chip.timelines.map((t) => t.property)).toEqual([
+        "fills.0.solid.opacity",
+      ]);
+    });
+  });
 });

@@ -109,6 +109,13 @@ function getFillPropertyValue(fills: any, propertyName: string): unknown {
       return isGradient ? mapGradientStops(fill.gradientStops) : undefined;
     case "imageTransform":
       return fill.imageTransform;
+    case "opacity":
+      // Generic paint opacity, for paints without a typed key (IMAGE, VIDEO). SOLID and
+      // gradient paints are read through `solid.opacity` / `gradient.opacity`, so that one
+      // opacity change never shows up as two timelines. Figma leaves `opacity` off a fully
+      // opaque paint, so an absent value is 1, not 0.
+      if (isSolid || isGradient) return undefined;
+      return fill.opacity !== undefined ? fill.opacity : 1;
     case "arc":
       return fill.arcData;
     default:
@@ -133,6 +140,10 @@ function getStrokePropertyValue(strokes: any, propertyName: string): unknown {
       return mapGradientStops(stroke.gradientStops);
     case "gradient.positions":
       return stroke.gradientHandlePositions;
+    case "arc":
+      // An arc has no numeric identity: a stroke without one has no arc at all, the same as
+      // `fills.<i>.arc` and `arcData`.
+      return stroke.arcData;
     default:
       return 0;
   }

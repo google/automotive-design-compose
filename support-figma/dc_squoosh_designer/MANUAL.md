@@ -32,6 +32,7 @@ These are keyframes you manually add to the timeline to create more complex moti
 These appear when a node exists in one variant but not in another.
 *   **Visual:** Represented as **White circles with an Orange border**.
 *   **Function:** They indicate a "gap" in the node's existence. The plugin handles these by holding the last known value or fading out, preventing interpolation errors (like flying to 0,0).
+*   **Read-only:** Like the other variant keyframes, their value cannot be edited. It is taken from the variant that has the node. To change the motion, add a custom keyframe on the track.
 
 ## User Interface Guide
 

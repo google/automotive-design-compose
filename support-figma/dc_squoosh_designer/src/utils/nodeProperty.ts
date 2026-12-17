@@ -39,6 +39,26 @@ function getCornerRadius(
   return typeof fallback === "number" ? fallback : 0;
 }
 
+/**
+ * The node's corner radius as one value: a number when all corners agree, `[TL, TR, BR, BL]`
+ * when they differ (the order the preview and both runtimes use), and undefined for a node
+ * that has no corner radius at all.
+ */
+function getUniformOrCornerRadii(
+  node: AnimationNode,
+): number | number[] | undefined {
+  if (typeof node.cornerRadius === "number") return node.cornerRadius;
+  const corners = [
+    node.topLeftRadius,
+    node.topRightRadius,
+    node.bottomRightRadius,
+    node.bottomLeftRadius,
+  ];
+  if (!corners.every((c) => typeof c === "number")) return undefined;
+  const radii = corners as number[];
+  return radii.every((r) => r === radii[0]) ? radii[0] : radii;
+}
+
 function getStrokeEdgeWeight(
   specific: unknown,
   uniform: unknown,
@@ -109,6 +129,13 @@ function getFillPropertyValue(fills: any, propertyName: string): unknown {
       return isGradient ? mapGradientStops(fill.gradientStops) : undefined;
     case "imageTransform":
       return fill.imageTransform;
+    case "opacity":
+      // Generic paint opacity, for paints without a typed key (IMAGE, VIDEO). SOLID and
+      // gradient paints are read through `solid.opacity` / `gradient.opacity`, so that one
+      // opacity change never shows up as two timelines. Figma leaves `opacity` off a fully
+      // opaque paint, so an absent value is 1, not 0.
+      if (isSolid || isGradient) return undefined;
+      return fill.opacity !== undefined ? fill.opacity : 1;
     case "arc":
       return fill.arcData;
     default:
@@ -133,6 +160,10 @@ function getStrokePropertyValue(strokes: any, propertyName: string): unknown {
       return mapGradientStops(stroke.gradientStops);
     case "gradient.positions":
       return stroke.gradientHandlePositions;
+    case "arc":
+      // An arc has no numeric identity: a stroke without one has no arc at all, the same as
+      // `fills.<i>.arc` and `arcData`.
+      return stroke.arcData;
     default:
       return 0;
   }
@@ -163,6 +194,10 @@ export function getNodePropertyValue(
       return node.height;
     case "opacity":
       return node.opacity !== undefined ? node.opacity : 1;
+    case "visible":
+      return node.visible !== false;
+    case "cornerRadius":
+      return getUniformOrCornerRadii(node);
     case "topLeftRadius":
       return getCornerRadius(node.topLeftRadius, node.cornerRadius);
     case "topRightRadius":

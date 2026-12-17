@@ -316,6 +316,8 @@ export async function updateFigmaPreview(
             const gradOpacityVal = props[`fills.${index}.gradient.opacity` as keyof AnimatedNodeProps];
             const gradPosVal = props[`fills.${index}.gradient.positions` as keyof AnimatedNodeProps];
             const imgTransformVal = props[`fills.${index}.imageTransform` as keyof AnimatedNodeProps];
+            const paintOpacityVal =
+              props[`fills.${index}.opacity` as keyof AnimatedNodeProps];
 
             const hasSolidUpdate = solidVal !== undefined || solidOpacityVal !== undefined;
             const hasGradUpdate =
@@ -447,6 +449,14 @@ export async function updateFigmaPreview(
             }
             if (typeof gradOpacityVal === "number") {
               baseFill.opacity = gradOpacityVal;
+              fillsModified = true;
+            }
+            if (
+              typeof paintOpacityVal === "number" &&
+              Number.isFinite(paintOpacityVal)
+            ) {
+              // Generic paint opacity of a paint without a typed key (IMAGE, VIDEO).
+              baseFill.opacity = Math.max(0, Math.min(1, paintOpacityVal));
               fillsModified = true;
             }
             if (gradPosVal !== undefined) {

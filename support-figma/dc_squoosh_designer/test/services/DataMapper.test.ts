@@ -646,4 +646,226 @@ describe("DataMapper", () => {
       expect(bool.children).toHaveLength(0);
     });
   });
+
+  describe("variant anchors of paint, visibility and corner properties", () => {
+    const frame = (
+      name: string,
+      children: Record<string, unknown>[],
+    ): SerializedNode =>
+      ({
+        id: `${name}-id`,
+        name,
+        type: "COMPONENT",
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 100,
+        opacity: 1,
+        visible: true,
+        absoluteTransform: [
+          [1, 0, 0],
+          [0, 1, 0],
+        ],
+        children,
+      }) as unknown as SerializedNode;
+
+    const layer = (
+      name: string,
+      props: Record<string, unknown> = {},
+    ): Record<string, unknown> => ({
+      id: `${name}-id`,
+      name,
+      type: "RECTANGLE",
+      x: 0,
+      y: 0,
+      width: 40,
+      height: 20,
+      opacity: 1,
+      visible: true,
+      absoluteTransform: [
+        [1, 0, 0],
+        [0, 1, 0],
+      ],
+      ...props,
+    });
+
+    const pair = (
+      from: SerializedNode,
+      to: SerializedNode,
+      customKeyframes?: { [key: string]: string },
+    ) =>
+      DataMapper.transformPairToAnimationData(
+        { name: "State=A", animation: null },
+        { name: "State=B", animation: null },
+        from,
+        to,
+        undefined,
+        customKeyframes,
+      ).animationData.nodes[0];
+
+    it("anchors an image paint's opacity change at the paint's own opacity, opaque when unset", () => {
+      const root = pair(
+        frame("State=A", [
+          layer("Photo", { fills: [{ type: "IMAGE", scaleMode: "FILL" }] }),
+          layer("Chip", {
+            fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0 } }],
+          }),
+        ]),
+        frame("State=B", [
+          layer("Photo", {
+            fills: [{ type: "IMAGE", scaleMode: "FILL", opacity: 0.4 }],
+          }),
+          layer("Chip", {
+            fills: [
+              { type: "SOLID", color: { r: 1, g: 0, b: 0 }, opacity: 0.4 },
+            ],
+          }),
+        ]),
+      );
+
+      const photo = root.children.find((c) => c.name === "Photo")!;
+      const photoOpacity = photo.timelines.find(
+        (t) => t.property === "fills.0.opacity",
+      )!;
+      expect(photoOpacity.keyframes.map((kf) => kf.value)).toEqual([1, 0.4]);
+
+      // A solid paint keeps its one typed opacity timeline.
+      const chip = root.children.find((c) => c.name === "Chip")!;
+      expect(chip.timelines.map((t) => t.property)).toEqual([
+        "fills.0.solid.opacity",
+      ]);
+    });
+
+    it("rebuilds a custom cornerRadius or visible timeline with its variant anchors", () => {
+      const custom = (value: unknown) =>
+        JSON.stringify({
+          targetEasing: "Inherit",
+          keyframes: [{ fraction: 0.5, value, easing: "Linear" }],
+        });
+
+      const root = pair(
+        frame("State=A", [
+          layer("Card", {
+            cornerRadius: 4,
+            topLeftRadius: 4,
+            topRightRadius: 4,
+            bottomRightRadius: 4,
+            bottomLeftRadius: 4,
+          }),
+          layer("Badge"),
+        ]),
+        frame("State=B", [
+          layer("Card", {
+            topLeftRadius: 12,
+            topRightRadius: 12,
+            bottomRightRadius: 0,
+            bottomLeftRadius: 0,
+          }),
+          layer("Badge"),
+        ]),
+        {
+          "Card-cornerRadius": custom(20),
+          "Badge-visible": custom(false),
+        },
+      );
+
+      const card = root.children.find((c) => c.name === "Card")!;
+      const radius = card.timelines.find((t) => t.property === "cornerRadius")!;
+      // Uniform radius is a number; mixed corners are [TL, TR, BR, BL].
+      expect(
+        radius.keyframes.map((kf) => [kf.value, kf.locked === true]),
+      ).toEqual([
+        [4, true],
+        [20, false],
+        [[12, 12, 0, 0], true],
+      ]);
+
+      const badge = root.children.find((c) => c.name === "Badge")!;
+      const visible = badge.timelines.find((t) => t.property === "visible")!;
+      expect(
+        visible.keyframes.map((kf) => [kf.value, kf.locked === true]),
+      ).toEqual([
+        [true, true],
+        [false, false],
+        [true, true],
+      ]);
+    });
+
+    it("lists cornerRadius and visible among the timelines DataMapper builds on its own", () => {
+      const corners = (r: number) => ({
+        cornerRadius: r,
+        topLeftRadius: r,
+        topRightRadius: r,
+        bottomRightRadius: r,
+        bottomLeftRadius: r,
+      });
+      const root = pair(
+        frame("State=A", [layer("Card", corners(4))]),
+        frame("State=B", [layer("Card", corners(12)), layer("Glow")]),
+      );
+
+      // A uniform radius change is one cornerRadius timeline next to the four corner ones.
+      const card = root.children.find((c) => c.name === "Card")!;
+      expect(card.timelines.map((t) => t.property).sort()).toEqual([
+        "bottomLeftRadius",
+        "bottomRightRadius",
+        "cornerRadius",
+        "topLeftRadius",
+        "topRightRadius",
+      ]);
+
+      // A layer that exists in one variant only gets a visible timeline like its other
+      // properties, anchored at the value of the variant that has it.
+      const glow = root.children.find((c) => c.name === "Glow")!;
+      const visible = glow.timelines.find((t) => t.property === "visible")!;
+      expect(visible.keyframes.map((kf) => [kf.value, kf.isMissing])).toEqual([
+        [true, true],
+        [true, false],
+      ]);
+    });
+  });
+
+  describe("resolveMissingAnchorValue", () => {
+    // Per-variant values of one property of one layer; undefined where the layer is missing.
+    it("anchors a layer that exists only in From at From's value", () => {
+      expect(
+        DataMapper.resolveMissingAnchorValue([40, undefined], 1, "width"),
+      ).toBe(40);
+    });
+
+    it("anchors a layer that exists only in To at To's value", () => {
+      expect(
+        DataMapper.resolveMissingAnchorValue([undefined, 40], 0, "width"),
+      ).toBe(40);
+    });
+
+    it("prefers the next variant that has the layer over an earlier one", () => {
+      expect(
+        DataMapper.resolveMissingAnchorValue([10, undefined, 30], 1, "width"),
+      ).toBe(30);
+      expect(
+        DataMapper.resolveMissingAnchorValue(
+          [10, undefined, undefined],
+          2,
+          "x",
+        ),
+      ).toBe(10);
+    });
+
+    it("fades a missing layer out instead of holding its opacity", () => {
+      expect(
+        DataMapper.resolveMissingAnchorValue([0.8, undefined], 1, "opacity"),
+      ).toBe(0);
+    });
+
+    it("falls back to 0 when no variant has a value", () => {
+      expect(
+        DataMapper.resolveMissingAnchorValue(
+          [undefined, undefined],
+          0,
+          "width",
+        ),
+      ).toBe(0);
+    });
+  });
 });

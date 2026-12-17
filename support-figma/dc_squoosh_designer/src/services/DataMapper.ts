@@ -51,6 +51,8 @@ const ANIMATABLE_NODE_PROPS = [
   "width",
   "height",
   "opacity",
+  "visible",
+  "cornerRadius",
   "topLeftRadius",
   "topRightRadius",
   "bottomLeftRadius",
@@ -168,6 +170,34 @@ export class DataMapper {
   }
 
   /**
+   * The value a property is anchored at in a variant where its layer is missing.
+   *
+   * A layer that exists in only one variant of a transition fades in or out and keeps its
+   * other properties, which is what the runtimes do for an unmatched node. So `opacity` is 0
+   * and any other property takes the value of the nearest variant that has the layer: the
+   * next one if there is one, otherwise an earlier one.
+   * @param values The property's value in each variant, undefined where the layer is missing.
+   * @param index The variant to anchor.
+   * @param propName The property name.
+   */
+  static resolveMissingAnchorValue<T>(
+    values: (T | undefined)[],
+    index: number,
+    propName: string,
+  ): T | number {
+    if (propName === "opacity") return 0;
+    for (let i = index + 1; i < values.length; i++) {
+      const value = values[i];
+      if (value !== undefined) return value;
+    }
+    for (let i = index - 1; i >= 0; i--) {
+      const value = values[i];
+      if (value !== undefined) return value;
+    }
+    return 0;
+  }
+
+  /**
    * Populates a timeline with locked keyframes derived from variant data.
    */
   private static populateVariantKeyframes(
@@ -186,27 +216,7 @@ export class DataMapper {
 
       if (!nodePresence[vIndex]) {
         isMissing = true;
-        if (propName === "opacity") {
-          value = 0;
-        } else {
-          // Look ahead for next valid value
-          for (let i = vIndex + 1; i < values.length; i++) {
-            if (values[i] !== undefined) {
-              value = values[i];
-              break;
-            }
-          }
-          if (value === undefined) {
-            // Look behind
-            for (let i = vIndex - 1; i >= 0; i--) {
-              if (values[i] !== undefined) {
-                value = values[i];
-                break;
-              }
-            }
-          }
-          if (value === undefined) value = 0; // Fallback
-        }
+        value = this.resolveMissingAnchorValue(values, vIndex, propName);
       } else if (value === undefined) {
         // Node present but property undefined (e.g. fill removed).
         // Default to 0 for numeric properties to ensure continuity (e.g. fade out).

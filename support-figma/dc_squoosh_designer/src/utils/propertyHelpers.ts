@@ -97,7 +97,7 @@ function isTransform2DMatrix(v: unknown): v is Transform2DMatrix {
   );
 }
 
-function isTransform2DObject(v: unknown): v is Transform2DObject {
+export function isTransform2DObject(v: unknown): v is Transform2DObject {
   return (
     v !== null &&
     typeof v === "object" &&

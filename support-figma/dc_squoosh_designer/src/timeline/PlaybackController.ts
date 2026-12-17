@@ -571,16 +571,16 @@ export class PlaybackController extends EventEmitter {
         }
       }
 
-      // Post-process to fix rotation origin if no custom spatial timelines exist
+      // Post-process to keep rotation centered unless custom x/y position keyframes override top-left.
       if (fromNode && toNode) {
-        const spatialProps = ["x", "y", "width", "height", "rotation"];
-        const hasCustomSpatialTimeline = spatialProps.some((prop) =>
+        const positionProps = ["x", "y"];
+        const hasCustomPositionTimeline = positionProps.some((prop) =>
           timelineNode?.timelines.some(
             (t) => t.property === prop && t.keyframes.some((kf) => !kf.locked),
           ),
         );
 
-        if (!hasCustomSpatialTimeline) {
+        if (!hasCustomPositionTimeline) {
           const startX = this.getNodePropertyValue(fromNode, "x") as number;
           const startY = this.getNodePropertyValue(fromNode, "y") as number;
           const startW = this.getNodePropertyValue(fromNode, "width") as number;
@@ -604,9 +604,7 @@ export class PlaybackController extends EventEmitter {
 
           const degreesToRadians = (deg: number) => deg * (Math.PI / 180);
 
-          // Calculate Start Center
-          // We negate the angle because updateFigmaPreview applies node.rotation = -props.rotation
-          // implying the visual rotation is inverted relative to the DataMapper value.
+          // Calculate Start Center (negate CCW-positive Figma/decomposeMatrix degrees into CW-positive matrix radians)
           const startRotRad = degreesToRadians(-startRot);
           // Center relative to TopLeft(0,0) in local rotated space is (w/2, h/2)
           // Vector d = (w/2, h/2). Rotate d by rot. Add to TopLeft (x,y).
@@ -645,7 +643,12 @@ export class PlaybackController extends EventEmitter {
           const currentRot =
             props.rotation !== undefined
               ? props.rotation
-              : startRot + (endRot - startRot) * easedValue;
+              : (InterpolationService.interpolate(
+                  startRot,
+                  endRot,
+                  easedValue,
+                  "rotation",
+                ) as number);
 
           // Calculate New TopLeft from Interpolated Center
           const currentRotRad = degreesToRadians(-currentRot);

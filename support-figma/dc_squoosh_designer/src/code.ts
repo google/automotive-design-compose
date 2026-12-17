@@ -156,6 +156,8 @@ let startupDone = false;
 let animationNodeId: string | null = null;
 let activeComponentSetId: string | null = null;
 let isSelectingPreviewFrame = false;
+let previewUpdateInFlight = false;
+let pendingPreviewNodes: AnimatedNode[] | null = null;
 const isUpdatingPreview = false;
 
 /**
@@ -1474,13 +1476,24 @@ async function updateSelection() {
         })();
       }
       if (msg.type === "update-figma-preview") {
-        (async () => {
-          if (animationNodeId) {
-            const { animatedNodes } = msg;
-            await updateFigmaPreview(animationNodeId, animatedNodes);
-          }
-          figma.ui.postMessage({ type: "preview-update-complete" });
-        })();
+        pendingPreviewNodes = msg.animatedNodes;
+        if (!previewUpdateInFlight) {
+          previewUpdateInFlight = true;
+          (async () => {
+            try {
+              while (pendingPreviewNodes !== null) {
+                const nextNodes = pendingPreviewNodes;
+                pendingPreviewNodes = null;
+                if (animationNodeId) {
+                  await updateFigmaPreview(animationNodeId, nextNodes);
+                }
+              }
+            } finally {
+              previewUpdateInFlight = false;
+              figma.ui.postMessage({ type: "preview-update-complete" });
+            }
+          })();
+        }
       }
       if (msg.type === "debug-compare-nodes") {
         (async () => {

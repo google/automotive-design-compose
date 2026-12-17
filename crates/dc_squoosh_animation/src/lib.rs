@@ -275,11 +275,19 @@ pub struct Rgba {
 impl Rgba {
     pub fn lerp(&self, other: &Rgba, t: f32) -> Rgba {
         Rgba {
-            r: (self.r as f32 + (other.r as f32 - self.r as f32) * t).clamp(0.0, 255.0) as u8,
-            g: (self.g as f32 + (other.g as f32 - self.g as f32) * t).clamp(0.0, 255.0) as u8,
-            b: (self.b as f32 + (other.b as f32 - self.b as f32) * t).clamp(0.0, 255.0) as u8,
-            a: (self.a as f32 + (other.a as f32 - self.a as f32) * t).clamp(0.0, 255.0) as u8,
+            r: (self.r as f32 + (other.r as f32 - self.r as f32) * t).round().clamp(0.0, 255.0)
+                as u8,
+            g: (self.g as f32 + (other.g as f32 - self.g as f32) * t).round().clamp(0.0, 255.0)
+                as u8,
+            b: (self.b as f32 + (other.b as f32 - self.b as f32) * t).round().clamp(0.0, 255.0)
+                as u8,
+            a: (self.a as f32 + (other.a as f32 - self.a as f32) * t).round().clamp(0.0, 255.0)
+                as u8,
         }
+    }
+
+    pub fn transparent(self) -> Rgba {
+        Rgba { a: 0, ..self }
     }
 }
 
@@ -296,6 +304,50 @@ pub struct ArcData {
     pub inner_radius: f32,
 }
 
+#[derive(Debug, Clone, PartialEq, Copy, Serialize, Deserialize)]
+pub struct ShadowData {
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub blur_radius: f32,
+    pub spread_radius: f32,
+    pub color: Rgba,
+    pub inset: bool,
+}
+
+impl ShadowData {
+    pub fn transparent_like(&self) -> ShadowData {
+        ShadowData {
+            offset_x: self.offset_x,
+            offset_y: self.offset_y,
+            blur_radius: 0.0,
+            spread_radius: 0.0,
+            color: self.color.transparent(),
+            inset: self.inset,
+        }
+    }
+
+    pub fn lerp(&self, other: &ShadowData, t: f32) -> ShadowData {
+        ShadowData {
+            offset_x: self.offset_x + (other.offset_x - self.offset_x) * t,
+            offset_y: self.offset_y + (other.offset_y - self.offset_y) * t,
+            blur_radius: self.blur_radius + (other.blur_radius - self.blur_radius) * t,
+            spread_radius: self.spread_radius + (other.spread_radius - self.spread_radius) * t,
+            color: self.color.lerp(&other.color, t),
+            inset: if t < 0.5 { self.inset } else { other.inset },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Copy, Serialize, Deserialize)]
+pub struct MeterData {
+    pub value: f32,
+    pub start_angle: f32,
+    pub end_angle: f32,
+    pub corner_radius: f32,
+    pub discrete: bool,
+    pub discrete_value: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum KeyframeValue {
     CornerRadii([f32; 4]),
@@ -303,7 +355,199 @@ pub enum KeyframeValue {
     Color(Rgba),
     Gradient(Vec<GradientStop>),
     Arc(ArcData),
+    StrokeWeights([f32; 4]),
+    Shadow(ShadowData),
+    Shadows(Vec<ShadowData>),
+    Transform([f32; 6]),
+    MeterData(MeterData),
     None,
+}
+
+fn transparent_stops(stops: &[GradientStop]) -> Vec<GradientStop> {
+    stops
+        .iter()
+        .map(|s| GradientStop { position: s.position, color: s.color.transparent() })
+        .collect()
+}
+
+fn solid_as_gradient_stops(color: Rgba, template_stops: &[GradientStop]) -> Vec<GradientStop> {
+    if template_stops.is_empty() {
+        return vec![GradientStop { position: 0.0, color }, GradientStop { position: 1.0, color }];
+    }
+    template_stops.iter().map(|s| GradientStop { position: s.position, color }).collect()
+}
+
+fn sample_stop_at(sorted: &[GradientStop], pos: f32) -> GradientStop {
+    debug_assert!(!sorted.is_empty());
+    if pos <= sorted[0].position {
+        return GradientStop { position: pos, color: sorted[0].color };
+    }
+    let last = &sorted[sorted.len() - 1];
+    if pos >= last.position {
+        return GradientStop { position: pos, color: last.color };
+    }
+    for pair in sorted.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if pos <= b.position {
+            let span = b.position - a.position;
+            let local_t = if span.abs() <= 1e-6 { 0.0 } else { (pos - a.position) / span };
+            return GradientStop { position: pos, color: a.color.lerp(&b.color, local_t) };
+        }
+    }
+    GradientStop { position: pos, color: last.color }
+}
+
+fn interpolate_gradient_stops(
+    from: &[GradientStop],
+    to: &[GradientStop],
+    t: f32,
+) -> Vec<GradientStop> {
+    if from.len() == to.len() {
+        return from
+            .iter()
+            .zip(to.iter())
+            .map(|(s1, s2)| GradientStop {
+                position: s1.position + (s2.position - s1.position) * t,
+                color: s1.color.lerp(&s2.color, t),
+            })
+            .collect();
+    }
+    if from.is_empty() {
+        let transparent = transparent_stops(to);
+        return interpolate_gradient_stops(&transparent, to, t);
+    }
+    if to.is_empty() {
+        let transparent = transparent_stops(from);
+        return interpolate_gradient_stops(from, &transparent, t);
+    }
+
+    let mut from_sorted = from.to_vec();
+    from_sorted.sort_by(|a, b| a.position.total_cmp(&b.position));
+    let mut to_sorted = to.to_vec();
+    to_sorted.sort_by(|a, b| a.position.total_cmp(&b.position));
+
+    let mut positions: Vec<f32> =
+        from_sorted.iter().chain(to_sorted.iter()).map(|s| s.position).collect();
+    positions.sort_by(f32::total_cmp);
+    positions.dedup_by(|a, b| (*a - *b).abs() <= 1e-5);
+
+    positions
+        .into_iter()
+        .map(|pos| {
+            let f = sample_stop_at(&from_sorted, pos);
+            let e = sample_stop_at(&to_sorted, pos);
+            GradientStop { position: pos, color: f.color.lerp(&e.color, t) }
+        })
+        .collect()
+}
+
+#[inline]
+fn wrap_angle_delta(delta: f32, half_turn: f32) -> f32 {
+    if delta.abs() > half_turn {
+        let wrapped = (delta + half_turn).rem_euclid(2.0 * half_turn) - half_turn;
+        if wrapped == -half_turn {
+            half_turn
+        } else {
+            wrapped
+        }
+    } else {
+        delta
+    }
+}
+
+#[inline]
+fn shortest_angle_delta(from: f32, to: f32, half_turn: f32) -> f32 {
+    wrap_angle_delta(to - from, half_turn)
+}
+
+/// Aligns arc endpoints in radians before scalar interpolation (matching HAR `shape.rs`).
+fn align_arc_endpoints_rad(
+    from_start: f32,
+    from_sweep: f32,
+    to_start: f32,
+    to_sweep: f32,
+) -> (f32, f32) {
+    use std::f32::consts::PI;
+    if from_sweep * to_sweep < 0.0 {
+        let flipped_start = from_start + from_sweep;
+        let delta = shortest_angle_delta(flipped_start, to_start, PI);
+        (to_start - delta, -from_sweep)
+    } else {
+        let delta = shortest_angle_delta(from_start, to_start, PI);
+        (to_start - delta, from_sweep)
+    }
+}
+
+struct Decomposed2D {
+    scale_x: f32,
+    scale_y: f32,
+    angle: f32,
+    shear: f32,
+    tx: f32,
+    ty: f32,
+}
+
+fn decompose_transform_2d(m: &[f32; 6]) -> Option<Decomposed2D> {
+    let [m00, m01, m02, m10, m11, m12] = *m;
+    let det = m00 * m11 - m01 * m10;
+    if !det.is_finite() || det.abs() <= 1e-6 {
+        return None;
+    }
+    let mut sx = m00.hypot(m10);
+    if sx <= 1e-6 {
+        return None;
+    }
+    let mut c0x = m00 / sx;
+    let mut c0y = m10 / sx;
+    if det < 0.0 {
+        sx = -sx;
+        c0x = -c0x;
+        c0y = -c0y;
+    }
+    let mut shear = c0x * m01 + c0y * m11;
+    let c1x = m01 - c0x * shear;
+    let c1y = m11 - c0y * shear;
+    let sy = c1x.hypot(c1y);
+    if sy <= 1e-6 {
+        return None;
+    }
+    shear /= sy;
+    let angle = c0y.atan2(c0x);
+    if !sx.is_finite()
+        || !sy.is_finite()
+        || !angle.is_finite()
+        || !shear.is_finite()
+        || !m02.is_finite()
+        || !m12.is_finite()
+    {
+        return None;
+    }
+    Some(Decomposed2D { scale_x: sx, scale_y: sy, angle, shear, tx: m02, ty: m12 })
+}
+
+fn recompose_transform_2d(d: &Decomposed2D) -> [f32; 6] {
+    let (sin, cos) = d.angle.sin_cos();
+    let m00 = cos * d.scale_x;
+    let m10 = sin * d.scale_x;
+    let m01 = (cos * d.shear - sin) * d.scale_y;
+    let m11 = (sin * d.shear + cos) * d.scale_y;
+    [m00, m01, d.tx, m10, m11, d.ty]
+}
+
+fn interpolate_transform_2d(a: &[f32; 6], b: &[f32; 6], t: f32) -> [f32; 6] {
+    if let (Some(fa), Some(tb)) = (decompose_transform_2d(a), decompose_transform_2d(b)) {
+        let angle_delta = shortest_angle_delta(fa.angle, tb.angle, std::f32::consts::PI);
+        let interp = Decomposed2D {
+            scale_x: fa.scale_x + (tb.scale_x - fa.scale_x) * t,
+            scale_y: fa.scale_y + (tb.scale_y - fa.scale_y) * t,
+            angle: fa.angle + angle_delta * t,
+            shear: fa.shear + (tb.shear - fa.shear) * t,
+            tx: fa.tx + (tb.tx - fa.tx) * t,
+            ty: fa.ty + (tb.ty - fa.ty) * t,
+        };
+        return recompose_transform_2d(&interp);
+    }
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 
 impl KeyframeValue {
@@ -323,27 +567,191 @@ impl KeyframeValue {
                     a[3] + (b[3] - a[3]) * t,
                 ])
             }
-            (KeyframeValue::Arc(a), KeyframeValue::Arc(b)) => KeyframeValue::Arc(ArcData {
-                starting_angle: a.starting_angle + (b.starting_angle - a.starting_angle) * t,
-                ending_angle: a.ending_angle + (b.ending_angle - a.ending_angle) * t,
-                inner_radius: a.inner_radius + (b.inner_radius - a.inner_radius) * t,
-            }),
+            (KeyframeValue::StrokeWeights(a), KeyframeValue::StrokeWeights(b)) => {
+                KeyframeValue::StrokeWeights([
+                    a[0] + (b[0] - a[0]) * t,
+                    a[1] + (b[1] - a[1]) * t,
+                    a[2] + (b[2] - a[2]) * t,
+                    a[3] + (b[3] - a[3]) * t,
+                ])
+            }
+            (KeyframeValue::StrokeWeights(a), KeyframeValue::Scalar(b)) => {
+                if t <= 0.0 {
+                    return KeyframeValue::StrokeWeights(*a);
+                }
+                if t >= 1.0 {
+                    return KeyframeValue::Scalar(*b);
+                }
+                KeyframeValue::StrokeWeights([
+                    a[0] + (*b - a[0]) * t,
+                    a[1] + (*b - a[1]) * t,
+                    a[2] + (*b - a[2]) * t,
+                    a[3] + (*b - a[3]) * t,
+                ])
+            }
+            (KeyframeValue::Scalar(a), KeyframeValue::StrokeWeights(b)) => {
+                if t <= 0.0 {
+                    return KeyframeValue::Scalar(*a);
+                }
+                if t >= 1.0 {
+                    return KeyframeValue::StrokeWeights(*b);
+                }
+                KeyframeValue::StrokeWeights([
+                    *a + (b[0] - *a) * t,
+                    *a + (b[1] - *a) * t,
+                    *a + (b[2] - *a) * t,
+                    *a + (b[3] - *a) * t,
+                ])
+            }
+            (KeyframeValue::Arc(a), KeyframeValue::Arc(b)) => {
+                if t <= 0.0 {
+                    return KeyframeValue::Arc(*a);
+                }
+                if t >= 1.0 {
+                    return KeyframeValue::Arc(*b);
+                }
+                let from_sweep = a.ending_angle - a.starting_angle;
+                let to_sweep = b.ending_angle - b.starting_angle;
+                let (aligned_from_start, aligned_from_sweep) = align_arc_endpoints_rad(
+                    a.starting_angle,
+                    from_sweep,
+                    b.starting_angle,
+                    to_sweep,
+                );
+                let starting_angle =
+                    aligned_from_start + (b.starting_angle - aligned_from_start) * t;
+                let sweep = aligned_from_sweep + (to_sweep - aligned_from_sweep) * t;
+                KeyframeValue::Arc(ArcData {
+                    starting_angle,
+                    ending_angle: starting_angle + sweep,
+                    inner_radius: a.inner_radius + (b.inner_radius - a.inner_radius) * t,
+                })
+            }
             (KeyframeValue::Gradient(a), KeyframeValue::Gradient(b)) => {
-                if a.len() != b.len() {
-                    // Fallback to the ending gradient in case of mismatch to snap to target value instantly.
+                KeyframeValue::Gradient(interpolate_gradient_stops(a, b, t))
+            }
+            (KeyframeValue::Color(a), KeyframeValue::Gradient(b)) => {
+                if t <= 0.0 {
+                    return KeyframeValue::Color(*a);
+                }
+                if t >= 1.0 {
                     return KeyframeValue::Gradient(b.clone());
                 }
-                let stops = a
-                    .iter()
-                    .zip(b.iter())
-                    .map(|(s1, s2)| GradientStop {
-                        position: s1.position + (s2.position - s1.position) * t,
-                        color: s1.color.lerp(&s2.color, t),
-                    })
-                    .collect();
-                KeyframeValue::Gradient(stops)
+                let lifted = solid_as_gradient_stops(*a, b);
+                KeyframeValue::Gradient(interpolate_gradient_stops(&lifted, b, t))
             }
+            (KeyframeValue::Gradient(a), KeyframeValue::Color(b)) => {
+                if t <= 0.0 {
+                    return KeyframeValue::Gradient(a.clone());
+                }
+                if t >= 1.0 {
+                    return KeyframeValue::Color(*b);
+                }
+                let lifted = solid_as_gradient_stops(*b, a);
+                KeyframeValue::Gradient(interpolate_gradient_stops(a, &lifted, t))
+            }
+            (KeyframeValue::Shadow(a), KeyframeValue::Shadow(b)) => {
+                if t <= 0.0 {
+                    return KeyframeValue::Shadow(*a);
+                }
+                if t >= 1.0 {
+                    return KeyframeValue::Shadow(*b);
+                }
+                KeyframeValue::Shadow(a.lerp(b, t))
+            }
+            (KeyframeValue::Shadows(a), KeyframeValue::Shadows(b)) => {
+                if t <= 0.0 {
+                    return KeyframeValue::Shadows(a.clone());
+                }
+                if t >= 1.0 {
+                    return KeyframeValue::Shadows(b.clone());
+                }
+                let max_len = a.len().max(b.len());
+                let mut out = Vec::with_capacity(max_len);
+                for i in 0..max_len {
+                    match (a.get(i), b.get(i)) {
+                        (Some(f), Some(to)) if f.inset == to.inset => out.push(f.lerp(to, t)),
+                        (Some(f), Some(to)) => {
+                            out.push(f.lerp(&f.transparent_like(), t));
+                            out.push(to.transparent_like().lerp(to, t));
+                        }
+                        (Some(f), None) => out.push(f.lerp(&f.transparent_like(), t)),
+                        (None, Some(to)) => out.push(to.transparent_like().lerp(to, t)),
+                        (None, None) => {}
+                    }
+                }
+                KeyframeValue::Shadows(out)
+            }
+            (KeyframeValue::Transform(a), KeyframeValue::Transform(b)) => {
+                if t <= 0.0 {
+                    return KeyframeValue::Transform(*a);
+                }
+                if t >= 1.0 {
+                    return KeyframeValue::Transform(*b);
+                }
+                KeyframeValue::Transform(interpolate_transform_2d(a, b, t))
+            }
+            (KeyframeValue::MeterData(a), KeyframeValue::MeterData(b)) => {
+                if t <= 0.0 {
+                    return KeyframeValue::MeterData(*a);
+                }
+                if t >= 1.0 {
+                    return KeyframeValue::MeterData(*b);
+                }
+                let delta_start = shortest_angle_delta(a.start_angle, b.start_angle, 180.0);
+                let start_angle = a.start_angle + delta_start * t;
+                let from_sweep = a.end_angle - a.start_angle;
+                let to_sweep = b.end_angle - b.start_angle;
+                let sweep = from_sweep + (to_sweep - from_sweep) * t;
+                KeyframeValue::MeterData(MeterData {
+                    value: a.value + (b.value - a.value) * t,
+                    start_angle,
+                    end_angle: start_angle + sweep,
+                    corner_radius: a.corner_radius + (b.corner_radius - a.corner_radius) * t,
+                    discrete: if t < 0.5 { a.discrete } else { b.discrete },
+                    discrete_value: a.discrete_value + (b.discrete_value - a.discrete_value) * t,
+                })
+            }
+            // None <-> value fades cleanly via zero-alpha / zero-weight endpoints.
+            (KeyframeValue::None, other) => match other.transparent_or_zero() {
+                Some(zero) => {
+                    if t <= 0.0 {
+                        KeyframeValue::None
+                    } else if t >= 1.0 {
+                        other.clone()
+                    } else {
+                        zero.interpolate(other, t)
+                    }
+                }
+                None => KeyframeValue::None,
+            },
+            (this, KeyframeValue::None) => match this.transparent_or_zero() {
+                Some(zero) => {
+                    if t <= 0.0 {
+                        this.clone()
+                    } else if t >= 1.0 {
+                        KeyframeValue::None
+                    } else {
+                        this.interpolate(&zero, t)
+                    }
+                }
+                None => this.clone(),
+            },
             _ => self.clone(),
+        }
+    }
+
+    fn transparent_or_zero(&self) -> Option<KeyframeValue> {
+        match self {
+            KeyframeValue::Color(c) => Some(KeyframeValue::Color(c.transparent())),
+            KeyframeValue::Gradient(g) => Some(KeyframeValue::Gradient(transparent_stops(g))),
+            KeyframeValue::Shadow(s) => Some(KeyframeValue::Shadow(s.transparent_like())),
+            KeyframeValue::Shadows(ss) => {
+                Some(KeyframeValue::Shadows(ss.iter().map(ShadowData::transparent_like).collect()))
+            }
+            KeyframeValue::Scalar(_) => Some(KeyframeValue::Scalar(0.0)),
+            KeyframeValue::StrokeWeights(_) => Some(KeyframeValue::StrokeWeights([0.0; 4])),
+            _ => None,
         }
     }
 }
@@ -376,9 +784,19 @@ impl ParsedTimelineData {
         is_reverse: bool,
     ) -> (&'a KeyframeValue, &'a KeyframeValue, f32) {
         if fraction <= 0.0 {
+            if let Some(first) = self.keyframes.first() {
+                if first.fraction <= 0.0 {
+                    return (&first.value, &first.value, 0.0);
+                }
+            }
             return (start_value, start_value, 0.0);
         }
         if fraction >= 1.0 {
+            if let Some(last) = self.keyframes.last() {
+                if last.fraction >= 1.0 {
+                    return (&last.value, &last.value, 1.0);
+                }
+            }
             return (end_value, end_value, 1.0);
         }
 
@@ -478,6 +896,34 @@ impl ParsedTimelineData {
         self.interpolate_with_direction(start_value, end_value, fraction, false)
     }
 
+    /// Interpolates an angle in degrees across the timeline. When `shortest_path` is true (e.g.
+    /// for matrix-decomposed rotations wrapped in `[-180°, 180°]`), normalizes the segment delta
+    /// modulo 360° into `[-180°, 180°]` so angles crossing `±180°` do not spin the long way around.
+    pub fn interpolate_angle_degrees(
+        &self,
+        start_deg: f32,
+        end_deg: f32,
+        fraction: f32,
+        shortest_path: bool,
+    ) -> f32 {
+        let start = KeyframeValue::Scalar(start_deg);
+        let end = KeyframeValue::Scalar(end_deg);
+        let (kf1, kf2, t) = self.get_keyframe_segment(&start, &end, fraction, false);
+        match (kf1, kf2) {
+            (KeyframeValue::Scalar(a), KeyframeValue::Scalar(b)) => {
+                if shortest_path {
+                    a + shortest_angle_delta(*a, *b, 180.0) * t
+                } else {
+                    a + (b - a) * t
+                }
+            }
+            _ => match kf1.interpolate(kf2, t) {
+                KeyframeValue::Scalar(v) => v,
+                _ => start_deg,
+            },
+        }
+    }
+
     /// Evaluates a node-attached keyframe timeline at normalized `fraction` (`0.0..=1.0`).
     ///
     /// Values at or before the first keyframe hold the first keyframe's value, and values at or
@@ -548,13 +994,28 @@ pub enum AnimatableProperty {
     BottomRightRadius,
     FillSolid(usize),
     FillGradient(usize),
+    FillImageTransform(usize),
     StrokeSolid(usize),
     StrokeGradient(usize),
     StrokeWeight,
+    StrokeTopWeight,
+    StrokeRightWeight,
+    StrokeBottomWeight,
+    StrokeLeftWeight,
+    StrokeWeights,
     ArcData,
     Rotation,
     ScaleX,
     ScaleY,
+    TextColor,
+    FontSize,
+    FontWeight,
+    LetterSpacing,
+    BoxShadow,
+    TextShadow,
+    ShaderFallbackColor,
+    ShaderUniform(String),
+    MeterData,
     Other(String),
 }
 
@@ -576,13 +1037,28 @@ impl AnimatableProperty {
             AnimatableProperty::BottomRightRadius => "BottomRightRadius".to_string(),
             AnimatableProperty::ArcData => "ArcData".to_string(),
             AnimatableProperty::StrokeWeight => "StrokeWeight".to_string(),
+            AnimatableProperty::StrokeTopWeight => "StrokeTopWeight".to_string(),
+            AnimatableProperty::StrokeRightWeight => "StrokeRightWeight".to_string(),
+            AnimatableProperty::StrokeBottomWeight => "StrokeBottomWeight".to_string(),
+            AnimatableProperty::StrokeLeftWeight => "StrokeLeftWeight".to_string(),
+            AnimatableProperty::StrokeWeights => "StrokeWeights".to_string(),
             AnimatableProperty::Rotation => "Rotation".to_string(),
             AnimatableProperty::ScaleX => "ScaleX".to_string(),
             AnimatableProperty::ScaleY => "ScaleY".to_string(),
             AnimatableProperty::FillSolid(idx) => format!("FillSolid:{idx}"),
             AnimatableProperty::FillGradient(idx) => format!("FillGradient:{idx}"),
+            AnimatableProperty::FillImageTransform(idx) => format!("FillImageTransform:{idx}"),
             AnimatableProperty::StrokeSolid(idx) => format!("StrokeSolid:{idx}"),
             AnimatableProperty::StrokeGradient(idx) => format!("StrokeGradient:{idx}"),
+            AnimatableProperty::TextColor => "TextColor".to_string(),
+            AnimatableProperty::FontSize => "FontSize".to_string(),
+            AnimatableProperty::FontWeight => "FontWeight".to_string(),
+            AnimatableProperty::LetterSpacing => "LetterSpacing".to_string(),
+            AnimatableProperty::BoxShadow => "BoxShadow".to_string(),
+            AnimatableProperty::TextShadow => "TextShadow".to_string(),
+            AnimatableProperty::ShaderFallbackColor => "ShaderFallbackColor".to_string(),
+            AnimatableProperty::ShaderUniform(name) => format!("shaderUniform.{name}"),
+            AnimatableProperty::MeterData => "MeterData".to_string(),
             AnimatableProperty::Other(s) => s.clone(),
         }
     }
@@ -607,15 +1083,40 @@ impl std::str::FromStr for AnimatableProperty {
             "bottomRightRadius" | "BottomRightRadius" => Ok(AnimatableProperty::BottomRightRadius),
             "arcData" | "ArcData" => Ok(AnimatableProperty::ArcData),
             "strokeWeight" | "StrokeWeight" => Ok(AnimatableProperty::StrokeWeight),
+            "strokeTopWeight" | "StrokeTopWeight" => Ok(AnimatableProperty::StrokeTopWeight),
+            "strokeRightWeight" | "StrokeRightWeight" => Ok(AnimatableProperty::StrokeRightWeight),
+            "strokeBottomWeight" | "StrokeBottomWeight" => {
+                Ok(AnimatableProperty::StrokeBottomWeight)
+            }
+            "strokeLeftWeight" | "StrokeLeftWeight" => Ok(AnimatableProperty::StrokeLeftWeight),
+            "strokeWeights" | "StrokeWeights" => Ok(AnimatableProperty::StrokeWeights),
             "rotation" | "Rotation" => Ok(AnimatableProperty::Rotation),
             "scaleX" | "ScaleX" => Ok(AnimatableProperty::ScaleX),
             "scaleY" | "ScaleY" => Ok(AnimatableProperty::ScaleY),
+            "textColor" | "TextColor" => Ok(AnimatableProperty::TextColor),
+            "fontSize" | "FontSize" => Ok(AnimatableProperty::FontSize),
+            "fontWeight" | "FontWeight" => Ok(AnimatableProperty::FontWeight),
+            "letterSpacing" | "LetterSpacing" => Ok(AnimatableProperty::LetterSpacing),
+            "boxShadow" | "BoxShadow" => Ok(AnimatableProperty::BoxShadow),
+            "textShadow" | "TextShadow" => Ok(AnimatableProperty::TextShadow),
+            "shaderFallbackColor" | "ShaderFallbackColor" => {
+                Ok(AnimatableProperty::ShaderFallbackColor)
+            }
+            "meterData" | "MeterData" => Ok(AnimatableProperty::MeterData),
             _ => {
+                if let Some(name) = s.strip_prefix("shaderUniform.") {
+                    if !name.is_empty() {
+                        return Ok(AnimatableProperty::ShaderUniform(name.to_string()));
+                    }
+                }
                 if let Some((prefix, idx_str)) = s.split_once(':') {
                     if let Ok(idx) = idx_str.parse::<usize>() {
                         match prefix {
                             "FillSolid" => return Ok(AnimatableProperty::FillSolid(idx)),
                             "FillGradient" => return Ok(AnimatableProperty::FillGradient(idx)),
+                            "FillImageTransform" => {
+                                return Ok(AnimatableProperty::FillImageTransform(idx))
+                            }
                             "StrokeSolid" => return Ok(AnimatableProperty::StrokeSolid(idx)),
                             "StrokeGradient" => return Ok(AnimatableProperty::StrokeGradient(idx)),
                             _ => {}
@@ -623,22 +1124,39 @@ impl std::str::FromStr for AnimatableProperty {
                     }
                 }
                 let parts: Vec<&str> = s.split('.').collect();
-                if let [prefix, idx_str, type_str] = parts.as_slice() {
-                    if let Ok(idx) = idx_str.parse::<usize>() {
-                        match (*prefix, *type_str) {
-                            ("fills", "solid") => return Ok(AnimatableProperty::FillSolid(idx)),
-                            ("fills", "gradient") => {
-                                return Ok(AnimatableProperty::FillGradient(idx))
+                match parts.as_slice() {
+                    [prefix, idx_str, type_str] => {
+                        if let Ok(idx) = idx_str.parse::<usize>() {
+                            match (*prefix, *type_str) {
+                                ("fills", "solid") => {
+                                    return Ok(AnimatableProperty::FillSolid(idx))
+                                }
+                                ("fills", "gradient") => {
+                                    return Ok(AnimatableProperty::FillGradient(idx))
+                                }
+                                ("fills", "imageTransform") => {
+                                    return Ok(AnimatableProperty::FillImageTransform(idx))
+                                }
+                                ("strokes", "solid") => {
+                                    return Ok(AnimatableProperty::StrokeSolid(idx))
+                                }
+                                ("strokes", "gradient") => {
+                                    return Ok(AnimatableProperty::StrokeGradient(idx))
+                                }
+                                _ => {}
                             }
-                            ("strokes", "solid") => {
-                                return Ok(AnimatableProperty::StrokeSolid(idx))
-                            }
-                            ("strokes", "gradient") => {
-                                return Ok(AnimatableProperty::StrokeGradient(idx))
-                            }
-                            _ => {}
                         }
                     }
+                    [prefix, idx_str, "gradient", "stops"] => {
+                        if let Ok(idx) = idx_str.parse::<usize>() {
+                            match *prefix {
+                                "fills" => return Ok(AnimatableProperty::FillGradient(idx)),
+                                "strokes" => return Ok(AnimatableProperty::StrokeGradient(idx)),
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
                 }
                 Ok(AnimatableProperty::Other(s.to_string()))
             }
@@ -1010,6 +1528,32 @@ impl From<proto::ArcDataValue> for ArcData {
     }
 }
 
+impl From<proto::ShadowValue> for ShadowData {
+    fn from(p: proto::ShadowValue) -> Self {
+        ShadowData {
+            offset_x: p.offset_x,
+            offset_y: p.offset_y,
+            blur_radius: p.blur_radius,
+            spread_radius: p.spread_radius,
+            color: p.color.into_option().map(Rgba::from).unwrap_or(Rgba { r: 0, g: 0, b: 0, a: 0 }),
+            inset: p.inset,
+        }
+    }
+}
+
+impl From<proto::MeterDataValue> for MeterData {
+    fn from(p: proto::MeterDataValue) -> Self {
+        MeterData {
+            value: p.value,
+            start_angle: p.start_angle,
+            end_angle: p.end_angle,
+            corner_radius: p.corner_radius,
+            discrete: p.discrete,
+            discrete_value: p.discrete_value,
+        }
+    }
+}
+
 impl From<proto::CustomKeyframeValue> for KeyframeValue {
     fn from(p: proto::CustomKeyframeValue) -> Self {
         match p.value {
@@ -1022,6 +1566,19 @@ impl From<proto::CustomKeyframeValue> for KeyframeValue {
                 KeyframeValue::Gradient(g.stops.into_iter().map(Into::into).collect())
             }
             Some(proto::custom_keyframe_value::Value::Arc(a)) => KeyframeValue::Arc(a.into()),
+            Some(proto::custom_keyframe_value::Value::StrokeWeights(w)) => {
+                KeyframeValue::StrokeWeights([w.top, w.right, w.bottom, w.left])
+            }
+            Some(proto::custom_keyframe_value::Value::Shadow(s)) => KeyframeValue::Shadow(s.into()),
+            Some(proto::custom_keyframe_value::Value::Shadows(ss)) => {
+                KeyframeValue::Shadows(ss.shadows.into_iter().map(Into::into).collect())
+            }
+            Some(proto::custom_keyframe_value::Value::Transform(t)) => {
+                KeyframeValue::Transform([t.m00, t.m01, t.m02, t.m10, t.m11, t.m12])
+            }
+            Some(proto::custom_keyframe_value::Value::MeterData(m)) => {
+                KeyframeValue::MeterData(m.into())
+            }
             Some(_) => KeyframeValue::None,
             None => KeyframeValue::None,
         }
@@ -1147,13 +1704,15 @@ impl From<proto::CustomKeyframe> for ParsedKeyframe {
 
 impl From<proto::CustomTimeline> for ParsedTimelineData {
     fn from(p: proto::CustomTimeline) -> Self {
+        let mut keyframes: Vec<ParsedKeyframe> = p.keyframes.into_iter().map(Into::into).collect();
+        keyframes.sort_by(|a, b| a.fraction.total_cmp(&b.fraction));
         ParsedTimelineData {
             target_easing: p
                 .target_easing
                 .as_ref()
                 .map(|e| Easing::from(e.clone()))
                 .unwrap_or(Easing::Inherit),
-            keyframes: p.keyframes.into_iter().map(Into::into).collect(),
+            keyframes,
         }
     }
 }
@@ -1421,7 +1980,7 @@ mod tests {
         let c1 = KeyframeValue::Color(Rgba { r: 0, g: 0, b: 0, a: 255 });
         let c2 = KeyframeValue::Color(Rgba { r: 255, g: 255, b: 255, a: 255 });
         if let KeyframeValue::Color(c) = c1.interpolate(&c2, 0.5) {
-            assert_eq!(c.r, 127);
+            assert_eq!(c.r, 128);
         } else {
             panic!();
         }
@@ -1436,18 +1995,17 @@ mod tests {
             inner_radius: 0.0,
         });
         let a2 = KeyframeValue::Arc(ArcData {
-            starting_angle: 10.0,
-            ending_angle: 20.0,
-            inner_radius: 30.0,
+            starting_angle: 1.0,
+            ending_angle: 2.0,
+            inner_radius: 0.8,
         });
-        assert_eq!(
-            a1.interpolate(&a2, 0.5),
-            KeyframeValue::Arc(ArcData {
-                starting_angle: 5.0,
-                ending_angle: 10.0,
-                inner_radius: 15.0
-            })
-        );
+        if let KeyframeValue::Arc(mid) = a1.interpolate(&a2, 0.5) {
+            assert!((mid.starting_angle - 0.5).abs() < 1e-5);
+            assert!((mid.ending_angle - 1.0).abs() < 1e-5);
+            assert!((mid.inner_radius - 0.4).abs() < 1e-5);
+        } else {
+            panic!("Expected Arc");
+        }
 
         let g1 = KeyframeValue::Gradient(vec![GradientStop {
             position: 0.0,
@@ -1461,10 +2019,11 @@ mod tests {
             g1.interpolate(&g2, 0.5),
             KeyframeValue::Gradient(vec![GradientStop {
                 position: 0.5,
-                color: Rgba { r: 127, g: 127, b: 127, a: 255 }
+                color: Rgba { r: 128, g: 128, b: 128, a: 255 }
             }])
         );
 
+        // Unequal gradient stop counts resample across combined positions instead of snapping.
         let g3 = KeyframeValue::Gradient(vec![GradientStop {
             position: 0.0,
             color: Rgba { r: 0, g: 0, b: 0, a: 255 },
@@ -1473,11 +2032,393 @@ mod tests {
             GradientStop { position: 0.0, color: Rgba { r: 0, g: 0, b: 0, a: 255 } },
             GradientStop { position: 1.0, color: Rgba { r: 255, g: 255, b: 255, a: 255 } },
         ]);
-        assert_eq!(g3.interpolate(&g4, 0.5), g4);
+        assert_eq!(
+            g3.interpolate(&g4, 0.5),
+            KeyframeValue::Gradient(vec![
+                GradientStop { position: 0.0, color: Rgba { r: 0, g: 0, b: 0, a: 255 } },
+                GradientStop { position: 1.0, color: Rgba { r: 128, g: 128, b: 128, a: 255 } },
+            ])
+        );
 
         let s = KeyframeValue::Scalar(1.0);
         let c = KeyframeValue::Color(Rgba { r: 0, g: 0, b: 0, a: 255 });
         assert_eq!(s.interpolate(&c, 0.5), s);
+    }
+
+    #[test]
+    fn test_gradient_unequal_stops_resampling() {
+        let g_from = KeyframeValue::Gradient(vec![
+            GradientStop { position: 0.0, color: Rgba { r: 0, g: 0, b: 0, a: 255 } },
+            GradientStop { position: 1.0, color: Rgba { r: 200, g: 0, b: 0, a: 255 } },
+        ]);
+        let g_to = KeyframeValue::Gradient(vec![
+            GradientStop { position: 0.0, color: Rgba { r: 0, g: 0, b: 0, a: 255 } },
+            GradientStop { position: 0.5, color: Rgba { r: 100, g: 200, b: 0, a: 255 } },
+            GradientStop { position: 1.0, color: Rgba { r: 200, g: 0, b: 0, a: 255 } },
+        ]);
+        if let KeyframeValue::Gradient(stops) = g_from.interpolate(&g_to, 0.5) {
+            assert_eq!(stops.len(), 3);
+            assert!((stops[1].position - 0.5).abs() < 1e-5);
+            // At pos=0.5: g_from samples r=100,g=0; g_to has r=100,g=200 => midpoint r=100,g=100.
+            assert_eq!(stops[1].color, Rgba { r: 100, g: 100, b: 0, a: 255 });
+        } else {
+            panic!("Expected Gradient");
+        }
+    }
+
+    #[test]
+    fn test_color_gradient_lift() {
+        let solid = KeyframeValue::Color(Rgba { r: 200, g: 0, b: 0, a: 255 });
+        let grad = KeyframeValue::Gradient(vec![
+            GradientStop { position: 0.0, color: Rgba { r: 0, g: 0, b: 0, a: 255 } },
+            GradientStop { position: 1.0, color: Rgba { r: 0, g: 200, b: 0, a: 255 } },
+        ]);
+
+        assert_eq!(solid.interpolate(&grad, 0.0), solid);
+        assert_eq!(solid.interpolate(&grad, 1.0), grad);
+        assert_eq!(
+            solid.interpolate(&grad, 0.5),
+            KeyframeValue::Gradient(vec![
+                GradientStop { position: 0.0, color: Rgba { r: 100, g: 0, b: 0, a: 255 } },
+                GradientStop { position: 1.0, color: Rgba { r: 100, g: 100, b: 0, a: 255 } },
+            ])
+        );
+
+        // Reverse direction: Gradient -> Color
+        assert_eq!(grad.interpolate(&solid, 0.0), grad);
+        assert_eq!(grad.interpolate(&solid, 1.0), solid);
+        assert_eq!(
+            grad.interpolate(&solid, 0.5),
+            KeyframeValue::Gradient(vec![
+                GradientStop { position: 0.0, color: Rgba { r: 100, g: 0, b: 0, a: 255 } },
+                GradientStop { position: 1.0, color: Rgba { r: 100, g: 100, b: 0, a: 255 } },
+            ])
+        );
+    }
+
+    #[test]
+    fn test_none_fades_smoothly() {
+        let color = KeyframeValue::Color(Rgba { r: 200, g: 100, b: 50, a: 200 });
+        assert_eq!(KeyframeValue::None.interpolate(&color, 0.0), KeyframeValue::None);
+        assert_eq!(KeyframeValue::None.interpolate(&color, 1.0), color);
+        assert_eq!(
+            KeyframeValue::None.interpolate(&color, 0.5),
+            KeyframeValue::Color(Rgba { r: 200, g: 100, b: 50, a: 100 })
+        );
+        assert_eq!(
+            color.interpolate(&KeyframeValue::None, 0.5),
+            KeyframeValue::Color(Rgba { r: 200, g: 100, b: 50, a: 100 })
+        );
+
+        let grad = KeyframeValue::Gradient(vec![
+            GradientStop { position: 0.0, color: Rgba { r: 100, g: 50, b: 20, a: 200 } },
+            GradientStop { position: 1.0, color: Rgba { r: 20, g: 80, b: 240, a: 100 } },
+        ]);
+        assert_eq!(
+            KeyframeValue::None.interpolate(&grad, 0.5),
+            KeyframeValue::Gradient(vec![
+                GradientStop { position: 0.0, color: Rgba { r: 100, g: 50, b: 20, a: 100 } },
+                GradientStop { position: 1.0, color: Rgba { r: 20, g: 80, b: 240, a: 50 } },
+            ])
+        );
+
+        let shadow = ShadowData {
+            offset_x: 4.0,
+            offset_y: 8.0,
+            blur_radius: 10.0,
+            spread_radius: 4.0,
+            color: Rgba { r: 255, g: 0, b: 0, a: 200 },
+            inset: false,
+        };
+        assert_eq!(
+            KeyframeValue::None.interpolate(&KeyframeValue::Shadow(shadow), 0.5),
+            KeyframeValue::Shadow(ShadowData {
+                offset_x: 4.0,
+                offset_y: 8.0,
+                blur_radius: 5.0,
+                spread_radius: 2.0,
+                color: Rgba { r: 255, g: 0, b: 0, a: 100 },
+                inset: false,
+            })
+        );
+
+        let weights = KeyframeValue::StrokeWeights([2.0, 4.0, 6.0, 8.0]);
+        assert_eq!(
+            KeyframeValue::None.interpolate(&weights, 0.5),
+            KeyframeValue::StrokeWeights([1.0, 2.0, 3.0, 4.0])
+        );
+        assert_eq!(
+            weights.interpolate(&KeyframeValue::None, 0.5),
+            KeyframeValue::StrokeWeights([1.0, 2.0, 3.0, 4.0])
+        );
+
+        let scalar = KeyframeValue::Scalar(10.0);
+        assert_eq!(KeyframeValue::None.interpolate(&scalar, 0.5), KeyframeValue::Scalar(5.0));
+        assert_eq!(scalar.interpolate(&KeyframeValue::None, 0.5), KeyframeValue::Scalar(5.0));
+    }
+
+    #[test]
+    fn test_arc_wrap_and_opposite_sweep_alignment() {
+        let deg = |d: f32| d.to_radians();
+        // Opposite sweep directions: (-60°, +120° sweep => end +60°) -> (-150°, -240° sweep => end -390°)
+        let adas = KeyframeValue::Arc(ArcData {
+            starting_angle: deg(-60.0),
+            ending_angle: deg(60.0),
+            inner_radius: 0.98,
+        });
+        let modern = KeyframeValue::Arc(ArcData {
+            starting_angle: deg(-150.0),
+            ending_angle: deg(-390.0),
+            inner_radius: 0.90,
+        });
+        if let KeyframeValue::Arc(mid) = adas.interpolate(&modern, 0.5) {
+            assert!(
+                (mid.starting_angle - deg(-225.0)).abs() < 1e-4,
+                "start={}",
+                mid.starting_angle.to_degrees()
+            );
+            let sweep = mid.ending_angle - mid.starting_angle;
+            assert!((sweep - deg(-180.0)).abs() < 1e-4, "sweep={}", sweep.to_degrees());
+            assert!((mid.inner_radius - 0.94).abs() < 1e-4);
+        } else {
+            panic!("Expected Arc");
+        }
+
+        // Same-sign shortest path wrap: 240° (≡ -120°) -> -150° moves -30°, not -390°.
+        let from_wrap = KeyframeValue::Arc(ArcData {
+            starting_angle: deg(240.0),
+            ending_angle: deg(120.0),
+            inner_radius: 0.5,
+        });
+        if let KeyframeValue::Arc(mid) = from_wrap.interpolate(&modern, 0.5) {
+            assert!(
+                (mid.starting_angle - deg(-135.0)).abs() < 1e-4,
+                "start={}",
+                mid.starting_angle.to_degrees()
+            );
+            let sweep = mid.ending_angle - mid.starting_angle;
+            assert!((sweep - deg(-180.0)).abs() < 1e-4, "sweep={}", sweep.to_degrees());
+        } else {
+            panic!("Expected Arc");
+        }
+    }
+
+    #[test]
+    fn test_shadows_transform_meter_and_stroke_weights_interpolation() {
+        let s1 = ShadowData {
+            offset_x: 0.0,
+            offset_y: 0.0,
+            blur_radius: 0.0,
+            spread_radius: 0.0,
+            color: Rgba { r: 255, g: 0, b: 0, a: 0 },
+            inset: false,
+        };
+        let s2 = ShadowData {
+            offset_x: 4.0,
+            offset_y: 8.0,
+            blur_radius: 10.0,
+            spread_radius: 4.0,
+            color: Rgba { r: 255, g: 0, b: 0, a: 200 },
+            inset: false,
+        };
+        let s_inset = ShadowData { inset: true, ..s2 };
+        if let KeyframeValue::Shadows(list) = KeyframeValue::Shadows(vec![s1])
+            .interpolate(&KeyframeValue::Shadows(vec![s2, s_inset]), 0.5)
+        {
+            assert_eq!(list.len(), 2);
+            assert_eq!(list[0].blur_radius, 5.0);
+            assert_eq!(list[0].color.a, 100);
+            assert!(list[1].inset);
+            assert_eq!(list[1].blur_radius, 5.0);
+            assert_eq!(list[1].color.a, 100);
+        } else {
+            panic!("Expected Shadows");
+        }
+
+        // Transform 2D pure 90-degree rotation interpolates through 45-degree rotation without scale collapse.
+        let id = KeyframeValue::Transform([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        let rot90 = KeyframeValue::Transform([0.0, -1.0, 10.0, 1.0, 0.0, 20.0]);
+        if let KeyframeValue::Transform(m) = id.interpolate(&rot90, 0.5) {
+            let expected = std::f32::consts::FRAC_1_SQRT_2;
+            assert!((m[0] - expected).abs() < 1e-4);
+            assert!((m[1] + expected).abs() < 1e-4);
+            assert!((m[2] - 5.0).abs() < 1e-4);
+            assert!((m[3] - expected).abs() < 1e-4);
+            assert!((m[4] - expected).abs() < 1e-4);
+            assert!((m[5] - 10.0).abs() < 1e-4);
+        } else {
+            panic!("Expected Transform");
+        }
+
+        // MeterData shortest angular start + linear sweep
+        let m1 = KeyframeValue::MeterData(MeterData {
+            value: 0.0,
+            start_angle: 240.0,
+            end_angle: 120.0,
+            corner_radius: 10.0,
+            discrete: false,
+            discrete_value: 20.0,
+        });
+        let m2 = KeyframeValue::MeterData(MeterData {
+            value: 100.0,
+            start_angle: -150.0,
+            end_angle: -390.0,
+            corner_radius: 4.0,
+            discrete: true,
+            discrete_value: 40.0,
+        });
+        if let KeyframeValue::MeterData(mid) = m1.interpolate(&m2, 0.5) {
+            assert!((mid.value - 50.0).abs() < 1e-4);
+            assert!((mid.start_angle - 225.0).abs() < 1e-4);
+            assert!(((mid.end_angle - mid.start_angle) - (-180.0)).abs() < 1e-4);
+            assert!((mid.corner_radius - 7.0).abs() < 1e-4);
+            assert!(mid.discrete);
+            assert!((mid.discrete_value - 30.0).abs() < 1e-4);
+        } else {
+            panic!("Expected MeterData");
+        }
+
+        // StrokeWeights <-> Scalar
+        let sw = KeyframeValue::StrokeWeights([2.0, 4.0, 6.0, 8.0]);
+        assert_eq!(
+            KeyframeValue::Scalar(2.0).interpolate(&sw, 0.5),
+            KeyframeValue::StrokeWeights([2.0, 3.0, 4.0, 5.0])
+        );
+    }
+
+    #[test]
+    fn test_interpolate_angle_degrees() {
+        let timeline = ParsedTimelineData { target_easing: Easing::Linear, keyframes: vec![] };
+        // Shortest path across +-180: 170 -> -170 moves +20 deg, midpoint 180.
+        let mid_short = timeline.interpolate_angle_degrees(170.0, -170.0, 0.5, true);
+        assert!((mid_short - 180.0).abs() < 1e-4, "mid_short={mid_short}");
+        // Exact +180 boundary: 0 -> 180 at t=0.5 yields +90.0 (not -90.0).
+        let mid_180 = timeline.interpolate_angle_degrees(0.0, 180.0, 0.5, true);
+        assert!((mid_180 - 90.0).abs() < 1e-4, "mid_180={mid_180}");
+        // Wrapped half-turn: 0 -> 540 wraps -180 to +180, midpoint +90.0.
+        let mid_540 = timeline.interpolate_angle_degrees(0.0, 540.0, 0.5, true);
+        assert!((mid_540 - 90.0).abs() < 1e-4, "mid_540={mid_540}");
+        // Multi-turn linear: 0 -> 720 midpoint 360.
+        let mid_linear = timeline.interpolate_angle_degrees(0.0, 720.0, 0.5, false);
+        assert!((mid_linear - 360.0).abs() < 1e-4, "mid_linear={mid_linear}");
+    }
+
+    #[test]
+    fn test_proto_custom_timeline_sorts_keyframes_by_fraction() {
+        let make_kf = |fraction: f32, val: f32| proto::CustomKeyframe {
+            fraction,
+            value: Some(proto::CustomKeyframeValue {
+                value: Some(proto::custom_keyframe_value::Value::Scalar(val)),
+                ..Default::default()
+            })
+            .into(),
+            ..Default::default()
+        };
+        let proto_tl = proto::CustomTimeline {
+            keyframes: vec![make_kf(1.0, 90.0), make_kf(0.5, 50.0), make_kf(0.0, 10.0)],
+            ..Default::default()
+        };
+        let parsed = ParsedTimelineData::from(proto_tl);
+        let fractions: Vec<f32> = parsed.keyframes.iter().map(|k| k.fraction).collect();
+        assert_eq!(fractions, vec![0.0, 0.5, 1.0]);
+
+        let start = KeyframeValue::Scalar(0.0);
+        let end = KeyframeValue::Scalar(100.0);
+        assert_eq!(parsed.interpolate(&start, &end, 0.0), KeyframeValue::Scalar(10.0));
+        assert_eq!(parsed.interpolate(&start, &end, 1.0), KeyframeValue::Scalar(90.0));
+    }
+
+    #[test]
+    fn test_proto_conversions_new_variants() {
+        let sw_proto = proto::CustomKeyframeValue {
+            value: Some(proto::custom_keyframe_value::Value::StrokeWeights(
+                proto::StrokeWeightsValue {
+                    top: 1.0,
+                    right: 2.0,
+                    bottom: 3.0,
+                    left: 4.0,
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        };
+        assert_eq!(
+            KeyframeValue::from(sw_proto),
+            KeyframeValue::StrokeWeights([1.0, 2.0, 3.0, 4.0])
+        );
+
+        let shadow_proto = proto::ShadowValue {
+            offset_x: 1.0,
+            offset_y: 2.0,
+            blur_radius: 3.0,
+            spread_radius: 4.0,
+            color: Some(proto::RgbaValue { r: 10, g: 20, b: 30, a: 40, ..Default::default() })
+                .into(),
+            inset: true,
+            ..Default::default()
+        };
+        let kv_shadow = KeyframeValue::from(proto::CustomKeyframeValue {
+            value: Some(proto::custom_keyframe_value::Value::Shadow(shadow_proto.clone())),
+            ..Default::default()
+        });
+        assert_eq!(
+            kv_shadow,
+            KeyframeValue::Shadow(ShadowData {
+                offset_x: 1.0,
+                offset_y: 2.0,
+                blur_radius: 3.0,
+                spread_radius: 4.0,
+                color: Rgba { r: 10, g: 20, b: 30, a: 40 },
+                inset: true,
+            })
+        );
+
+        let kv_shadows = KeyframeValue::from(proto::CustomKeyframeValue {
+            value: Some(proto::custom_keyframe_value::Value::Shadows(proto::ShadowListValue {
+                shadows: vec![shadow_proto],
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        assert!(matches!(kv_shadows, KeyframeValue::Shadows(v) if v.len() == 1));
+
+        let kv_transform = KeyframeValue::from(proto::CustomKeyframeValue {
+            value: Some(proto::custom_keyframe_value::Value::Transform(proto::Transform2DValue {
+                m00: 1.0,
+                m01: 2.0,
+                m02: 3.0,
+                m10: 4.0,
+                m11: 5.0,
+                m12: 6.0,
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        assert_eq!(kv_transform, KeyframeValue::Transform([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]));
+
+        let kv_meter = KeyframeValue::from(proto::CustomKeyframeValue {
+            value: Some(proto::custom_keyframe_value::Value::MeterData(proto::MeterDataValue {
+                value: 0.5,
+                start_angle: -120.0,
+                end_angle: 120.0,
+                corner_radius: 4.0,
+                discrete: true,
+                discrete_value: 10.0,
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        assert_eq!(
+            kv_meter,
+            KeyframeValue::MeterData(MeterData {
+                value: 0.5,
+                start_angle: -120.0,
+                end_angle: 120.0,
+                corner_radius: 4.0,
+                discrete: true,
+                discrete_value: 10.0,
+            })
+        );
     }
 
     #[test]
@@ -1501,12 +2442,85 @@ mod tests {
             AnimatableProperty::FillSolid(0)
         );
         assert_eq!(
+            "fills.0.gradient".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::FillGradient(0)
+        );
+        assert_eq!(
+            "fills.0.gradient.stops".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::FillGradient(0)
+        );
+        assert_eq!(
+            "fills.2.imageTransform".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::FillImageTransform(2)
+        );
+        assert_eq!(
+            "FillImageTransform:2".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::FillImageTransform(2)
+        );
+        assert_eq!(
             "strokes.1.gradient".parse::<AnimatableProperty>().unwrap(),
             AnimatableProperty::StrokeGradient(1)
         );
         assert_eq!(
             "StrokeGradient:1".parse::<AnimatableProperty>().unwrap(),
             AnimatableProperty::StrokeGradient(1)
+        );
+        assert_eq!(
+            "strokes.0.gradient.stops".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::StrokeGradient(0)
+        );
+        assert_eq!(
+            "strokeTopWeight".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::StrokeTopWeight
+        );
+        assert_eq!(
+            "strokeRightWeight".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::StrokeRightWeight
+        );
+        assert_eq!(
+            "strokeBottomWeight".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::StrokeBottomWeight
+        );
+        assert_eq!(
+            "strokeLeftWeight".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::StrokeLeftWeight
+        );
+        assert_eq!(
+            "strokeWeights".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::StrokeWeights
+        );
+        assert_eq!(
+            "textColor".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::TextColor
+        );
+        assert_eq!("fontSize".parse::<AnimatableProperty>().unwrap(), AnimatableProperty::FontSize);
+        assert_eq!(
+            "fontWeight".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::FontWeight
+        );
+        assert_eq!(
+            "letterSpacing".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::LetterSpacing
+        );
+        assert_eq!(
+            "boxShadow".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::BoxShadow
+        );
+        assert_eq!(
+            "textShadow".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::TextShadow
+        );
+        assert_eq!(
+            "shaderFallbackColor".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::ShaderFallbackColor
+        );
+        assert_eq!(
+            "shaderUniform.u_time".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::ShaderUniform("u_time".to_string())
+        );
+        assert_eq!(
+            "meterData".parse::<AnimatableProperty>().unwrap(),
+            AnimatableProperty::MeterData
         );
         assert_eq!(
             "unknown".parse::<AnimatableProperty>().unwrap(),
@@ -1572,6 +2586,55 @@ mod tests {
         let (k1, k2, _t) = timeline.get_keyframe_segment(&start, &end, 0.9, false);
         assert_eq!(k1, &KeyframeValue::Scalar(80.0));
         assert_eq!(k2, &end);
+    }
+
+    #[test]
+    fn test_get_keyframe_segment_explicit_boundary_keyframes() {
+        let timeline = ParsedTimelineData {
+            target_easing: Easing::Linear,
+            keyframes: vec![
+                ParsedKeyframe {
+                    fraction: 0.0,
+                    value: KeyframeValue::Scalar(10.0),
+                    easing: Easing::Linear,
+                },
+                ParsedKeyframe {
+                    fraction: 0.5,
+                    value: KeyframeValue::Scalar(50.0),
+                    easing: Easing::Linear,
+                },
+                ParsedKeyframe {
+                    fraction: 1.0,
+                    value: KeyframeValue::Scalar(90.0),
+                    easing: Easing::Linear,
+                },
+            ],
+        };
+
+        let start = KeyframeValue::Scalar(0.0);
+        let end = KeyframeValue::Scalar(100.0);
+
+        let (k1, k2, t) = timeline.get_keyframe_segment(&start, &end, 0.0, false);
+        assert_eq!(k1, &KeyframeValue::Scalar(10.0));
+        assert_eq!(k2, &KeyframeValue::Scalar(10.0));
+        assert_eq!(t, 0.0);
+        assert_eq!(timeline.interpolate(&start, &end, 0.0), KeyframeValue::Scalar(10.0));
+
+        let (k1, k2, t) = timeline.get_keyframe_segment(&start, &end, -0.2, false);
+        assert_eq!(k1, &KeyframeValue::Scalar(10.0));
+        assert_eq!(k2, &KeyframeValue::Scalar(10.0));
+        assert_eq!(t, 0.0);
+
+        let (k1, k2, t) = timeline.get_keyframe_segment(&start, &end, 1.0, false);
+        assert_eq!(k1, &KeyframeValue::Scalar(90.0));
+        assert_eq!(k2, &KeyframeValue::Scalar(90.0));
+        assert_eq!(t, 1.0);
+        assert_eq!(timeline.interpolate(&start, &end, 1.0), KeyframeValue::Scalar(90.0));
+
+        let (k1, k2, t) = timeline.get_keyframe_segment(&start, &end, 1.5, false);
+        assert_eq!(k1, &KeyframeValue::Scalar(90.0));
+        assert_eq!(k2, &KeyframeValue::Scalar(90.0));
+        assert_eq!(t, 1.0);
     }
 
     #[test]

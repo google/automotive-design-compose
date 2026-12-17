@@ -136,10 +136,56 @@ impl From<&AnimationOverrideJson> for AnimationOverride {
 }
 
 #[derive(serde::Deserialize, Debug)]
+#[serde(untagged)]
+enum ColorJson {
+    Hex(String),
+    Rgba(crate::figma_schema::FigmaColor),
+}
+
+fn parse_hex_rgba(s: &str) -> Option<animationspec::RgbaValue> {
+    let hex = s.strip_prefix('#')?;
+    if hex.len() == 6 {
+        let r = u32::from_str_radix(&hex[0..2], 16).ok()?;
+        let g = u32::from_str_radix(&hex[2..4], 16).ok()?;
+        let b = u32::from_str_radix(&hex[4..6], 16).ok()?;
+        Some(animationspec::RgbaValue { r, g, b, a: 255, ..Default::default() })
+    } else if hex.len() == 8 {
+        let r = u32::from_str_radix(&hex[0..2], 16).ok()?;
+        let g = u32::from_str_radix(&hex[2..4], 16).ok()?;
+        let b = u32::from_str_radix(&hex[4..6], 16).ok()?;
+        let a = u32::from_str_radix(&hex[6..8], 16).ok()?;
+        Some(animationspec::RgbaValue { r, g, b, a, ..Default::default() })
+    } else {
+        None
+    }
+}
+
+fn figma_color_to_rgba(color: &crate::figma_schema::FigmaColor) -> animationspec::RgbaValue {
+    let is_byte_range = color.r > 1.0 || color.g > 1.0 || color.b > 1.0 || color.a > 1.0;
+    let scale = if is_byte_range { 1.0 } else { 255.0 };
+    animationspec::RgbaValue {
+        r: (color.r * scale).round().clamp(0.0, 255.0) as u32,
+        g: (color.g * scale).round().clamp(0.0, 255.0) as u32,
+        b: (color.b * scale).round().clamp(0.0, 255.0) as u32,
+        a: (color.a * scale).round().clamp(0.0, 255.0) as u32,
+        ..Default::default()
+    }
+}
+
+impl ColorJson {
+    fn to_rgba_value(&self) -> Option<animationspec::RgbaValue> {
+        match self {
+            ColorJson::Hex(s) => parse_hex_rgba(s),
+            ColorJson::Rgba(c) => Some(figma_color_to_rgba(c)),
+        }
+    }
+}
+
+#[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 struct GradientStopJson {
     position: f32,
-    color: crate::figma_schema::FigmaColor,
+    color: ColorJson,
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -153,162 +199,280 @@ struct ArcDataJson {
     inner_radius: f32,
 }
 
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct StrokeWeightsJson {
+    top: f32,
+    right: f32,
+    bottom: f32,
+    left: f32,
+}
+
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct ShadowJson {
+    #[serde(alias = "offset_x")]
+    offset_x: f32,
+    #[serde(alias = "offset_y")]
+    offset_y: f32,
+    #[serde(alias = "blur_radius")]
+    blur_radius: f32,
+    #[serde(default, alias = "spread_radius")]
+    spread_radius: f32,
+    color: ColorJson,
+    #[serde(default)]
+    inset: bool,
+}
+
+impl From<ShadowJson> for animationspec::ShadowValue {
+    fn from(s: ShadowJson) -> Self {
+        animationspec::ShadowValue {
+            offset_x: s.offset_x,
+            offset_y: s.offset_y,
+            blur_radius: s.blur_radius,
+            spread_radius: s.spread_radius,
+            color: s.color.to_rgba_value().into(),
+            inset: s.inset,
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(serde::Deserialize, Debug)]
+#[serde(untagged)]
+enum Transform2DJson {
+    Array([f32; 6]),
+    Matrix([[f32; 3]; 2]),
+    Struct { m00: f32, m01: f32, m02: f32, m10: f32, m11: f32, m12: f32 },
+}
+
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct MeterDataJson {
+    value: f32,
+    #[serde(alias = "start_angle")]
+    start_angle: f32,
+    #[serde(alias = "end_angle")]
+    end_angle: f32,
+    #[serde(default, alias = "corner_radius")]
+    corner_radius: f32,
+    #[serde(default)]
+    discrete: bool,
+    #[serde(default, alias = "discrete_value")]
+    discrete_value: f32,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum CustomKeyframeValueJson {
     Scalar(f64),
     Radii([f64; 4]),
+    Transform(Transform2DJson),
     String(String),
+    StrokeWeights(StrokeWeightsJson),
+    Arc(ArcDataJson),
+    Shadow(ShadowJson),
+    MeterData(MeterDataJson),
     Color(crate::figma_schema::FigmaColor),
     Gradient(Vec<GradientStopJson>),
-    Arc(ArcDataJson),
+    Shadows(Vec<ShadowJson>),
+}
+
+fn is_box_shadow_property_key(property_key: &str) -> bool {
+    let clean =
+        property_key.split_once("-custom-").map(|(prefix, _)| prefix).unwrap_or(property_key);
+    clean == "boxShadow" || clean.ends_with("-boxShadow")
+}
+
+fn custom_keyframe_from_json(
+    json: CustomKeyframeJson,
+    property_key: Option<&str>,
+) -> CustomKeyframe {
+    let mut typed_value = animationspec::CustomKeyframeValue::default();
+
+    if json.value_json.as_array().is_some_and(|arr| arr.is_empty())
+        && property_key.is_some_and(is_box_shadow_property_key)
+    {
+        typed_value.value = Some(animationspec::custom_keyframe_value::Value::Shadows(
+            animationspec::ShadowListValue::default(),
+        ));
+    } else if let Ok(val) =
+        serde_json::from_value::<CustomKeyframeValueJson>(json.value_json.clone())
+    {
+        match val {
+            CustomKeyframeValueJson::Scalar(scalar) => {
+                typed_value.value =
+                    Some(animationspec::custom_keyframe_value::Value::Scalar(scalar as f32));
+            }
+            CustomKeyframeValueJson::Radii(radii) => {
+                typed_value.value = Some(animationspec::custom_keyframe_value::Value::Radii(
+                    animationspec::CornerRadiiValue {
+                        top_left: radii[0] as f32,
+                        top_right: radii[1] as f32,
+                        bottom_right: radii[2] as f32,
+                        bottom_left: radii[3] as f32,
+                        ..Default::default()
+                    },
+                ));
+            }
+            CustomKeyframeValueJson::Transform(transform) => {
+                let [m00, m01, m02, m10, m11, m12] = match transform {
+                    Transform2DJson::Array(arr) => arr,
+                    Transform2DJson::Matrix([[m00, m01, m02], [m10, m11, m12]]) => {
+                        [m00, m01, m02, m10, m11, m12]
+                    }
+                    Transform2DJson::Struct { m00, m01, m02, m10, m11, m12 } => {
+                        [m00, m01, m02, m10, m11, m12]
+                    }
+                };
+                typed_value.value = Some(animationspec::custom_keyframe_value::Value::Transform(
+                    animationspec::Transform2DValue {
+                        m00,
+                        m01,
+                        m02,
+                        m10,
+                        m11,
+                        m12,
+                        ..Default::default()
+                    },
+                ));
+            }
+            CustomKeyframeValueJson::String(s) => {
+                if let Some(rgba) = parse_hex_rgba(&s) {
+                    typed_value.value =
+                        Some(animationspec::custom_keyframe_value::Value::Color(rgba));
+                }
+            }
+            CustomKeyframeValueJson::StrokeWeights(weights) => {
+                typed_value.value =
+                    Some(animationspec::custom_keyframe_value::Value::StrokeWeights(
+                        animationspec::StrokeWeightsValue {
+                            top: weights.top,
+                            right: weights.right,
+                            bottom: weights.bottom,
+                            left: weights.left,
+                            ..Default::default()
+                        },
+                    ));
+            }
+            CustomKeyframeValueJson::Color(color) => {
+                typed_value.value = Some(animationspec::custom_keyframe_value::Value::Color(
+                    figma_color_to_rgba(&color),
+                ));
+            }
+            CustomKeyframeValueJson::Gradient(stops) => {
+                let proto_stops = stops
+                    .into_iter()
+                    .map(|s| animationspec::GradientStopValue {
+                        position: s.position,
+                        color: s.color.to_rgba_value().into(),
+                        ..Default::default()
+                    })
+                    .collect();
+                typed_value.value = Some(animationspec::custom_keyframe_value::Value::Gradient(
+                    animationspec::GradientValue { stops: proto_stops, ..Default::default() },
+                ));
+            }
+            CustomKeyframeValueJson::Arc(arc) => {
+                typed_value.value = Some(animationspec::custom_keyframe_value::Value::Arc(
+                    animationspec::ArcDataValue {
+                        starting_angle: arc.starting_angle,
+                        ending_angle: arc.ending_angle,
+                        inner_radius: arc.inner_radius,
+                        ..Default::default()
+                    },
+                ));
+            }
+            CustomKeyframeValueJson::Shadow(shadow) => {
+                typed_value.value =
+                    Some(animationspec::custom_keyframe_value::Value::Shadow(shadow.into()));
+            }
+            CustomKeyframeValueJson::Shadows(shadows) => {
+                typed_value.value = Some(animationspec::custom_keyframe_value::Value::Shadows(
+                    animationspec::ShadowListValue {
+                        shadows: shadows.into_iter().map(Into::into).collect(),
+                        ..Default::default()
+                    },
+                ));
+            }
+            CustomKeyframeValueJson::MeterData(meter) => {
+                typed_value.value = Some(animationspec::custom_keyframe_value::Value::MeterData(
+                    animationspec::MeterDataValue {
+                        value: meter.value,
+                        start_angle: meter.start_angle,
+                        end_angle: meter.end_angle,
+                        corner_radius: meter.corner_radius,
+                        discrete: meter.discrete,
+                        discrete_value: meter.discrete_value,
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+    }
+
+    if typed_value.value.is_none() {
+        log::warn!("Failed to parse custom keyframe value JSON: {:?}", json.value_json);
+    }
+
+    CustomKeyframe {
+        fraction: json.fraction,
+        value: ::protobuf::MessageField::some(typed_value),
+        easing: Some(json.easing.into()).into(),
+        ..Default::default()
+    }
 }
 
 /// Converts from the JSON `CustomKeyframeJson` to the protobuf `CustomKeyframe`.
 impl From<CustomKeyframeJson> for CustomKeyframe {
     fn from(json: CustomKeyframeJson) -> Self {
-        let mut typed_value = animationspec::CustomKeyframeValue::default();
+        custom_keyframe_from_json(json, None)
+    }
+}
 
-        if let Ok(val) = serde_json::from_value::<CustomKeyframeValueJson>(json.value_json.clone())
-        {
-            match val {
-                CustomKeyframeValueJson::Scalar(scalar) => {
-                    typed_value.value =
-                        Some(animationspec::custom_keyframe_value::Value::Scalar(scalar as f32));
-                }
-                CustomKeyframeValueJson::Radii(radii) => {
-                    typed_value.value = Some(animationspec::custom_keyframe_value::Value::Radii(
-                        animationspec::CornerRadiiValue {
-                            top_left: radii[0] as f32,
-                            top_right: radii[1] as f32,
-                            bottom_right: radii[2] as f32,
-                            bottom_left: radii[3] as f32,
-                            ..Default::default()
-                        },
-                    ));
-                }
-                CustomKeyframeValueJson::String(s) => {
-                    if s.starts_with('#') {
-                        let hex = &s[1..];
-                        if hex.len() == 6 {
-                            if let (Ok(r), Ok(g), Ok(b)) = (
-                                u32::from_str_radix(&hex[0..2], 16),
-                                u32::from_str_radix(&hex[2..4], 16),
-                                u32::from_str_radix(&hex[4..6], 16),
-                            ) {
-                                typed_value.value =
-                                    Some(animationspec::custom_keyframe_value::Value::Color(
-                                        animationspec::RgbaValue {
-                                            r,
-                                            g,
-                                            b,
-                                            a: 255,
-                                            ..Default::default()
-                                        },
-                                    ));
-                            }
-                        } else if hex.len() == 8 {
-                            if let (Ok(r), Ok(g), Ok(b), Ok(a)) = (
-                                u32::from_str_radix(&hex[0..2], 16),
-                                u32::from_str_radix(&hex[2..4], 16),
-                                u32::from_str_radix(&hex[4..6], 16),
-                                u32::from_str_radix(&hex[6..8], 16),
-                            ) {
-                                typed_value.value =
-                                    Some(animationspec::custom_keyframe_value::Value::Color(
-                                        animationspec::RgbaValue {
-                                            r,
-                                            g,
-                                            b,
-                                            a,
-                                            ..Default::default()
-                                        },
-                                    ));
-                            }
-                        }
-                    }
-                }
-                CustomKeyframeValueJson::Color(color) => {
-                    typed_value.value = Some(animationspec::custom_keyframe_value::Value::Color(
-                        animationspec::RgbaValue {
-                            r: (color.r * 255.0) as u32,
-                            g: (color.g * 255.0) as u32,
-                            b: (color.b * 255.0) as u32,
-                            a: (color.a * 255.0) as u32,
-                            ..Default::default()
-                        },
-                    ));
-                }
-                CustomKeyframeValueJson::Gradient(stops) => {
-                    let proto_stops = stops
-                        .into_iter()
-                        .map(|s| animationspec::GradientStopValue {
-                            position: s.position,
-                            color: ::protobuf::MessageField::some(animationspec::RgbaValue {
-                                r: (s.color.r * 255.0) as u32,
-                                g: (s.color.g * 255.0) as u32,
-                                b: (s.color.b * 255.0) as u32,
-                                a: (s.color.a * 255.0) as u32,
-                                ..Default::default()
-                            }),
-                            ..Default::default()
-                        })
-                        .collect();
-                    typed_value.value =
-                        Some(animationspec::custom_keyframe_value::Value::Gradient(
-                            animationspec::GradientValue {
-                                stops: proto_stops,
-                                ..Default::default()
-                            },
-                        ));
-                }
-                CustomKeyframeValueJson::Arc(arc) => {
-                    typed_value.value = Some(animationspec::custom_keyframe_value::Value::Arc(
-                        animationspec::ArcDataValue {
-                            starting_angle: arc.starting_angle,
-                            ending_angle: arc.ending_angle,
-                            inner_radius: arc.inner_radius,
-                            ..Default::default()
-                        },
-                    ));
-                }
-            }
-        }
-
-        if typed_value.value.is_none() {
-            log::warn!("Failed to parse custom keyframe value JSON: {:?}", json.value_json);
-        }
-
-        CustomKeyframe {
-            fraction: json.fraction,
-            value: ::protobuf::MessageField::some(typed_value),
-            easing: Some(json.easing.into()).into(),
-            ..Default::default()
-        }
+fn custom_timeline_from_json(
+    json: CustomTimelineJson,
+    property_key: Option<&str>,
+) -> CustomTimeline {
+    CustomTimeline {
+        target_easing: Some(json.target_easing.into()).into(),
+        keyframes: json
+            .keyframes
+            .into_iter()
+            .map(|k| custom_keyframe_from_json(k, property_key))
+            .collect(),
+        ..Default::default()
     }
 }
 
 /// Converts from the JSON `CustomTimelineJson` to the protobuf `CustomTimeline`.
 impl From<CustomTimelineJson> for CustomTimeline {
     fn from(json: CustomTimelineJson) -> Self {
-        CustomTimeline {
-            target_easing: Some(json.target_easing.into()).into(),
-            keyframes: json.keyframes.into_iter().map(|k| k.into()).collect(),
-            ..Default::default()
-        }
+        custom_timeline_from_json(json, None)
     }
+}
+
+fn convert_timeline_map(
+    primary: std::collections::HashMap<String, CustomTimelineJson>,
+    fallback: std::collections::HashMap<String, CustomTimelineJson>,
+) -> std::collections::HashMap<String, animationspec::CustomTimeline> {
+    let mut result: std::collections::HashMap<String, animationspec::CustomTimeline> = primary
+        .into_iter()
+        .map(|(k, v)| {
+            let tl = custom_timeline_from_json(v, Some(&k));
+            (k, tl)
+        })
+        .collect();
+    for (k, v) in fallback {
+        result.entry(k).or_insert_with_key(|k| custom_timeline_from_json(v, Some(k)));
+    }
+    result
 }
 
 /// Converts from the JSON `AnimationSpecJson` to the protobuf `AnimationSpec`.
 impl From<AnimationSpecJson> for AnimationSpec {
     fn from(json: AnimationSpecJson) -> Self {
-        let mut custom_keyframe_data: std::collections::HashMap<
-            String,
-            animationspec::CustomTimeline,
-        > = json.custom_keyframe_data.into_iter().map(|(k, v)| (k, v.into())).collect();
-        for (k, v) in json.timelines {
-            custom_keyframe_data.entry(k).or_insert_with(|| v.into());
-        }
+        let custom_keyframe_data = convert_timeline_map(json.custom_keyframe_data, json.timelines);
         AnimationSpec {
             initial_delay: Some(json.initial_delay.into()).into(),
             animation: Some(json.animation.into()).into(),
@@ -340,11 +504,7 @@ pub(crate) fn normalize_variant_string(s: &str) -> String {
 /// Converts from the JSON `TransitionSpecJson` to the protobuf `TransitionSpec`.
 impl From<TransitionSpecJson> for animationspec::TransitionSpec {
     fn from(json: TransitionSpecJson) -> Self {
-        let mut timelines: std::collections::HashMap<String, animationspec::CustomTimeline> =
-            json.timelines.into_iter().map(|(k, v)| (k, v.into())).collect();
-        for (k, v) in json.custom_keyframe_data {
-            timelines.insert(k, v.into());
-        }
+        let timelines = convert_timeline_map(json.custom_keyframe_data, json.timelines);
         animationspec::TransitionSpec {
             source_variant: normalize_variant_string(&json.from),
             target_variant: normalize_variant_string(&json.to),
@@ -359,11 +519,7 @@ impl From<TransitionSpecJson> for animationspec::TransitionSpec {
 /// Converts from the JSON `AnimationMatrixJson` to the protobuf `AnimationMatrix`.
 impl From<AnimationMatrixJson> for animationspec::AnimationMatrix {
     fn from(json: AnimationMatrixJson) -> Self {
-        let mut root_timelines: std::collections::HashMap<String, animationspec::CustomTimeline> =
-            json.timelines.into_iter().map(|(k, v)| (k, v.into())).collect();
-        for (k, v) in json.custom_keyframe_data {
-            root_timelines.insert(k, v.into());
-        }
+        let root_timelines = convert_timeline_map(json.custom_keyframe_data, json.timelines);
 
         let transitions = json
             .transitions
@@ -702,7 +858,8 @@ pub(crate) fn convert_node_animation_json(json: NodeAnimationJson, node_id: &str
                 );
                 tl.keyframes.truncate(MAX_KEYFRAMES_PER_TRACK);
             }
-            timelines.insert(key, tl.into());
+            let proto_tl = custom_timeline_from_json(tl, Some(&key));
+            timelines.insert(key, proto_tl);
         }
     }
 
@@ -2299,6 +2456,191 @@ mod tests {
                 assert_eq!(r.bottom_left, 4.0);
             }
             other => panic!("Expected Radii variant, got {:?}", other),
+        }
+
+        // Test StrokeWeights
+        let json_weights = CustomKeyframeJson {
+            fraction: 0.5,
+            value_json: serde_json::json!({ "top": 1.0, "right": 2.0, "bottom": 3.0, "left": 4.0 }),
+            easing: EasingJson::String("Linear".to_string()),
+        };
+        let proto_weights: CustomKeyframe = json_weights.into();
+        match proto_weights.value.as_ref().and_then(|v| v.value.as_ref()) {
+            Some(animationspec::custom_keyframe_value::Value::StrokeWeights(w)) => {
+                assert_eq!([w.top, w.right, w.bottom, w.left], [1.0, 2.0, 3.0, 4.0]);
+            }
+            other => panic!("Expected StrokeWeights variant, got {:?}", other),
+        }
+
+        // Test Shadow
+        let json_shadow = CustomKeyframeJson {
+            fraction: 0.5,
+            value_json: serde_json::json!({
+                "offsetX": 2.0,
+                "offsetY": 4.0,
+                "blurRadius": 8.0,
+                "spreadRadius": 1.0,
+                "color": "#FF000080",
+                "inset": true
+            }),
+            easing: EasingJson::String("Linear".to_string()),
+        };
+        let proto_shadow: CustomKeyframe = json_shadow.into();
+        match proto_shadow.value.as_ref().and_then(|v| v.value.as_ref()) {
+            Some(animationspec::custom_keyframe_value::Value::Shadow(s)) => {
+                assert_eq!(s.offset_x, 2.0);
+                assert_eq!(s.offset_y, 4.0);
+                assert_eq!(s.blur_radius, 8.0);
+                assert_eq!(s.spread_radius, 1.0);
+                assert!(s.inset);
+                let c = s.color.as_ref().unwrap();
+                assert_eq!((c.r, c.g, c.b, c.a), (255, 0, 0, 128));
+            }
+            other => panic!("Expected Shadow variant, got {:?}", other),
+        }
+
+        // Test Shadows list
+        let json_shadows = CustomKeyframeJson {
+            fraction: 0.5,
+            value_json: serde_json::json!([
+                {
+                    "offsetX": 1.0,
+                    "offsetY": 2.0,
+                    "blurRadius": 3.0,
+                    "color": { "r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0 }
+                }
+            ]),
+            easing: EasingJson::String("Linear".to_string()),
+        };
+        let proto_shadows: CustomKeyframe = json_shadows.into();
+        match proto_shadows.value.as_ref().and_then(|v| v.value.as_ref()) {
+            Some(animationspec::custom_keyframe_value::Value::Shadows(ss)) => {
+                assert_eq!(ss.shadows.len(), 1);
+                assert_eq!(ss.shadows[0].blur_radius, 3.0);
+            }
+            other => panic!("Expected Shadows variant, got {:?}", other),
+        }
+
+        // Test Transform (flat array, nested 2x3 matrix, and struct)
+        let json_transform = CustomKeyframeJson {
+            fraction: 0.5,
+            value_json: serde_json::json!([1.0, 0.0, 10.0, 0.0, 1.0, 20.0]),
+            easing: EasingJson::String("Linear".to_string()),
+        };
+        let proto_transform: CustomKeyframe = json_transform.into();
+        match proto_transform.value.as_ref().and_then(|v| v.value.as_ref()) {
+            Some(animationspec::custom_keyframe_value::Value::Transform(t)) => {
+                assert_eq!(
+                    [t.m00, t.m01, t.m02, t.m10, t.m11, t.m12],
+                    [1.0, 0.0, 10.0, 0.0, 1.0, 20.0]
+                );
+            }
+            other => panic!("Expected Transform variant, got {:?}", other),
+        }
+
+        let json_transform_matrix = CustomKeyframeJson {
+            fraction: 0.5,
+            value_json: serde_json::json!([[1.0, 0.0, 10.0], [0.0, 1.0, 20.0]]),
+            easing: EasingJson::String("Linear".to_string()),
+        };
+        let proto_transform_matrix: CustomKeyframe = json_transform_matrix.into();
+        match proto_transform_matrix.value.as_ref().and_then(|v| v.value.as_ref()) {
+            Some(animationspec::custom_keyframe_value::Value::Transform(t)) => {
+                assert_eq!(
+                    [t.m00, t.m01, t.m02, t.m10, t.m11, t.m12],
+                    [1.0, 0.0, 10.0, 0.0, 1.0, 20.0]
+                );
+            }
+            other => panic!("Expected Transform variant from nested 2x3 matrix, got {:?}", other),
+        }
+
+        // Test FigmaColor 0.5 rounding -> 128
+        let json_half_color = CustomKeyframeJson {
+            fraction: 0.5,
+            value_json: serde_json::json!({ "r": 0.5, "g": 0.5, "b": 0.5, "a": 1.0 }),
+            easing: EasingJson::String("Linear".to_string()),
+        };
+        let proto_half_color: CustomKeyframe = json_half_color.into();
+        match proto_half_color.value.as_ref().and_then(|v| v.value.as_ref()) {
+            Some(animationspec::custom_keyframe_value::Value::Color(c)) => {
+                assert_eq!((c.r, c.g, c.b, c.a), (128, 128, 128, 255));
+            }
+            other => panic!("Expected Color variant, got {:?}", other),
+        }
+
+        // Test MeterData
+        let json_meter = CustomKeyframeJson {
+            fraction: 0.5,
+            value_json: serde_json::json!({
+                "value": 50.0,
+                "startAngle": -120.0,
+                "endAngle": 120.0,
+                "cornerRadius": 4.0,
+                "discrete": true,
+                "discreteValue": 10.0
+            }),
+            easing: EasingJson::String("Linear".to_string()),
+        };
+        let proto_meter: CustomKeyframe = json_meter.into();
+        match proto_meter.value.as_ref().and_then(|v| v.value.as_ref()) {
+            Some(animationspec::custom_keyframe_value::Value::MeterData(m)) => {
+                assert_eq!(m.value, 50.0);
+                assert_eq!(m.start_angle, -120.0);
+                assert_eq!(m.end_angle, 120.0);
+                assert_eq!(m.corner_radius, 4.0);
+                assert!(m.discrete);
+                assert_eq!(m.discrete_value, 10.0);
+            }
+            other => panic!("Expected MeterData variant, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_empty_array_disambiguation_box_shadow_vs_gradient() {
+        let empty_array_timeline = || CustomTimelineJson {
+            target_easing: EasingJson::String("Linear".to_string()),
+            keyframes: vec![CustomKeyframeJson {
+                fraction: 0.5,
+                value_json: serde_json::json!([]),
+                easing: EasingJson::String("Linear".to_string()),
+            }],
+        };
+
+        let mut timelines = std::collections::HashMap::new();
+        timelines.insert("boxShadow".to_string(), empty_array_timeline());
+        timelines.insert("Card-boxShadow".to_string(), empty_array_timeline());
+        timelines.insert("Card-boxShadow-custom-1".to_string(), empty_array_timeline());
+        timelines.insert("fills.0.gradient".to_string(), empty_array_timeline());
+        timelines.insert("Card-fills.0.gradient".to_string(), empty_array_timeline());
+
+        let transition_json = TransitionSpecJson {
+            from: "A".to_string(),
+            to: "B".to_string(),
+            name: String::new(),
+            spec: None,
+            timelines,
+            custom_keyframe_data: std::collections::HashMap::new(),
+        };
+        let proto_transition: animationspec::TransitionSpec = transition_json.into();
+
+        for shadow_key in ["boxShadow", "Card-boxShadow", "Card-boxShadow-custom-1"] {
+            let tl = proto_transition.timelines.get(shadow_key).unwrap();
+            match tl.keyframes[0].value.as_ref().and_then(|v| v.value.as_ref()) {
+                Some(animationspec::custom_keyframe_value::Value::Shadows(ss)) => {
+                    assert!(ss.shadows.is_empty(), "Expected empty Shadows for {shadow_key}");
+                }
+                other => panic!("Expected Shadows([]) for {shadow_key}, got {:?}", other),
+            }
+        }
+
+        for grad_key in ["fills.0.gradient", "Card-fills.0.gradient"] {
+            let tl = proto_transition.timelines.get(grad_key).unwrap();
+            match tl.keyframes[0].value.as_ref().and_then(|v| v.value.as_ref()) {
+                Some(animationspec::custom_keyframe_value::Value::Gradient(g)) => {
+                    assert!(g.stops.is_empty(), "Expected empty Gradient for {grad_key}");
+                }
+                other => panic!("Expected Gradient([]) for {grad_key}, got {:?}", other),
+            }
         }
     }
 

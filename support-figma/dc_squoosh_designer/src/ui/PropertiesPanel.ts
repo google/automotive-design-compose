@@ -17,7 +17,12 @@
 import { TimelineEditor } from "../timeline/TimelineEditor";
 import { PlaybackController } from "../timeline/PlaybackController";
 import { Keyframe, Timeline, Node, Variant } from "../timeline/types";
-import { getAnimationSegment, resolveVariantSpec } from "../timeline/utils";
+import {
+  getAnimationSegment,
+  isKeyframeValueEditable,
+  isSavedCustomKeyframe,
+  resolveVariantSpec,
+} from "../timeline/utils";
 import { interpolateColor } from "../utils/common";
 import { isColorProperty } from "../utils/propertyHelpers";
 import { serializeKeyframes } from "../timeline/serialization";
@@ -1215,8 +1220,9 @@ export class PropertiesPanel {
 
       // Compute lock status before building structured editors so they render cleanly disabled/enabled.
       const isLocked = (keyframe.locked === true) || (timeline.id === "variant-change");
-      const isMissing = keyframe.isMissing === true;
-      const isValueLocked = isLocked && !isMissing;
+      // The value of an anchor comes from its variant, also when the layer is missing there:
+      // Save keeps only custom keyframes, so an edit to an anchor would be lost.
+      const isValueLocked = !isKeyframeValueEditable(keyframe, timeline.id);
 
       // Hide all value editors by default
       if (scalarWrap) scalarWrap.style.display = "none";
@@ -1750,7 +1756,7 @@ export class PropertiesPanel {
     const customKeyframesInSegment = timelineData.keyframes
       .filter(
         (kf) =>
-          !kf.locked &&
+          isSavedCustomKeyframe(kf) &&
           kf.position >= segment.startPos &&
           kf.position <= segment.endPos,
       )

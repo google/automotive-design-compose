@@ -291,3 +291,23 @@ export function resolveVariantCustomKeyframeData(
 
   return anim.customKeyframeData;
 }
+
+/**
+ * True for a keyframe that Save writes into `customKeyframeData`. Only the keyframes the user
+ * added are stored; variant anchors, including those of a layer missing from a variant, are
+ * rebuilt from the variants every time a transition is loaded.
+ */
+export function isSavedCustomKeyframe(keyframe: Keyframe): boolean {
+  return !keyframe.locked;
+}
+
+/**
+ * True for a keyframe whose value the inspector lets the user edit. An edit is offered only
+ * where Save keeps it, so every anchor is read-only, as is the variant-change row.
+ */
+export function isKeyframeValueEditable(
+  keyframe: Keyframe,
+  timelineId: string,
+): boolean {
+  return timelineId !== "variant-change" && isSavedCustomKeyframe(keyframe);
+}

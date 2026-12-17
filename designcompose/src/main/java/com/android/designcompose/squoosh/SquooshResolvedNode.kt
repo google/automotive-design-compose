@@ -34,7 +34,7 @@ internal class SquooshResolvedNode(
     var view: View, // updated by animations
     var style: ViewStyle,
     val layoutId: Int,
-    val textInfo: TextMeasureData?,
+    var textInfo: TextMeasureData?,
     // The node id before we resolved variants; used for interactions
     val unresolvedNodeId: String,
     val unresolvedName: String = view.name,

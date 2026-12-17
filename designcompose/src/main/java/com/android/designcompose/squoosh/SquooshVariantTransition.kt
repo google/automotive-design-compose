@@ -94,6 +94,37 @@ class SmartAnimateTransition(
     }
 }
 
+/**
+ * [AnimationTransition] carrying optional per-property [Animationspec.CustomTimeline] tracks and
+ * cycle timing.
+ */
+internal interface TimelineAwareTransition : AnimationTransition {
+    val timelines: Map<String, Animationspec.CustomTimeline>
+    val singleIterationDurationNanos: Long?
+    val repeatCount: Int?
+    val isLoopForever: Boolean
+    val repeatType: Animationspec.RepeatType?
+        get() = null
+
+    val playbackDirection: Animationspec.PlaybackDirection?
+        get() = null
+}
+
+internal class TimelineAnimationTransition(
+    private val transition: AnimationSpec<Float>,
+    private val delayMillis: Int = 0,
+    override val timelines: Map<String, Animationspec.CustomTimeline> = emptyMap(),
+    override val singleIterationDurationNanos: Long? = null,
+    override val repeatCount: Int? = null,
+    override val isLoopForever: Boolean = false,
+    override val repeatType: Animationspec.RepeatType? = null,
+    override val playbackDirection: Animationspec.PlaybackDirection? = null,
+) : TimelineAwareTransition {
+    override fun animationSpec(): AnimationSpec<Float> = transition
+
+    override fun delayMillis(): Int = delayMillis
+}
+
 val DEFAULT_TRANSITION =
     SmartAnimateTransition(
         transition {
@@ -151,6 +182,85 @@ internal sealed interface ResolvedVariantTransition {
     ) : ResolvedVariantTransition
 }
 
+/** Outcome of resolving a single [Animationspec.AnimationOverride] (root or per-node). */
+internal sealed interface ResolvedNodeOverride {
+    object Instant : ResolvedNodeOverride
+
+    data class Animate(
+        val transition: ProtoAnimationSpecTransition?,
+        val timelines: Map<String, Animationspec.CustomTimeline> = emptyMap(),
+        val stopType: Animationspec.StopType? = null,
+    ) : ResolvedNodeOverride
+}
+
+private data class SpecTiming(
+    val cycleDurationNanos: Long,
+    val totalDurationNanos: Long,
+    val repeatCount: Int?,
+    val isLoopForever: Boolean,
+    val repeatType: Animationspec.RepeatType? = null,
+    val playbackDirection: Animationspec.PlaybackDirection? = null,
+)
+
+private fun extractSpecTiming(spec: Animationspec.AnimationSpec): SpecTiming {
+    val anim = if (spec.hasAnimation()) spec.animation else null
+    val cycleDurationNanos: Long
+    val repeat: Animationspec.RepeatType?
+    val direction: Animationspec.PlaybackDirection?
+    when (anim?.typeCase) {
+        Animationspec.Animations.TypeCase.SMOOTH -> {
+            val smooth = anim.smooth
+            val explicitNanos =
+                if (smooth.hasDuration()) smooth.duration.toNonNegativeNanos() else 0L
+            cycleDurationNanos =
+                if (explicitNanos > 0L) {
+                    explicitNanos
+                } else if (
+                    smooth.hasEasing() &&
+                        smooth.easing.typeCase == Animationspec.Easing.TypeCase.SPRING
+                ) {
+                    val s = smooth.easing.spring
+                    (SpringEvaluator.effectiveWindowSecs(s.mass, s.stiffness, s.damping) *
+                            NANOS_PER_SECOND)
+                        .roundToLong()
+                        .coerceAtLeast(1L)
+                } else {
+                    0L
+                }
+            repeat = if (smooth.hasRepeatType()) smooth.repeatType else null
+            direction = smooth.direction
+        }
+        Animationspec.Animations.TypeCase.KEY_FRAME -> {
+            val kf = anim.keyFrame
+            cycleDurationNanos =
+                kf.stepsList.sumOf { step ->
+                    if (step.hasDuration()) step.duration.toNonNegativeNanos() else 0L
+                }
+            repeat = if (kf.hasRepeatType()) kf.repeatType else null
+            direction = kf.direction
+        }
+        else -> {
+            return SpecTiming(0L, 0L, repeatCount = 1, isLoopForever = false)
+        }
+    }
+    val (totalDurationNanos, isInfinite) = repeat.computeTotalDurationNanos(cycleDurationNanos)
+    val repeatCount: Int? =
+        when (repeat?.typeCase) {
+            Animationspec.RepeatType.TypeCase.LOOP_FOREVER -> null
+            Animationspec.RepeatType.TypeCase.REPEAT ->
+                repeat.unsignedRepeatCount().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            else -> 1
+        }
+    return SpecTiming(
+        cycleDurationNanos = cycleDurationNanos,
+        totalDurationNanos = totalDurationNanos,
+        repeatCount = repeatCount,
+        isLoopForever = isInfinite,
+        repeatType = repeat,
+        playbackDirection = direction,
+    )
+}
+
 /**
  * [AnimationSpec] backed by [ProtoEasingEvaluator] and [sampleTimelineClockNanos] so smooth,
  * keyframe, hold, spring, direction, and repeat specs behave identically to Rust/HAR.
@@ -165,55 +275,10 @@ internal class ProtoFloatAnimationSpec(private val spec: Animationspec.Animation
         private val spec: Animationspec.AnimationSpec,
         private val converter: TwoWayConverter<Float, V>,
     ) : VectorizedAnimationSpec<V> {
-        private val cycleDurationNanos: Long
-        private val totalDurationNanos: Long
-        override val isInfinite: Boolean
-
-        init {
-            val anim = if (spec.hasAnimation()) spec.animation else null
-            when (anim?.typeCase) {
-                Animationspec.Animations.TypeCase.SMOOTH -> {
-                    val smooth = anim.smooth
-                    val explicitNanos =
-                        if (smooth.hasDuration()) smooth.duration.toNonNegativeNanos() else 0L
-                    cycleDurationNanos =
-                        if (explicitNanos > 0L) {
-                            explicitNanos
-                        } else if (
-                            smooth.hasEasing() &&
-                                smooth.easing.typeCase == Animationspec.Easing.TypeCase.SPRING
-                        ) {
-                            val s = smooth.easing.spring
-                            (SpringEvaluator.effectiveWindowSecs(s.mass, s.stiffness, s.damping) *
-                                    NANOS_PER_SECOND)
-                                .roundToLong()
-                                .coerceAtLeast(1L)
-                        } else {
-                            0L
-                        }
-                    val repeat = if (smooth.hasRepeatType()) smooth.repeatType else null
-                    val repeatInfo = repeat.computeTotalDurationNanos(cycleDurationNanos)
-                    totalDurationNanos = repeatInfo.first
-                    isInfinite = repeatInfo.second
-                }
-                Animationspec.Animations.TypeCase.KEY_FRAME -> {
-                    val kf = anim.keyFrame
-                    cycleDurationNanos =
-                        kf.stepsList.sumOf { step ->
-                            if (step.hasDuration()) step.duration.toNonNegativeNanos() else 0L
-                        }
-                    val repeat = if (kf.hasRepeatType()) kf.repeatType else null
-                    val repeatInfo = repeat.computeTotalDurationNanos(cycleDurationNanos)
-                    totalDurationNanos = repeatInfo.first
-                    isInfinite = repeatInfo.second
-                }
-                else -> {
-                    cycleDurationNanos = 0L
-                    totalDurationNanos = 0L
-                    isInfinite = false
-                }
-            }
-        }
+        private val timing = extractSpecTiming(spec)
+        private val cycleDurationNanos: Long = timing.cycleDurationNanos
+        private val totalDurationNanos: Long = timing.totalDurationNanos
+        override val isInfinite: Boolean = timing.isLoopForever
 
         override fun getDurationNanos(initialValue: V, targetValue: V, initialVelocity: V): Long =
             totalDurationNanos
@@ -325,9 +390,12 @@ internal class ProtoFloatAnimationSpec(private val spec: Animationspec.Animation
 }
 
 /** [AnimationTransition] wrapping a protobuf [Animationspec.AnimationSpec]. */
-internal class ProtoAnimationSpecTransition(private val spec: Animationspec.AnimationSpec) :
-    AnimationTransition {
+internal class ProtoAnimationSpecTransition(
+    private val spec: Animationspec.AnimationSpec,
+    override val timelines: Map<String, Animationspec.CustomTimeline> = spec.customKeyframeDataMap,
+) : TimelineAwareTransition {
     private val compiledSpec = ProtoFloatAnimationSpec(spec)
+    private val timing = extractSpecTiming(spec)
     private val initialDelayMs: Int =
         if (spec.hasInitialDelay()) {
             (spec.initialDelay.toNonNegativeNanos() / NANOS_PER_MILLI)
@@ -336,6 +404,17 @@ internal class ProtoAnimationSpecTransition(private val spec: Animationspec.Anim
         } else {
             0
         }
+
+    override val singleIterationDurationNanos: Long? =
+        if (spec.hasAnimation()) timing.cycleDurationNanos else null
+
+    override val repeatCount: Int? = timing.repeatCount
+
+    override val isLoopForever: Boolean = timing.isLoopForever
+
+    override val repeatType: Animationspec.RepeatType? = timing.repeatType
+
+    override val playbackDirection: Animationspec.PlaybackDirection? = timing.playbackDirection
 
     override fun animationSpec(): AnimationSpec<Float> = compiledSpec
 
@@ -418,34 +497,21 @@ internal object VariantTransitionResolver {
 
         val effectiveOverride =
             findFirstAnimationOverride(instanceOverrideStyle, instanceView, toView, fromView)
+        var fallbackTimelines: Map<String, Animationspec.CustomTimeline> = emptyMap()
         if (effectiveOverride != null) {
-            when (effectiveOverride.animationOverrideCase) {
-                Animationspec.AnimationOverride.AnimationOverrideCase.DISABLE_ANIMATIONS ->
-                    return ResolvedVariantTransition.Instant
-                Animationspec.AnimationOverride.AnimationOverrideCase.CUSTOM -> {
-                    val spec = effectiveOverride.custom
-                    return ResolvedVariantTransition.Animate(
-                        ProtoAnimationSpecTransition(spec),
-                        if (spec.hasInterruptType()) spec.interruptType else null,
-                    )
-                }
-                Animationspec.AnimationOverride.AnimationOverrideCase.MATRIX -> {
-                    val fromName =
-                        canonicalizeVariantName(
-                            fromView?.componentInfo?.name?.ifEmpty { fromView.name }
-                        )
-                    val toName =
-                        canonicalizeVariantName(toView.componentInfo.name.ifEmpty { toView.name })
-                    val matchedSpec = findMatrixMatch(effectiveOverride.matrix, fromName, toName)
-                    if (matchedSpec != null) {
+            val fromName = fromView?.componentInfo?.name?.ifEmpty { fromView.name }
+            val toName = toView.componentInfo.name.ifEmpty { toView.name }
+            when (val resolved = resolveNodeOverride(effectiveOverride, fromName, toName)) {
+                is ResolvedNodeOverride.Instant -> return ResolvedVariantTransition.Instant
+                is ResolvedNodeOverride.Animate -> {
+                    if (resolved.transition != null) {
                         return ResolvedVariantTransition.Animate(
-                            ProtoAnimationSpecTransition(matchedSpec),
-                            if (matchedSpec.hasInterruptType()) matchedSpec.interruptType else null,
+                            resolved.transition,
+                            resolved.stopType,
                         )
                     }
+                    fallbackTimelines = resolved.timelines
                 }
-                Animationspec.AnimationOverride.AnimationOverrideCase.NO_OVERRIDE,
-                Animationspec.AnimationOverride.AnimationOverrideCase.ANIMATIONOVERRIDE_NOT_SET,
                 null -> {
                     // Explicit NoOverride resets lower-priority plugin overrides and falls through
                     // to DEFAULT_TRANSITION.
@@ -457,7 +523,81 @@ internal object VariantTransitionResolver {
         // unintended timing changes on legacy .dcf files with REST reactions) and v29+ documents
         // (where REST Smart Animate reactions are already pre-resolved into AnimationOverride at
         // import time, keeping IVI and HAR precedence identical).
-        return ResolvedVariantTransition.Animate(DEFAULT_TRANSITION)
+        val baseTransition = DEFAULT_TRANSITION
+        val finalTransition =
+            if (fallbackTimelines.isNotEmpty()) {
+                TimelineAnimationTransition(
+                    transition = baseTransition.animationSpec(),
+                    delayMillis = baseTransition.delayMillis(),
+                    timelines = fallbackTimelines,
+                )
+            } else {
+                baseTransition
+            }
+        return ResolvedVariantTransition.Animate(finalTransition)
+    }
+
+    /**
+     * Resolves a single [Animationspec.AnimationOverride] (used for both variant roots and per-node
+     * overrides during tree merging), returning matched [ProtoAnimationSpecTransition] and
+     * [Animationspec.CustomTimeline] tracks.
+     */
+    fun resolveNodeOverride(
+        override: Animationspec.AnimationOverride?,
+        fromName: String?,
+        toName: String?,
+        animationName: String = "Default",
+    ): ResolvedNodeOverride? {
+        if (override == null) return null
+        return when (override.animationOverrideCase) {
+            Animationspec.AnimationOverride.AnimationOverrideCase.DISABLE_ANIMATIONS ->
+                ResolvedNodeOverride.Instant
+            Animationspec.AnimationOverride.AnimationOverrideCase.CUSTOM -> {
+                val spec = override.custom
+                ResolvedNodeOverride.Animate(
+                    transition = ProtoAnimationSpecTransition(spec, spec.customKeyframeDataMap),
+                    timelines = spec.customKeyframeDataMap,
+                    stopType = if (spec.hasInterruptType()) spec.interruptType else null,
+                )
+            }
+            Animationspec.AnimationOverride.AnimationOverrideCase.MATRIX -> {
+                val matched = findMatrixMatch(override.matrix, fromName, toName, animationName)
+                if (matched == null) {
+                    null
+                } else {
+                    val spec = matched.spec
+                    ResolvedNodeOverride.Animate(
+                        transition =
+                            spec?.let { ProtoAnimationSpecTransition(it, matched.timelines) },
+                        timelines = matched.timelines,
+                        stopType =
+                            if (spec != null && spec.hasInterruptType()) spec.interruptType
+                            else null,
+                    )
+                }
+            }
+            Animationspec.AnimationOverride.AnimationOverrideCase.NO_OVERRIDE,
+            Animationspec.AnimationOverride.AnimationOverrideCase.ANIMATIONOVERRIDE_NOT_SET,
+            null -> null
+        }
+    }
+
+    private data class MatchedMatrixTransition(
+        val spec: Animationspec.AnimationSpec?,
+        val timelines: Map<String, Animationspec.CustomTimeline>,
+    )
+
+    private fun isDefaultAnimName(name: String): Boolean = name.isEmpty() || name == "Default"
+
+    private fun variantPartMatches(specVariant: String, rawActual: String?): Boolean {
+        if (rawActual.isNullOrEmpty() || specVariant.isEmpty() || specVariant == "*") return false
+        for (part in rawActual.split(',')) {
+            val trimmed = part.trim()
+            if (trimmed == specVariant) return true
+            val value = trimmed.substringAfter('=', trimmed).trim()
+            if (value == specVariant) return true
+        }
+        return false
     }
 
     private fun findFirstAnimationOverride(
@@ -478,31 +618,74 @@ internal object VariantTransitionResolver {
 
     private fun findMatrixMatch(
         matrix: Animationspec.AnimationMatrix,
-        fromName: String,
-        toName: String,
-    ): Animationspec.AnimationSpec? {
-        var wildcardFromMatch: Animationspec.AnimationSpec? = null
-        var wildcardToMatch: Animationspec.AnimationSpec? = null
-        var wildcardBothMatch: Animationspec.AnimationSpec? = null
+        rawFromName: String?,
+        rawToName: String?,
+        animationName: String = "Default",
+    ): MatchedMatrixTransition? {
+        val fromName = canonicalizeVariantName(rawFromName)
+        val toName = canonicalizeVariantName(rawToName)
+
+        // Priority tiers (lower index wins):
+        // 0: exact canonical src->dst + exact animationName
+        // 1: exact canonical src->dst + default animationName
+        // 2: bare/part-matched src->dst + exact animationName
+        // 3: bare/part-matched src->dst + default animationName
+        // 4: wildcard *->dst (canonical) + exact/default animationName
+        // 5: wildcard *->dst (bare/part) + exact/default animationName
+        // 6: wildcard src->* (canonical) + exact/default animationName
+        // 7: wildcard *->*
+        val bestByTier = arrayOfNulls<Animationspec.TransitionSpec>(8)
 
         for (entry in matrix.transitionsList) {
-            if (!entry.hasSpec()) continue
+            if (!entry.hasSpec() && entry.timelinesMap.isEmpty()) continue
+            val nameExact = entry.animationName == animationName
+            val nameDefault = isDefaultAnimName(entry.animationName)
+            if (!nameExact && !nameDefault) continue
+
             val src = canonicalizeVariantName(entry.sourceVariant)
             val dst = canonicalizeVariantName(entry.targetVariant)
-            when {
-                src == fromName && dst == toName -> return entry.spec
-                src == "*" && dst == toName ->
-                    if (wildcardFromMatch == null) wildcardFromMatch = entry.spec
-                src == fromName && dst == "*" ->
-                    if (wildcardToMatch == null) wildcardToMatch = entry.spec
-                src == "*" && dst == "*" ->
-                    if (wildcardBothMatch == null) wildcardBothMatch = entry.spec
+            val srcExact = src == fromName
+            val dstExact = dst == toName
+            val srcPart = srcExact || variantPartMatches(entry.sourceVariant.trim(), rawFromName)
+            val dstPart = dstExact || variantPartMatches(entry.targetVariant.trim(), rawToName)
+
+            val tier =
+                when {
+                    srcExact && dstExact -> if (nameExact) 0 else 1
+                    srcPart && dstPart -> if (nameExact) 2 else 3
+                    src == "*" && dstExact -> if (nameExact) 4 else 4
+                    src == "*" && dstPart -> 5
+                    srcExact && dst == "*" -> 6
+                    src == "*" && dst == "*" -> 7
+                    else -> -1
+                }
+            if (tier >= 0) {
+                val prev = bestByTier[tier]
+                if (prev == null || (nameExact && prev.animationName != animationName)) {
+                    bestByTier[tier] = entry
+                }
             }
         }
-        return wildcardFromMatch
-            ?: wildcardToMatch
-            ?: wildcardBothMatch
-            ?: if (matrix.hasDefaultSpec()) matrix.defaultSpec else null
+
+        val matchedEntry = bestByTier.firstOrNull { it != null }
+        val resolvedSpec =
+            when {
+                matchedEntry != null && matchedEntry.hasSpec() -> matchedEntry.spec
+                matrix.hasDefaultSpec() -> matrix.defaultSpec
+                else -> null
+            }
+        val mergedTimelines = LinkedHashMap<String, Animationspec.CustomTimeline>()
+        if (resolvedSpec != null) {
+            mergedTimelines.putAll(resolvedSpec.customKeyframeDataMap)
+        }
+        if (matchedEntry != null) {
+            mergedTimelines.putAll(matchedEntry.timelinesMap)
+        }
+        return if (resolvedSpec == null && mergedTimelines.isEmpty()) {
+            null
+        } else {
+            MatchedMatrixTransition(resolvedSpec, mergedTimelines)
+        }
     }
 }
 

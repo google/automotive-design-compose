@@ -129,7 +129,9 @@ private fun ViewShape.extractCornerRadii(variableState: VariableState): FloatArr
             ViewShape.ShapeCase.ROUND_RECT -> roundRect.cornerRadiiList
             else -> return floatArrayOf(0.0f, 0.0f, 0.0f, 0.0f)
         }
-    return cornerRadius.map { radius -> radius.getValue(variableState) }.toFloatArray()
+    return FloatArray(4) { i ->
+        (cornerRadius.getOrNull(i)?.getValue(variableState) ?: 0.0f).coerceAtLeast(0.0f)
+    }
 }
 
 internal fun ViewShape.computePaths(
@@ -214,13 +216,14 @@ internal fun ViewShape.computePaths(
                     // Render normally with Figma provided fill/stroke path
                     getPaths(arc.pathsList, arc.strokesList)
                 } else {
-                    // We have a custom angle set by a meter customization, so we can't use
-                    // the path provided by Figma. Instead, we construct our own path given
-                    // the arc parameters
+                    // We have a custom angle set by a meter customization or animated arc geometry,
+                    // so we can't use the path provided by Figma. Instead, we construct our own
+                    // path given the arc parameters.
+                    val arcSize = overrideSize ?: frameSize
                     if (arc.innerRadius < 1.0F) {
-                        computeArcPath(frameSize, arc)
+                        computeArcPath(arcSize, arc)
                     } else {
-                        computeArcStrokePath(frameSize, arc, style, density)
+                        computeArcStrokePath(arcSize, arc, style, density)
                     }
                 }
             }

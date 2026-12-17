@@ -191,13 +191,13 @@ private fun updateLayoutTree(
 
         // Text needs some additional work to measure, and to let layout measure interactively
         // to account for wrapping.
-        if (resolvedNode.textInfo != null) {
+        resolvedNode.textInfo?.let { textInfo ->
             // We need layout to measure this text.
             useMeasureFunc = true
 
             // This is used by the callback logic in DesignText.kt to compute width-for-height
             // computations for the layout implementation in Rust.
-            LayoutManager.squooshSetTextMeasureData(layoutId, resolvedNode.textInfo)
+            LayoutManager.squooshSetTextMeasureData(layoutId, textInfo)
         }
 
         // We need to measure some children during the Compose layout phase, because they're

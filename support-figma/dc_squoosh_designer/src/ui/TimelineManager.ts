@@ -340,14 +340,10 @@ export class TimelineManager {
     const { keyframeTimes, totalTime } = fallbackData;
     const keyframesToAdd: Keyframe[] = [];
 
-    // Helper to find next valid value for a property
-    const findNextValidValue = (startIndex: number, prop: string): any => {
-      for (let i = startIndex; i < variants.length; i++) {
-        const val = this.getValueFromVariant(i, parentNode.id, prop);
-        if (val !== undefined) return val;
-      }
-      return 0; // Default if no future value found
-    };
+    // The property's value in each variant, undefined where the layer is missing.
+    const variantValues: any[] = variants.map((_variant, i) =>
+      this.getValueFromVariant(i, parentNode.id, newName),
+    );
 
     keyframeTimes.forEach((kt: KeyframeTime) => {
       // Removed: if (kt.isLoop) return;
@@ -358,12 +354,12 @@ export class TimelineManager {
 
       if (nodeMissing) {
         isMissing = true;
-        // Look ahead for next valid value
-        if (newName === "opacity") {
-          value = 0;
-        } else {
-          value = findNextValidValue(kt.index + 1, newName);
-        }
+        // Same rule as the timelines DataMapper builds: a From-only layer keeps From's value.
+        value = DataMapper.resolveMissingAnchorValue(
+          variantValues,
+          kt.index,
+          newName,
+        );
       } else if (value === undefined) {
         // Node present, but property missing. Skip.
         return;

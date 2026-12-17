@@ -824,4 +824,48 @@ describe("DataMapper", () => {
       ]);
     });
   });
+
+  describe("resolveMissingAnchorValue", () => {
+    // Per-variant values of one property of one layer; undefined where the layer is missing.
+    it("anchors a layer that exists only in From at From's value", () => {
+      expect(
+        DataMapper.resolveMissingAnchorValue([40, undefined], 1, "width"),
+      ).toBe(40);
+    });
+
+    it("anchors a layer that exists only in To at To's value", () => {
+      expect(
+        DataMapper.resolveMissingAnchorValue([undefined, 40], 0, "width"),
+      ).toBe(40);
+    });
+
+    it("prefers the next variant that has the layer over an earlier one", () => {
+      expect(
+        DataMapper.resolveMissingAnchorValue([10, undefined, 30], 1, "width"),
+      ).toBe(30);
+      expect(
+        DataMapper.resolveMissingAnchorValue(
+          [10, undefined, undefined],
+          2,
+          "x",
+        ),
+      ).toBe(10);
+    });
+
+    it("fades a missing layer out instead of holding its opacity", () => {
+      expect(
+        DataMapper.resolveMissingAnchorValue([0.8, undefined], 1, "opacity"),
+      ).toBe(0);
+    });
+
+    it("falls back to 0 when no variant has a value", () => {
+      expect(
+        DataMapper.resolveMissingAnchorValue(
+          [undefined, undefined],
+          0,
+          "width",
+        ),
+      ).toBe(0);
+    });
+  });
 });
